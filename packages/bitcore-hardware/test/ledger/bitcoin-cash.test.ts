@@ -126,4 +126,39 @@ describe('Ledger Bitcoin Cash', function () {
     expect(signedTransaction.outputs[0].satoshis).to.equal(satoshis - fee);
     expect(signedTransaction.verify()).to.be.true;
   });
+
+  it('should throw if a previous transaction is missing', async () => {
+    const address = new BitcoreLibCash.PrivateKey().toAddress().toString();
+    const mintTxid = '2222222222222222222222222222222222222222222222222222222222222222';
+    const utxos = [{
+      chain: 'BCH',
+      network: 'mainnet',
+      mintTxid,
+      mintIndex: 0,
+      address,
+      script: BitcoreLibCash.Script.fromAddress(address).toString(),
+      value: 100_000
+    }];
+    const tx: string = CWC.Transactions.create({
+      chain: 'BCH',
+      recipients: [{ address, amount: 90_000 }],
+      utxos,
+      fee: 362
+    });
+
+    let error: Error | undefined;
+    try {
+      await HwProxy.sign({
+        vendor: 'ledger',
+        connection: 'speculos',
+        chain: 'BCH',
+        tx,
+        utxos,
+        prevTxs: []
+      });
+    } catch (e) {
+      error = e as Error;
+    }
+    expect(error?.message).to.equal(`Missing previous transaction ${mintTxid} required to sign input`);
+  });
 });

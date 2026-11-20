@@ -8,6 +8,8 @@ import { HwProxy } from '../../src/index.js';
 
 const { PrivateKey, Address } = CWC.BitcoreLib;
 
+/* Tests data parsing for burner. */
+
 describe('Burner Data', function () {
   const privateKey = new PrivateKey();
   const publicKey = privateKey.toPublicKey();

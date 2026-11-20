@@ -6,6 +6,8 @@ import { HwProxy } from '../../src/index.js';
 
 const { PrivateKey, crypto, Transaction, Script } = BitcoreLib;
 
+/* Test signing BTC and ETH transactions with burner. */
+
 describe('Burner Signing', function () {
   const privateKey = new PrivateKey();
   const publicKey = privateKey.toPublicKey();
