@@ -27,7 +27,6 @@ export class HardwareProxy implements Hardware {
    * ```
    */
   async connect() {
-    // Release any existing sessions so they don't keep talking to the devices
     await this.disconnect();
     await this.tryCreateAndConnect('ledger', 'speculos');
     await this.tryCreateAndConnect('ledger', 'usb');

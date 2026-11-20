@@ -48,6 +48,7 @@ export interface DeviceConfig {
 export interface Config {
   devices: DeviceConfig[];
   connection: 'usb' | 'speculos';
+  solanaRpcUrl?: string;
 }
 
 export const MODULE_CLASSES: Record<string, any> = {

@@ -36,6 +36,7 @@ export default class Ledger implements Hardware {
   speculos: boolean;
   dmkDevices: DmkDevice[] = [];
   transportDevices: TransportDevice[] = [];
+  solanaRpcUrl: string;
 
   modules = {} as Record<ChainType, Module>;
 
@@ -47,6 +48,7 @@ export default class Ledger implements Hardware {
     } else if (config.devices == undefined) {
       config.devices = this.speculos ? SPECULOS_CONFIG.devices : DEFAULT_CONFIG.devices;
     }
+    this.solanaRpcUrl = config.solanaRpcUrl || 'https://api.mainnet-beta.solana.com/';
     // Handle dmk and transport devices
     for (const deviceConfig of config?.devices || []) {
       const { chains, port } = deviceConfig;

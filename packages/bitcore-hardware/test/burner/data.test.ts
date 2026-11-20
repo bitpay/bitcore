@@ -72,7 +72,7 @@ describe('Burner Data', function () {
     }])).to.be.true;
   });
 
-  it('should get return undefined for invalid bitcoin address', async function () {
+  it('should throw for invalid bitcoin address', async function () {
     stubData({
       compressedPublicKey: {
         9: {
@@ -82,11 +82,16 @@ describe('Burner Data', function () {
     });
     sandbox.stub(console, 'error');
 
-    const fetchedAddress = await HwProxy.getAddress({
-      vendor: 'burner',
-      chain: 'BTC'
-    });
-    expect(fetchedAddress).to.be.undefined;
+    let error = false;
+    try {
+      await HwProxy.getAddress({
+        vendor: 'burner',
+        chain: 'BTC'
+      });
+    } catch {
+      error = true;
+    }
+    expect(error, 'did not throw error with invalid bitcoin address').to.be.true;
   });
 
   it('should get ethereum address', async function () {
@@ -109,7 +114,7 @@ describe('Burner Data', function () {
     }])).to.be.true;
   });
 
-  it('should get return undefined for invalid ethereum address', async function () {
+  it('should throw for invalid ethereum address', async function () {
     stubData({
       publicKey: {
         9: {
@@ -119,11 +124,16 @@ describe('Burner Data', function () {
     });
     sandbox.stub(console, 'error');
 
-    const fetchedAddress = await HwProxy.getAddress({
-      vendor: 'burner',
-      chain: 'ETH'
-    });
-    expect(fetchedAddress).to.be.undefined;
+    let error = false;
+    try {
+      await HwProxy.getAddress({
+        vendor: 'burner',
+        chain: 'ETH'
+      });
+    } catch {
+      error = true;
+    }
+    expect(error, 'did not throw error with invalid ethereum address').to.be.true;
   });
 
   it('should validate chain names', async function () {

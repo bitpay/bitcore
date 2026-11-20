@@ -188,20 +188,17 @@ export default class Burner implements Hardware {
       const address = Address.fromPublicKey(pubKey, 'livenet', 'witnesspubkeyhash');
       return address.toString();
     } catch (error) {
-      console.error(error);
-      return undefined;
+      throw new Error(`Failed to parse burner bitcoin address: ${error}`);
     }
   }
 
   async getAddressEth() {
     const data: any = await this.getData([{ type: 'publicKey' }]);
-
     try {
       const address = CWC.ethers.computeAddress('0x' + data.publicKey[this.SLOT].value);
       return address.toString();
     } catch (error) {
-      console.error(error);
-      return undefined;
+      throw new Error(`Failed to parse burner ethereum address: ${error}`);
     }
   }
 
