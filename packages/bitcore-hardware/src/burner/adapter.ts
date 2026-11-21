@@ -176,8 +176,9 @@ export default class Burner implements Hardware {
       case 'ETH':
         return this.getAddressEth();
       case 'BTC':
-      default:
         return this.getAddressBtc();
+      default:
+        throw new Error(`Invalid chain ${params.chain}. Should be BTC or ETH.`);
     }
   }
 

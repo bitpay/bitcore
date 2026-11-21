@@ -4,6 +4,7 @@
     "target": "ES2022",
     "outDir": "./build",
     "moduleResolution": "Node16",
+    "declaration": true,
     "noImplicitAny": false,
     "skipLibCheck": true,
     "sourceMap": true

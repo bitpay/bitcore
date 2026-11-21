@@ -41,16 +41,12 @@ export default class Ledger implements Hardware {
   modules = {} as Record<ChainType, Module>;
 
   constructor(config?: Partial<Config>) {
-    // choose config
     this.speculos = config?.connection === 'speculos';
-    if (config == undefined) {
-      config = this.speculos ? SPECULOS_CONFIG : DEFAULT_CONFIG;        
-    } else if (config.devices == undefined) {
-      config.devices = this.speculos ? SPECULOS_CONFIG.devices : DEFAULT_CONFIG.devices;
-    }
-    this.solanaRpcUrl = config.solanaRpcUrl || 'https://api.mainnet-beta.solana.com/';
+    this.solanaRpcUrl = config?.solanaRpcUrl || 'https://api.mainnet-beta.solana.com/';
+    const devicesConfig = config?.devices ?? (this.speculos ? SPECULOS_CONFIG.devices : DEFAULT_CONFIG.devices);
+    
     // Handle dmk and transport devices
-    for (const deviceConfig of config?.devices || []) {
+    for (const deviceConfig of devicesConfig) {
       const { chains, port } = deviceConfig;
       if (chains.every(Ledger.isDmkChain)) {
         let dmkBuilder = new DeviceManagementKitBuilder();

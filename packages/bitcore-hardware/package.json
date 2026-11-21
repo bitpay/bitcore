@@ -1,8 +1,9 @@
 {
   "name": "@bitpay-labs/bitcore-hardware",
-  "version": "11.10.10",
+  "version": "11.11.2",
   "description": "Interface with multiple hardware wallets using one library",
   "main": "./build/src/index.js",
+  "types": "./build/src/index.d.ts",
   "type": "module",
   "repository": {
     "type": "git",

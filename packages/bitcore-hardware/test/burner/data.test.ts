@@ -1,4 +1,3 @@
-import EventEmitter from 'events';
 import { expect } from 'chai';
 import { describe } from 'mocha';
 import CWC, { ethers } from '@bitpay-labs/crypto-wallet-core';
