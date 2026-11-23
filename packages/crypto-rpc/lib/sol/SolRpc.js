@@ -1,5 +1,5 @@
 import EventEmitter from 'events';
-import { SolKit, SolanaProgram } from '@bitpay-labs/crypto-wallet-core';
+import { SolKit, SolanaProgram, Utils } from '@bitpay-labs/crypto-wallet-core';
 import { pipe } from '@solana/functional';
 import bs58 from 'bs58';
 import { SOL_ERROR_MESSAGES } from './error_messages.js';
@@ -842,14 +842,9 @@ export class SolRpc {
    *   derivation seeds, so a Token-2022 mint's ATA is a different address from a classic one. Defaults to the
    *   classic Token program.
    */
-  async deriveAta({ solAddress, mintAddress, tokenProgram = SolToken.TOKEN_PROGRAM_ADDRESS }) {
+  async deriveAta({ solAddress, mintAddress, tokenProgram }) {
     try {
-      const [destinationAta] = await SolToken.findAssociatedTokenPda({
-        owner: solAddress,
-        tokenProgram,
-        mint: mintAddress
-      });
-      return destinationAta;
+      return await Utils.Sol.deriveAta({ owner: solAddress, mint: mintAddress, tokenProgram });
     } catch (err) {
       if (err.message.toLowerCase().includes('base58')) {
         throw new Error(SOL_ERROR_MESSAGES.NON_BASE58_PARAM);
@@ -1081,17 +1076,6 @@ export class SolRpc {
   async getRentMinimum({ space }) {
     const lamports = await this.rpc.getMinimumBalanceForRentExemption(BigInt(space)).send();
     return Number(lamports);
-  }
-
-  /**
-   * True if the address is not on the ed25519 curve, meaning no private key exists for it (e.g. a PDA such
-   * as an ATA). Throws if the address is invalid.
-   * @param {Object} params
-   * @param {string} params.address
-   * @returns {boolean}
-   */
-  isOffCurveAddress({ address }) {
-    return SolKit.isOffCurveAddress(address);
   }
 
   /**

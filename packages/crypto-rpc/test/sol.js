@@ -1169,7 +1169,6 @@ describe('SOL Tests', () => {
           const account = await solRpc.getParsedAccountInfo({ address: ata });
           expect(account).to.include({ programOwner: SolToken.TOKEN_PROGRAM_ADDRESS, parsedType: 'account' });
           expect(account.info).to.include({ owner: testKeypair.address, mint: mintKeypair.address, state: 'initialized' });
-          expect(solRpc.isOffCurveAddress({ address: ata })).to.be.true;
         });
       });
       describe('getParsedAccountInfo', function() {
@@ -1855,29 +1854,6 @@ describe('SOL Tests', () => {
       });
     });
   });
-  describe('isOffCurveAddress', () => {
-    const solRpc = new SolRpc({ protocol: 'http', host: 'localhost' });
-    it('reports keypair addresses as on the curve', async () => {
-      for (let i = 0; i < 20; i++) {
-        const { address } = await SolKit.generateKeyPairSigner();
-        expect(solRpc.isOffCurveAddress({ address }), address).to.be.false;
-      }
-    });
-    it('reports ATAs as off the curve', async () => {
-      for (let i = 0; i < 20; i++) {
-        const [{ address: owner }, { address: mint }] = await Promise.all([SolKit.generateKeyPairSigner(), SolKit.generateKeyPairSigner()]);
-        const [ata] = await SolToken.findAssociatedTokenPda({ owner, mint, tokenProgram: SolToken.TOKEN_PROGRAM_ADDRESS });
-        expect(solRpc.isOffCurveAddress({ address: ata }), ata).to.be.true;
-      }
-    });
-    it('reports the System program address as on the curve', () => {
-      expect(solRpc.isOffCurveAddress({ address: SYSTEM_PROGRAM_ADDRESS })).to.be.false;
-    });
-    it('throws for an invalid address', () => {
-      expect(() => solRpc.isOffCurveAddress({ address: 'not an address' })).to.throw();
-    });
-  });
-
   describe('Transaction Parser', () => {
     // Valid base58 mock addresses for transaction parser tests
     const mockSenderAddress = '11111111111111111111111111111112';
