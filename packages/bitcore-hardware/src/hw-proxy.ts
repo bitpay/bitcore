@@ -26,23 +26,23 @@ export class HardwareProxy implements Hardware {
    * await HwProxy.connect();
    * ```
    */
-  async connect() {
-    await this.disconnect();
-    await this.tryCreateAndConnect('ledger', 'speculos');
-    await this.tryCreateAndConnect('ledger', 'usb');
-    await this.tryCreateAndConnect('burner', 'nfc');
-  }
-
-  async tryCreateAndConnect(vendor: Vendor, connection: Connection) {
-    try {
-      this.devices[vendor][connection] = new this.vendorClasses[vendor]({ connection });
-      await this.devices[vendor][connection].connect();
-    } catch {
-      if (this.devices[vendor][connection]) {
-        await this.devices[vendor][connection].disconnect();
-        delete this.devices[vendor][connection];
+  async connect(vendor?: Vendor, connection?: Connection) {
+    if (vendor && connection) {
+      try {
+        this.devices[vendor][connection] = new this.vendorClasses[vendor]({ connection });
+        await this.devices[vendor][connection].connect();
+      } catch {
+        if (this.devices[vendor][connection]) {
+          await this.devices[vendor][connection].disconnect();
+          delete this.devices[vendor][connection];
+        }
       }
+      return;
     }
+    await this.disconnect();
+    await this.connect('ledger', 'speculos');
+    await this.connect('ledger', 'usb');
+    await this.connect('burner', 'nfc');
   }
 
   /**

@@ -3,6 +3,7 @@ import { describe } from 'mocha';
 import CWC, { BitcoreLib } from '@bitpay-labs/crypto-wallet-core';
 import sinon from 'sinon';
 import { HwProxy } from '../../src/index.js';
+import { createBurner, FakeNfc } from './helpers.js';
 
 const { PrivateKey, crypto, Transaction, Script } = BitcoreLib;
 
@@ -16,11 +17,7 @@ describe('Burner Signing', function () {
 
   before(async function () {
     this.timeout(5_000);
-    await HwProxy.connect();
-  });
-
-  after(async function () {
-    await HwProxy.disconnect();
+    HwProxy.devices.burner.nfc = createBurner(new FakeNfc());
   });
 
   afterEach(function () {

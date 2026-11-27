@@ -1,30 +1,9 @@
-import EventEmitter from 'events';
 import { expect } from 'chai';
 import { describe } from 'mocha';
 import sinon from 'sinon';
-import Burner from '../../src/burner/adapter.js';
+import { FakeNfc, FakeReader, createBurner } from './helpers.js';
 
 /* Test connection, disconnection, and command handling. */
-
-class FakeNfc extends EventEmitter {
-  readers: Record<string, { close: sinon.SinonStub }> = {};
-  close = sinon.stub();
-}
-
-class FakeReader extends EventEmitter {
-  name = 'fake reader';
-  autoProcessing = true;
-  transmit = sinon.stub().rejects(new Error('transmit failed'));
-}
-
-/**
- * Skip the constructor so no real PC/SC context is opened
- */
-const createBurner = (nfc = new FakeNfc()) => {
-  const burner = Object.create(Burner.prototype) as Burner;
-  Object.assign(burner, { nfc, SLOT: 9, lastCardActivity: 0 });
-  return burner;
-};
 
 const getRejection = async (promise: Promise<unknown>) => {
   try {

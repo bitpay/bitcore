@@ -13,6 +13,6 @@ export interface Module {
  * Contains all functionality for its device(s).
  */
 export interface Hardware extends Module {
-  connect(): Promise<any>;
+  connect(...params: any): Promise<any>;
   disconnect(): Promise<any>;
 };

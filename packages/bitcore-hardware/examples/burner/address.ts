@@ -8,8 +8,7 @@ if (!HwProxy.isValidChain('burner', chain)) {
   throw new Error(`Invalid chain: ${chain}`);
 }
 
-await HwProxy.connect();
-
+await HwProxy.connect('burner', 'nfc');
 console.log('Tap an NFC reader with a burner device...');
 console.log(await HwProxy.getAddress({ vendor: 'burner', chain }));
 await HwProxy.disconnect();

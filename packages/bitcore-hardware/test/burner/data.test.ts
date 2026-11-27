@@ -4,6 +4,7 @@ import CWC, { ethers } from '@bitpay-labs/crypto-wallet-core';
 import sinon from 'sinon';
 import Burner from '../../src/burner/adapter.js';
 import { HwProxy } from '../../src/index.js';
+import { createBurner, FakeNfc } from './helpers.js';
 
 const { PrivateKey, Address } = CWC.BitcoreLib;
 
@@ -18,12 +19,9 @@ describe('Burner Data', function () {
 
   before(async function () {
     this.timeout(5_000);
-    await HwProxy.connect();
+    HwProxy.devices.burner.nfc = createBurner(new FakeNfc());
   });
 
-  after(async function () {
-    await HwProxy.disconnect();
-  });
 
   afterEach(function () {
     sandbox.restore();

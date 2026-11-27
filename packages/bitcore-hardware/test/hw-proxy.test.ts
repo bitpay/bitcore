@@ -4,6 +4,7 @@ import { describe } from 'mocha';
 import { HwProxy } from '../src/index.js';
 import CWC from '@bitpay-labs/crypto-wallet-core';
 import sinon from 'sinon';
+import { createBurner, FakeNfc } from './burner/helpers.js';
 
 describe('HwProxy', function () {
   describe('isValid', function () {
@@ -33,6 +34,7 @@ describe('HwProxy', function () {
   
     it('should tell typescript that the chain is valid', async () => {
       await HwProxy.connect();
+      HwProxy.devices.burner.nfc = createBurner(new FakeNfc());
       const addresses: string[] = [];
       for (const chain of ['BTC', 'BCH', 'DOGE', 'not a chain', 'LTC', 'ETH', 'SOL']) {
         if (HwProxy.isValidChain('ledger', chain)) {
