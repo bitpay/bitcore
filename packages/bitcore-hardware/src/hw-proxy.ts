@@ -52,7 +52,14 @@ export class HardwareProxy implements Hardware {
    * await HwProxy.disconnect();
    * ```
    */
-  async disconnect() {
+  async disconnect(vendor?: Vendor, connection?: Connection) {
+    if (vendor && connection) {
+      if (this.devices[vendor][connection]) {
+        await this.devices[vendor][connection].disconnect();
+        delete this.devices[vendor][connection];
+      }
+      return;
+    }
     await this.runParallel('disconnect');
     this.devices = {
       ledger: {},

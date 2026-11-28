@@ -79,4 +79,21 @@ describe('HwProxy', function () {
       await HwProxy.disconnect();
     }
   });
+  it('should create and destroy only speculos when provided in argument', async () => {
+    (HwProxy.devices as any).fakeDevice = {
+      fakeConnection: {
+        connect: async () => {},
+        disconnect: async () => {}
+      }
+    } as any;
+    expect(HwProxy.devices.ledger.speculos).to.be.undefined;
+
+    await HwProxy.connect('ledger', 'speculos');
+    expect((HwProxy.devices as any).fakeDevice.fakeConnection).to.not.be.undefined;
+    expect(HwProxy.get('ledger', 'speculos')).to.not.be.undefined;
+
+    await HwProxy.disconnect('ledger', 'speculos');
+    expect((HwProxy.devices as any).fakeDevice.fakeConnection).to.not.be.undefined;
+    expect(HwProxy.get('ledger', 'speculos')).to.be.undefined;
+  });
 });

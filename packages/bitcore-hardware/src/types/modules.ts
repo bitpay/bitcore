@@ -14,5 +14,5 @@ export interface Module {
  */
 export interface Hardware extends Module {
   connect(...params: any): Promise<any>;
-  disconnect(): Promise<any>;
+  disconnect(...params: any): Promise<any>;
 };
