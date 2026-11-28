@@ -108,7 +108,7 @@ export default class Ledger implements Hardware {
                   signer = new SignerSolanaBuilder({
                     dmk: dmkDevice.dmk,
                     sessionId: dmkDevice.sessionId,
-                    solanaRPCURL: 'https://api.mainnet-beta.solana.com/',
+                    solanaRPCURL: this.solanaRpcUrl,
                   }).build();
                 } else {
                   signer = new SIGNER_CLASSES[chain]({ dmk: dmkDevice.dmk, sessionId: dmkDevice.sessionId }).build();

@@ -15,7 +15,7 @@ describe('Ledger Solana', function () {
   const deviceButtons = deviceClient.buttonFactory();
 
   before(async () => {
-    await HwProxy.connect();
+    await HwProxy.connect('ledger', 'speculos');
   });
 
   after(async () => {
@@ -74,5 +74,14 @@ describe('Ledger Solana', function () {
     const signature = SolKit.getSignatureFromTransaction(transaction);
     
     expect(SolKit.isSignature(signature)).to.be.true;
+  });
+
+  it('should use the configured Solana RPC URL', async() => {
+    await HwProxy.disconnect();
+    await HwProxy.connect('ledger', 'speculos', { solanaRpcUrl: 'http://api.devnet.solana.com/' });
+    expect(HwProxy.get('ledger', 'speculos').solanaRpcUrl).to.equal('http://api.devnet.solana.com/');
+    await HwProxy.disconnect();
+    await HwProxy.connect('ledger', 'speculos'); // reconnect with default settings
+    expect(HwProxy.get('ledger', 'speculos').solanaRpcUrl).to.not.equal('http://api.devnet.solana.com/');
   });
 });

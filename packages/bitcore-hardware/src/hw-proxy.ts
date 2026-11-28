@@ -26,10 +26,10 @@ export class HardwareProxy implements Hardware {
    * await HwProxy.connect();
    * ```
    */
-  async connect(vendor?: Vendor, connection?: Connection) {
+  async connect(vendor?: Vendor, connection?: Connection, config?: object) {
     if (vendor && connection) {
       try {
-        this.devices[vendor][connection] = new this.vendorClasses[vendor]({ connection });
+        this.devices[vendor][connection] = new this.vendorClasses[vendor]({ connection, ...config });
         await this.devices[vendor][connection].connect();
       } catch {
         if (this.devices[vendor][connection]) {
