@@ -215,8 +215,14 @@ export class SimplexService {
         timestamp: req.body.account_details.signup_login ? req.body.account_details.signup_login.timestamp : ''
       };
 
-      req.body.transaction_details.payment_details.payment_id = paymentId;
-      req.body.transaction_details.payment_details.order_id = orderId;
+      const paymentDetails = req.body.transaction_details.payment_details;
+      paymentDetails.payment_id = paymentId;
+      paymentDetails.order_id = orderId;
+
+      if (typeof paymentDetails.original_http_ref_url === 'string') {
+        // BitPay app <= 14.45.0 and Copay send 'https://https://...'. Keep only the last protocol.
+        paymentDetails.original_http_ref_url = paymentDetails.original_http_ref_url.replace(/^(?:https?:\/\/)+(?=https?:\/\/)/i, '');
+      }
 
       const headers = {
         'Content-Type': 'application/json',

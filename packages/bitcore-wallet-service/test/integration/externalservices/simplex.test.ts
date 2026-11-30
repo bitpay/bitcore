@@ -464,6 +464,32 @@ describe('Simplex integration', () => {
       capturedBody.account_details.signup_login.ip.should.equal('198.51.100.7');
     });
 
+    it('should remove a duplicated protocol from original_http_ref_url', async () => {
+      let capturedBody;
+      server.externalServices.simplex.request = {
+        post: (_url, opts, cb) => {
+          capturedBody = opts.body;
+          return cb(null, { body: {} });
+        },
+      };
+      req.body.transaction_details.payment_details.original_http_ref_url = 'https://https://bws.bitpay.com/static/simplex/';
+      await server.externalServices.simplex.simplexPaymentRequest(req);
+      capturedBody.transaction_details.payment_details.original_http_ref_url.should.equal('https://bws.bitpay.com/static/simplex/');
+    });
+
+    it('should not modify a valid original_http_ref_url', async () => {
+      let capturedBody;
+      server.externalServices.simplex.request = {
+        post: (_url, opts, cb) => {
+          capturedBody = opts.body;
+          return cb(null, { body: {} });
+        },
+      };
+      req.body.transaction_details.payment_details.original_http_ref_url = 'https://bws.bitpay.com/static/simplex/';
+      await server.externalServices.simplex.simplexPaymentRequest(req);
+      capturedBody.transaction_details.payment_details.original_http_ref_url.should.equal('https://bws.bitpay.com/static/simplex/');
+    });
+
     it('should return error if post returns error', async () => {
       const fakeRequest2 = {
         post: (_url, _opts, _cb) => { return _cb(new Error('Error'), null); },
