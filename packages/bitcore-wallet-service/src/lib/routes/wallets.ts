@@ -42,6 +42,10 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
     server.createWallet(req.body, (err, walletId) => {
       if (err) return returnError(err, res, req);
       res.json({ walletId });
+    }).catch(err => {
+      if (err instanceof ClientError) return returnError(err, res, req);
+      logger.error('Error creating wallet:', err);
+      returnError(new Error('Internal server error'), res, req);
     });
   });
 
