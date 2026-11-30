@@ -88,8 +88,7 @@ class Helpers {
       SESSIONS: 'sessions',
       PUSH_NOTIFICATION_SUBS: 'push_notification_subs',
       TX_CONFIRMATION_SUBS: 'tx_confirmation_subs',
-      LOCKS: 'locks',
-      MOONPAY_SWAPS: 'moonpay_swaps'
+      LOCKS: 'locks'
     };
 
 

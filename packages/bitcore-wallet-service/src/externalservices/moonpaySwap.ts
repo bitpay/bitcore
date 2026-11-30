@@ -1,3 +1,4 @@
+import { Web3 } from '@bitpay-labs/crypto-wallet-core';
 import * as request from 'request';
 import config from '../config';
 import { ClientError } from '../lib/errors/clienterror';
@@ -56,6 +57,7 @@ const STATUS_FIELDS = [
 ];
 
 const MAX_TX_REF_LENGTH = 256;
+const MAX_ADDRESS_LENGTH = 256;
 
 export class MoonpaySwapService {
   request: any = request;
@@ -103,7 +105,7 @@ export class MoonpaySwapService {
     return true;
   }
 
-  // txId and txHash are looked up in storage, so they can't be anything but a plain string
+  // txId and txHash can't be anything but a plain string
   private isValidTxRef(value): boolean {
     return typeof value === 'string' && value.length > 0 && value.length <= MAX_TX_REF_LENGTH;
   }
@@ -127,9 +129,68 @@ export class MoonpaySwapService {
     return body?.success === false && !Array.isArray(body);
   }
 
-  private isSwapOwner(walletId: string, txId: string): Promise<boolean> {
-    if (!walletId || !this.isValidTxRef(txId)) return Promise.resolve(false);
-    return this.storage.fetchMoonpaySwap({ walletId, txId }).then(swap => !!swap);
+  // The forms an address of the swap can be stored with in BWS. EVM addresses are stored checksummed,
+  // and swaps.xyz may answer them in any case. Every other chain is compared as is
+  private getAddressForms(address): string[] {
+    if (typeof address !== 'string' || !address.length || address.length > MAX_ADDRESS_LENGTH) return [];
+    const forms = [address];
+    if (/^0x[0-9a-fA-F]{40}$/.test(address)) {
+      forms.push(Web3.utils.toChecksumAddress(address.toLowerCase()), address.toLowerCase());
+    }
+    return forms;
+  }
+
+  // A swap belongs to the wallets it moves funds from or to: the wallet owns it if the sender,
+  // the refund address or the recipient is one of the addresses BWS created for it.
+  // The addresses are read from the swaps.xyz status, so a status without them belongs to nobody
+  private isSwapOwner(walletId: string, status): Promise<boolean> {
+    if (!walletId || !status || typeof status !== 'object') return Promise.resolve(false);
+    const actionRequest = status.actionRequest && typeof status.actionRequest === 'object' ? status.actionRequest : {};
+    const addresses = [
+      ...new Set(
+        [status.sender, actionRequest.sender, actionRequest.refundTo, actionRequest.recipient].flatMap(address =>
+          this.getAddressForms(address)
+        )
+      )
+    ];
+    if (!addresses.length) return Promise.resolve(false);
+    return new Promise((resolve, reject) => {
+      this.storage.fetchAddressesByWalletId(walletId, addresses, (err, result) => {
+        if (err) return reject(err);
+        return resolve(Array.isArray(result) && result.length > 0);
+      });
+    });
+  }
+
+  // Asks swaps.xyz for the status of a swap and only returns it if the swap belongs to the wallet.
+  // A swap of another wallet fails like a swap that doesn't exist
+  private async getOwnedStatus(
+    keys: { API: string; API_KEY: string },
+    walletId: string,
+    ref: { txId?: string; txHash?: string; chainId?: any },
+    failedMsg: string
+  ): Promise<any> {
+    // The txId is the only reference sent when present, so it can't vouch for the hash of another swap
+    const byTxId = ref.txId !== undefined;
+    const qs = this.getQueryString(ref, byTxId ? ['txId'] : ['txHash', 'chainId']);
+    const status = await this.moonpaySwapRequest('get', keys, `/getStatus?${qs}`, {
+      failedMsg,
+      emptyMsg: failedMsg
+    });
+
+    if (byTxId && status?.txId !== undefined && status?.txId !== null && status.txId !== ref.txId) {
+      throw new ClientError(failedMsg);
+    }
+    let isOwner = false;
+    try {
+      isOwner = await this.isSwapOwner(walletId, status);
+    } catch (err) {
+      logger.error(`Moonpay Swap owner could not be checked: ${err?.message || err}`);
+    }
+    if (!isOwner) {
+      throw new ClientError(failedMsg);
+    }
+    return status;
   }
 
   private getQueryString(body, allowedParams: string[]): string {
@@ -267,7 +328,7 @@ export class MoonpaySwapService {
     });
   }
 
-  moonpaySwapGetAction(req, walletId: string): Promise<any> {
+  moonpaySwapGetAction(req): Promise<any> {
     let keys;
     try {
       keys = this.moonpaySwapGetKeys(req);
@@ -293,31 +354,12 @@ export class MoonpaySwapService {
       return Promise.reject(new ClientError("Moonpay Swap's request has invalid arguments"));
     }
 
-    const failedMsg = 'Failed to get Moonpay Swap transaction';
-    if (!walletId) {
-      return Promise.reject(new ClientError(failedMsg));
-    }
-
     req.body.actionType = 'swap-action';
     const qs = this.getQueryString(req.body, ACTION_PARAMS);
     return this.moonpaySwapRequest('get', keys, `/getAction?${qs}`, {
-      failedMsg,
+      failedMsg: 'Failed to get Moonpay Swap transaction',
       emptyMsg: 'Moonpay Swap did not return a transaction',
       allowBusinessErrors: true
-    }).then(async action => {
-      // The status and the registration of a swap are only served to the wallet that got it here
-      if (!this.isValidTxRef(action?.txId)) {
-        logger.warn('Moonpay Swap did not return a valid txId for the transaction');
-        throw new ClientError(failedMsg);
-      }
-      try {
-        await this.storage.storeMoonpaySwap({ walletId, txId: action.txId });
-      } catch (err) {
-        // Without the record the wallet could sign a swap it can't track afterwards
-        logger.error(`Moonpay Swap could not be associated with the wallet: ${err?.message || err}`);
-        throw new ClientError(failedMsg);
-      }
-      return action;
     });
   }
 
@@ -339,27 +381,10 @@ export class MoonpaySwapService {
       return Promise.reject(new ClientError("Moonpay Swap's request has invalid arguments"));
     }
 
-    // A swap that belongs to another wallet fails like a swap that doesn't exist
-    const failedMsg = 'Failed to get Moonpay Swap status';
-    const emptyMsg = 'Moonpay Swap did not return a status';
-    return (async () => {
-      // The txId is checked before asking, and it is the only reference sent when present.
-      // A hash can only be resolved upstream, so its swap is checked before answering
-      if (byTxId && !(await this.isSwapOwner(walletId, txId))) {
-        throw new ClientError(failedMsg);
-      }
-
-      const qs = this.getQueryString(req.body, byTxId ? ['txId'] : ['txHash', 'chainId']);
-      const status = await this.moonpaySwapRequest('get', keys, `/getStatus?${qs}`, { failedMsg, emptyMsg });
-
-      const isOwner = byTxId
-        ? status?.txId === undefined || status?.txId === null || status.txId === txId
-        : await this.isSwapOwner(walletId, status?.txId);
-      if (!isOwner) {
-        throw new ClientError(failedMsg);
-      }
+    const ref = byTxId ? { txId } : { txHash, chainId: req.body.chainId };
+    return this.getOwnedStatus(keys, walletId, ref, 'Failed to get Moonpay Swap status').then(status => {
       if (typeof status?.status !== 'string') {
-        throw new ClientError(emptyMsg);
+        throw new ClientError('Moonpay Swap did not return a status');
       }
 
       const result = {};
@@ -367,7 +392,7 @@ export class MoonpaySwapService {
         if (status[field] !== undefined) result[field] = status[field];
       }
       return result;
-    })();
+    });
   }
 
   moonpaySwapRegisterTxs(req, walletId: string): Promise<any> {
@@ -387,11 +412,8 @@ export class MoonpaySwapService {
     }
 
     const failedMsg = 'Failed to register Moonpay Swap transaction';
-    return this.isSwapOwner(walletId, req.body.txId).then(isOwner => {
-      // Only the wallet that got the swap from getAction can attach a transaction to it
-      if (!isOwner) {
-        throw new ClientError(failedMsg);
-      }
+    // Only a wallet of the swap can attach a transaction to it, so the swap is looked up first
+    return this.getOwnedStatus(keys, walletId, { txId: req.body.txId }, failedMsg).then(() => {
       return this.moonpaySwapRequest('post', keys, '/registerTxs', {
         body: [{ txId: req.body.txId, txHash: req.body.txHash }],
         failedMsg,

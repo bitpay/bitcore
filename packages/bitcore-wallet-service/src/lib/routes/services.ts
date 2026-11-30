@@ -431,7 +431,7 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
 
   router.post('/v1/service/moonpaySwap/getAction', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+      return server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
     });
   });
 

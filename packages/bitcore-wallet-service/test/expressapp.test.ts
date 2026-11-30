@@ -838,7 +838,16 @@ describe('ExpressApp', function() {
           success: false,
           error: { code, name: 'BadRequestError', message: 'upstream detail', title: 'Bad Request', statusCode: 400, details }
         });
-        let originalMoonpaySwap, originalDisabled, swaps, service, upstream;
+        const SENDER = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+        const RECIPIENT = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
+        const swapStatus = (extra = {}) => ({
+          txId: '0xswap1',
+          status: 'pending',
+          sender: SENDER,
+          actionRequest: { sender: SENDER, recipient: RECIPIENT, refundTo: SENDER },
+          ...extra
+        });
+        let originalMoonpaySwap, originalDisabled, addresses, service, upstream, registered;
 
         function post(route, json, headers, cb) {
           sandbox.stub(WalletService, 'initialize').callsArg(1);
@@ -859,16 +868,22 @@ describe('ExpressApp', function() {
           originalDisabled = config.services.swapCrypto.moonpay.disabled;
           config.services.swapCrypto.moonpay.disabled = false;
           config.moonpaySwap = { sandbox: { api: 'moonpaySwapApi1', apiKey: 'moonpaySwapApiKey1' } };
-          swaps = [];
+          // The addresses BWS created for each wallet. The authenticated wallet is wallet-1
+          addresses = [];
           const storage = {
-            storeMoonpaySwap: async swap => { swaps.push(swap); },
-            fetchMoonpaySwap: async ({ walletId, txId }) => swaps.find(s => s.walletId === walletId && s.txId === txId)
+            fetchAddressesByWalletId: (walletId, list, cb) => {
+              cb(null, addresses.filter(a => a.walletId === walletId && list.includes(a.address)));
+            }
           };
           service = new MoonpaySwapService(storage);
           upstream = { statusCode: 200, body: {} };
+          registered = [];
           service.request = {
             get: (_url, _opts, cb) => cb(null, upstream),
-            post: (_url, _opts, cb) => cb(null, upstream)
+            post: (_url, opts, cb) => {
+              registered.push(opts.body);
+              cb(null, { statusCode: 200, body: [{ success: true }] });
+            }
           };
         });
         afterEach(function() {
@@ -929,19 +944,41 @@ describe('ExpressApp', function() {
           });
         }
 
-        it('/v1/service/moonpaySwap/getAction should associate the swap with the authenticated wallet', function(done) {
+        it('/v1/service/moonpaySwap/getAction should answer the transaction', function(done) {
           upstream = { statusCode: 200, body: { txId: '0xswap1', tx: { to: '0xrouter' } } };
           post('getAction', action(), authHeaders, function(res, resBody) {
             res.statusCode.should.equal(200);
-            resBody.txId.should.equal('0xswap1');
-            swaps.should.deep.equal([{ walletId: 'wallet-1', txId: '0xswap1' }]);
+            resBody.should.deep.equal({ txId: '0xswap1', tx: { to: '0xrouter' } });
             done();
           });
         });
 
-        it('/v1/service/moonpaySwap/getStatus should answer the status of a swap of the authenticated wallet', function(done) {
-          swaps.push({ walletId: 'wallet-1', txId: '0xswap1' });
-          upstream = { statusCode: 200, body: { txId: '0xswap1', status: 'pending', actionRequest: { recipient: '0xrecipient' } } };
+        for (const [owner, address] of [['sender', SENDER], ['recipient', RECIPIENT]]) {
+          it(`/v1/service/moonpaySwap/getStatus should answer the trimmed status to the wallet of the ${owner}`, function(done) {
+            addresses.push({ walletId: 'wallet-1', address });
+            upstream = { statusCode: 200, body: swapStatus() };
+            post('getStatus', { env: 'sandbox', txId: '0xswap1' }, authHeaders, function(res, resBody) {
+              res.statusCode.should.equal(200);
+              resBody.should.deep.equal({ txId: '0xswap1', status: 'pending' });
+              done();
+            });
+          });
+
+          it(`/v1/service/moonpaySwap/registerTxs should register a transaction of the wallet of the ${owner}`, function(done) {
+            addresses.push({ walletId: 'wallet-1', address });
+            upstream = { statusCode: 200, body: swapStatus() };
+            post('registerTxs', { env: 'sandbox', txId: '0xswap1', txHash: '0xabc' }, authHeaders, function(res, resBody) {
+              res.statusCode.should.equal(200);
+              resBody.should.deep.equal([{ success: true }]);
+              registered.should.deep.equal([[{ txId: '0xswap1', txHash: '0xabc' }]]);
+              done();
+            });
+          });
+        }
+
+        it('/v1/service/moonpaySwap/getStatus should match an EVM address in another case', function(done) {
+          addresses.push({ walletId: 'wallet-1', address: SENDER });
+          upstream = { statusCode: 200, body: swapStatus({ sender: SENDER.toLowerCase(), actionRequest: { sender: SENDER.toLowerCase() } }) };
           post('getStatus', { env: 'sandbox', txId: '0xswap1' }, authHeaders, function(res, resBody) {
             res.statusCode.should.equal(200);
             resBody.should.deep.equal({ txId: '0xswap1', status: 'pending' });
@@ -949,9 +986,9 @@ describe('ExpressApp', function() {
           });
         });
 
-        it('/v1/service/moonpaySwap/getStatus should answer 400 for a swap of another wallet', function(done) {
-          swaps.push({ walletId: 'wallet-2', txId: '0xswap1' });
-          upstream = { statusCode: 200, body: { txId: '0xswap1', status: 'pending', actionRequest: { recipient: '0xrecipient' } } };
+        it('/v1/service/moonpaySwap/getStatus should answer 400 to a wallet that owns no address of the swap', function(done) {
+          addresses.push({ walletId: 'wallet-2', address: SENDER }, { walletId: 'wallet-2', address: RECIPIENT });
+          upstream = { statusCode: 200, body: swapStatus() };
           post('getStatus', { env: 'sandbox', txId: '0xswap1' }, authHeaders, function(res, resBody) {
             res.statusCode.should.equal(400);
             resBody.should.deep.equal({ code: 'BADREQUEST', message: 'Failed to get Moonpay Swap status' });
@@ -959,22 +996,33 @@ describe('ExpressApp', function() {
           });
         });
 
-        it('/v1/service/moonpaySwap/registerTxs should answer 400 for a swap of another wallet', function(done) {
-          swaps.push({ walletId: 'wallet-2', txId: '0xswap1' });
-          upstream = { statusCode: 200, body: [{ success: true }] };
-          post('registerTxs', { env: 'sandbox', txId: '0xswap1', txHash: '0xabc' }, authHeaders, function(res, resBody) {
+        it('/v1/service/moonpaySwap/getStatus should answer 400 if the status has no addresses', function(done) {
+          addresses.push({ walletId: 'wallet-1', address: SENDER });
+          upstream = { statusCode: 200, body: { txId: '0xswap1', status: 'pending' } };
+          post('getStatus', { env: 'sandbox', txId: '0xswap1' }, authHeaders, function(res, resBody) {
             res.statusCode.should.equal(400);
-            resBody.should.deep.equal({ code: 'BADREQUEST', message: 'Failed to register Moonpay Swap transaction' });
+            resBody.should.deep.equal({ code: 'BADREQUEST', message: 'Failed to get Moonpay Swap status' });
             done();
           });
         });
 
-        it('/v1/service/moonpaySwap/registerTxs should register a transaction of the authenticated wallet', function(done) {
-          swaps.push({ walletId: 'wallet-1', txId: '0xswap1' });
-          upstream = { statusCode: 200, body: [{ success: true }] };
+        it('/v1/service/moonpaySwap/getStatus should answer 400 if Moonpay Swap answers with another swap', function(done) {
+          addresses.push({ walletId: 'wallet-1', address: SENDER });
+          upstream = { statusCode: 200, body: swapStatus({ txId: '0xotherSwap' }) };
+          post('getStatus', { env: 'sandbox', txId: '0xswap1' }, authHeaders, function(res, resBody) {
+            res.statusCode.should.equal(400);
+            resBody.should.deep.equal({ code: 'BADREQUEST', message: 'Failed to get Moonpay Swap status' });
+            done();
+          });
+        });
+
+        it('/v1/service/moonpaySwap/registerTxs should answer 400 and never register for a wallet that owns no address of the swap', function(done) {
+          addresses.push({ walletId: 'wallet-2', address: SENDER });
+          upstream = { statusCode: 200, body: swapStatus() };
           post('registerTxs', { env: 'sandbox', txId: '0xswap1', txHash: '0xabc' }, authHeaders, function(res, resBody) {
-            res.statusCode.should.equal(200);
-            resBody.should.deep.equal([{ success: true }]);
+            res.statusCode.should.equal(400);
+            resBody.should.deep.equal({ code: 'BADREQUEST', message: 'Failed to register Moonpay Swap transaction' });
+            registered.should.deep.equal([]);
             done();
           });
         });

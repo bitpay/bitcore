@@ -275,7 +275,7 @@ describe('Moonpay Swap integration', () => {
       ['moonpaySwapGetTokenList', () => server.externalServices.moonpaySwap.moonpaySwapGetTokenList({ headers: {}, body: { env: 'sandbox', chainId: 1 } }), 'Failed to get Moonpay Swap supported tokens'],
       ['moonpaySwapGetPaths', () => server.externalServices.moonpaySwap.moonpaySwapGetPaths({ headers: {}, body: { env: 'sandbox', srcChainId: 1, srcToken: '0x0' } }), 'Failed to get Moonpay Swap paths'],
       ['moonpaySwapGetQuote', () => server.externalServices.moonpaySwap.moonpaySwapGetQuote({ headers: {}, body: quoteBody() }), 'Failed to get Moonpay Swap quote'],
-      ['moonpaySwapGetAction', () => server.externalServices.moonpaySwap.moonpaySwapGetAction({ headers: {}, body: actionBody() }, server.walletId), 'Failed to get Moonpay Swap transaction'],
+      ['moonpaySwapGetAction', () => server.externalServices.moonpaySwap.moonpaySwapGetAction({ headers: {}, body: actionBody() }), 'Failed to get Moonpay Swap transaction'],
     ];
 
     for (const [method, call, failedMsg] of calls) {
@@ -583,7 +583,7 @@ describe('Moonpay Swap integration', () => {
 
     it('should work properly if req is OK', async () => {
       const spy = sandbox.spy(fakeRequest, 'get');
-      const data = await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+      const data = await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
       should.exist(data);
       data.txId.should.equal('0xswap1');
       spy.args[0][0].should.contain('moonpaySwapApi1/getAction?actionType=swap-action&sender=0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045');
@@ -592,7 +592,7 @@ describe('Moonpay Swap integration', () => {
 
     it('should set a request timeout', async () => {
       const spy = sandbox.spy(fakeRequest, 'get');
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
       spy.args[0][1].timeout.should.equal(30000);
     });
 
@@ -601,7 +601,7 @@ describe('Moonpay Swap integration', () => {
         get: (_url, _opts, cb) => { return cb(new Error('Error')); },
       };
       try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
         should.fail('should have thrown');
       } catch (err) {
         loggerError.args[0][0].should.contain('moonpaySwapApi1/getAction');
@@ -615,7 +615,7 @@ describe('Moonpay Swap integration', () => {
         get: (url, _opts, cb) => { return cb(new Error(`Invalid URI "${url}"`)); },
       };
       try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
         should.fail('should have thrown');
       } catch (err) {
         loggerError.args[0][0].should.contain('Invalid URI');
@@ -626,7 +626,7 @@ describe('Moonpay Swap integration', () => {
     it('should not let the client set appFees', async () => {
       req.body.appFees = [{ bps: 50, receiverAddress: '0x123' }];
       const spy = sandbox.spy(fakeRequest, 'get');
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
       spy.args[0][0].should.not.contain('appFees');
     });
 
@@ -634,7 +634,7 @@ describe('Moonpay Swap integration', () => {
       req.body.amount = '0.5';
       const spy = sandbox.spy(fakeRequest, 'get');
       try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Moonpay Swap\'s request has invalid arguments');
@@ -642,45 +642,17 @@ describe('Moonpay Swap integration', () => {
       }
     });
 
-    it('should associate the swap with the wallet', async () => {
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
-      const swap = await server.storage.fetchMoonpaySwap({ walletId: server.walletId, txId: '0xswap1' });
-      should.exist(swap);
-      swap.walletId.should.equal(server.walletId);
-      swap.txId.should.equal('0xswap1');
-      should.exist(swap.createdOn);
-      should.not.exist(await server.storage.fetchMoonpaySwap({ walletId: 'other-wallet', txId: '0xswap1' }));
-    });
-
-    it('should work if the wallet gets the same swap again', async () => {
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
-      req.body.env = 'sandbox';
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
-      const count = await server.storage.db.collection('moonpay_swaps').countDocuments({ txId: '0xswap1' });
-      count.should.equal(1);
-    });
-
-    it('should not take the swap away from the wallet if another wallet gets the same txId', async () => {
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
-      req.body.env = 'sandbox';
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, 'other-wallet');
-      should.exist(await server.storage.fetchMoonpaySwap({ walletId: server.walletId, txId: '0xswap1' }));
-      should.exist(await server.storage.fetchMoonpaySwap({ walletId: 'other-wallet', txId: '0xswap1' }));
-    });
-
-    it('should not associate anything if Moonpay Swap answers with a swap error', async () => {
+    it('should reject a swap error as MOONPAY_SWAP_ERROR', async () => {
       server.externalServices.moonpaySwap.request = {
-        get: (_url, _opts, cb) => { return cb(null, { statusCode: 400, body: { success: false, error: { code: 'AMOUNT_TOO_LOW', message: 'too low', txId: '0xswap1' }, txId: '0xswap1' } }); },
+        get: (_url, _opts, cb) => { return cb(null, { statusCode: 400, body: { success: false, error: { code: 'AMOUNT_TOO_LOW', message: 'too low' } } }); },
       };
       try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
         should.fail('should have thrown');
       } catch (err) {
         err.code.should.equal('MOONPAY_SWAP_ERROR');
         err.messageData.should.deep.equal({ code: 'AMOUNT_TOO_LOW' });
       }
-      const count = await server.storage.db.collection('moonpay_swaps').countDocuments({});
-      count.should.equal(0);
     });
 
     it('should return a sanitized error if a 200 carries an error envelope', async () => {
@@ -688,55 +660,17 @@ describe('Moonpay Swap integration', () => {
         get: (_url, _opts, cb) => { return cb(null, { statusCode: 200, body: { success: false, error: { code: 'INTERNAL', message: 'upstream detail' } } }); },
       };
       try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Failed to get Moonpay Swap transaction');
-      }
-    });
-
-    for (const txId of [undefined, '', 123, { $gt: '' }, 'a'.repeat(257)]) {
-      it(`should return error if the transaction comes with txId ${JSON.stringify(txId)?.slice(0, 20)}`, async () => {
-        server.externalServices.moonpaySwap.request = {
-          get: (_url, _opts, cb) => { return cb(null, { statusCode: 200, body: { txId, tx: { to: '0xrouter' } } }); },
-        };
-        try {
-          await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
-          should.fail('should have thrown');
-        } catch (err) {
-          err.message.should.equal('Failed to get Moonpay Swap transaction');
-          const count = await server.storage.db.collection('moonpay_swaps').countDocuments({});
-          count.should.equal(0);
-        }
-      });
-    }
-
-    it('should return error and not hand out the transaction if the swap can not be associated', async () => {
-      sandbox.stub(server.storage, 'storeMoonpaySwap').rejects(new Error('db down'));
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap transaction');
-        loggerError.callCount.should.equal(1);
-      }
-    });
-
-    it('should return error and not call Moonpay Swap without a wallet', async () => {
-      const spy = sandbox.spy(fakeRequest, 'get');
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, undefined);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap transaction');
-        spy.called.should.equal(false);
       }
     });
 
     it('should always request a swap action', async () => {
       req.body.actionType = 'evm-calldata-tx';
       const spy = sandbox.spy(fakeRequest, 'get');
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
       spy.args[0][0].should.contain('actionType=swap-action');
       spy.args[0][0].should.not.contain('evm-calldata-tx');
     });
@@ -745,7 +679,7 @@ describe('Moonpay Swap integration', () => {
       req.body.recipient = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
       req.body.returnDepositAddress = true;
       const spy = sandbox.spy(fakeRequest, 'get');
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+      await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
       spy.args[0][0].should.contain('recipient=bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh');
       spy.args[0][0].should.contain('returnDepositAddress=true');
     });
@@ -754,7 +688,7 @@ describe('Moonpay Swap integration', () => {
       delete req.body.slippage;
 
       try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Moonpay Swap\'s request missing arguments');
@@ -768,7 +702,7 @@ describe('Moonpay Swap integration', () => {
 
       server.externalServices.moonpaySwap.request = fakeRequest2;
       try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Moonpay Swap did not return a transaction');
@@ -776,372 +710,370 @@ describe('Moonpay Swap integration', () => {
     });
   });
 
-  describe('#moonpaySwapGetStatus', () => {
+  describe('swap ownership', () => {
+    const SENDER = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+    const RECIPIENT = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
+    const SOL_ADDRESS = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
     const upstreamStatus = (extra = {}) => ({
       txId: '0xswap1',
       status: 'pending',
-      sender: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+      sender: SENDER,
       srcChainId: 8453,
-      dstChainId: 42161,
+      dstChainId: 999000313,
       srcTxHash: '0xabc',
       dstTxHash: null,
       refundTxHash: null,
       estimatedSecondsRemaining: 30,
       usdValue: 12.5,
       org: { appId: 'bitpay' },
-      actionRequest: { recipient: '0xrecipient', refundTo: '0xrefund' },
+      actionRequest: { sender: SENDER, recipient: RECIPIENT, refundTo: SENDER },
       actionResponse: { tx: { to: '0xrouter' } },
       srcTx: { txHash: '0xabc', toAddress: '0xrouter' },
       dstTx: null,
       bridgeDetails: { bridge: 'x' },
       ...extra
     });
+    const trimmed = {
+      txId: '0xswap1',
+      status: 'pending',
+      srcChainId: 8453,
+      dstChainId: 999000313,
+      srcTxHash: '0xabc',
+      dstTxHash: null,
+      refundTxHash: null,
+      estimatedSecondsRemaining: 30
+    };
+    // BWS stores an address like this when it creates it for a wallet. EVM ones are checksummed
+    const giveAddress = (walletId, address, coin) =>
+      server.storage.db.collection('addresses').insertOne({ walletId, address, coin, chain: coin });
     let statusBody;
+    let getSpy: sinon.SinonSpy;
+    let postSpy: sinon.SinonSpy;
 
-    beforeEach(async () => {
-      req = {
-        headers: {},
-        body: {
-          env: 'sandbox',
-          txId: '0xswap1',
-        }
-      };
+    const expectRejected = async (call: () => Promise<any>, message: string) => {
+      try {
+        await call();
+      } catch (err) {
+        err.message.should.equal(message);
+        err.code.should.equal('BADREQUEST');
+        JSON.stringify(err).should.not.contain(RECIPIENT);
+        return;
+      }
+      should.fail('should have thrown');
+    };
+
+    beforeEach(() => {
       statusBody = upstreamStatus();
       fakeRequest.get = (_url, _opts, _cb) => { return _cb(null, { statusCode: 200, body: statusBody }); };
+      getSpy = sandbox.spy(fakeRequest, 'get');
+      postSpy = sandbox.spy(fakeRequest, 'post');
       server.externalServices.moonpaySwap.request = fakeRequest;
-      await server.storage.storeMoonpaySwap({ walletId: server.walletId, txId: '0xswap1' });
     });
 
-    it('should return the status of a swap of the wallet by txId', async () => {
-      const spy = sandbox.spy(fakeRequest, 'get');
-      const data = await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-      spy.args[0][0].should.equal('moonpaySwapApi1/getStatus?txId=0xswap1');
-      data.should.deep.equal({
-        txId: '0xswap1',
-        status: 'pending',
-        srcChainId: 8453,
-        dstChainId: 42161,
-        srcTxHash: '0xabc',
-        dstTxHash: null,
-        refundTxHash: null,
-        estimatedSecondsRemaining: 30
+    describe('#moonpaySwapGetStatus', () => {
+      const getStatus = (walletId = server.walletId) => server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, walletId);
+      const failedMsg = 'Failed to get Moonpay Swap status';
+
+      beforeEach(() => {
+        req = { headers: {}, body: { env: 'sandbox', txId: '0xswap1' } };
       });
-    });
 
-    it('should not return the addresses nor the request of the swap', async () => {
-      const data = await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-      for (const field of ['sender', 'actionRequest', 'actionResponse', 'srcTx', 'dstTx', 'usdValue', 'org', 'bridgeDetails']) {
-        should.not.exist(data[field]);
-      }
-      JSON.stringify(data).should.not.contain('0xrecipient');
-      JSON.stringify(data).should.not.contain('0xrefund');
-    });
-
-    it('should return the status of a swap the wallet got from getAction', async () => {
-      fakeRequest.get = (_url, _opts, _cb) => { return _cb(null, { statusCode: 200, body: { txId: '0xswap2', tx: { to: '0xrouter' } } }); };
-      await server.externalServices.moonpaySwap.moonpaySwapGetAction({
-        headers: {},
-        body: {
-          env: 'sandbox',
-          sender: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
-          srcChainId: 8453,
-          srcToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
-          dstChainId: 42161,
-          dstToken: '0x0000000000000000000000000000000000000000',
-          amount: '5000000',
-          swapDirection: 'exact-amount-in',
-          slippage: 100,
-        }
-      }, server.walletId);
-      fakeRequest.get = (_url, _opts, _cb) => { return _cb(null, { statusCode: 200, body: upstreamStatus({ txId: '0xswap2' }) }); };
-      req.body.txId = '0xswap2';
-      const data = await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-      data.txId.should.equal('0xswap2');
-      data.status.should.equal('pending');
-    });
-
-    it('should return error and not call Moonpay Swap if the txId belongs to another wallet', async () => {
-      const spy = sandbox.spy(fakeRequest, 'get');
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, 'other-wallet');
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap status');
-        spy.called.should.equal(false);
-      }
-    });
-
-    it('should return error and not call Moonpay Swap if the txId is unknown', async () => {
-      req.body.txId = '0xunknown';
-      const spy = sandbox.spy(fakeRequest, 'get');
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap status');
-        spy.called.should.equal(false);
-      }
-    });
-
-    it('should return error without a wallet', async () => {
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, undefined);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap status');
-      }
-    });
-
-    it('should return the status of a swap of the wallet by txHash', async () => {
-      delete req.body.txId;
-      req.body.txHash = '0xabc';
-      req.body.chainId = 8453;
-      const spy = sandbox.spy(fakeRequest, 'get');
-      const data = await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-      spy.args[0][0].should.equal('moonpaySwapApi1/getStatus?txHash=0xabc&chainId=8453');
-      data.txId.should.equal('0xswap1');
-      should.not.exist(data.actionRequest);
-    });
-
-    it('should return the same error as a failed request if the txHash is of a swap of another wallet', async () => {
-      delete req.body.txId;
-      req.body.txHash = '0xabc';
-      req.body.chainId = 8453;
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, 'other-wallet');
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap status');
-        JSON.stringify(err).should.not.contain('0xrecipient');
-      }
-    });
-
-    it('should return error if the txHash is of a swap that was not made through BWS', async () => {
-      delete req.body.txId;
-      req.body.txHash = '0xforeign';
-      statusBody = upstreamStatus({ txId: '0xforeignSwap' });
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap status');
-      }
-    });
-
-    it('should return error if the status found by txHash has no txId', async () => {
-      delete req.body.txId;
-      req.body.txHash = '0xabc';
-      statusBody = upstreamStatus({ txId: undefined });
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap status');
-      }
-    });
-
-    it('should not let a txId of the wallet vouch for the txHash of another swap', async () => {
-      req.body.txHash = '0xvictim';
-      req.body.chainId = 1;
-      const spy = sandbox.spy(fakeRequest, 'get');
-      await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-      spy.args[0][0].should.equal('moonpaySwapApi1/getStatus?txId=0xswap1');
-    });
-
-    it('should return error if Moonpay Swap answers a txId lookup with another swap', async () => {
-      statusBody = upstreamStatus({ txId: '0xvictimSwap' });
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap status');
-      }
-    });
-
-    it('should return a sanitized error if a 200 carries an error envelope', async () => {
-      statusBody = { txId: '0xswap1', success: false, error: { code: 'AMOUNT_TOO_LOW', message: 'upstream detail' } };
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to get Moonpay Swap status');
-        err.code.should.equal('BADREQUEST');
-      }
-    });
-
-    it('should return error if the response has no status', async () => {
-      statusBody = { txId: '0xswap1' };
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Moonpay Swap did not return a status');
-      }
-    });
-
-    for (const statusCode of [400, 404, 429, 500]) {
-      it(`should return a sanitized error if Moonpay Swap answers ${statusCode} with a body`, async () => {
-        fakeRequest.get = (_url, _opts, _cb) => {
-          return _cb(null, { statusCode, body: { success: false, error: { code: 'AMOUNT_TOO_LOW', message: 'upstream detail' } } });
-        };
-        try {
-          await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-          should.fail('should have thrown');
-        } catch (err) {
-          err.message.should.equal('Failed to get Moonpay Swap status');
-        }
+      it('should return the trimmed status to the wallet of the sender', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        const data = await getStatus();
+        getSpy.args[0][0].should.equal('moonpaySwapApi1/getStatus?txId=0xswap1');
+        data.should.deep.equal(trimmed);
       });
-    }
 
-    for (const [param, value] of [
-      ['txId', { $gt: '' }],
-      ['txId', ['0xswap1']],
-      ['txId', 123],
-      ['txId', 'a'.repeat(257)],
-      ['txHash', { $gt: '' }],
-      ['txHash', 123],
-    ] as [string, any][]) {
-      it(`should return error and not call Moonpay Swap if ${param} is ${JSON.stringify(value).slice(0, 20)}`, async () => {
-        delete req.body.txId;
-        req.body[param] = value;
-        const spy = sandbox.spy(fakeRequest, 'get');
-        try {
-          await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-          should.fail('should have thrown');
-        } catch (err) {
-          err.message.should.equal('Moonpay Swap\'s request has invalid arguments');
+      it('should return the status to the wallet of the recipient', async () => {
+        await giveAddress(server.walletId, RECIPIENT, 'btc');
+        const data = await getStatus();
+        data.should.deep.equal(trimmed);
+      });
+
+      it('should return the status to a wallet that owns an address created through BWS', async () => {
+        const address = await util.promisify(server.createAddress).bind(server)({});
+        statusBody = upstreamStatus({ sender: 'someone', actionRequest: { sender: 'someone', recipient: address.address, refundTo: 'someone' } });
+        const data = await getStatus();
+        data.should.deep.equal(trimmed);
+      });
+
+      for (const field of ['sender', 'refundTo', 'recipient']) {
+        it(`should return the status if only actionRequest.${field} belongs to the wallet`, async () => {
+          await giveAddress(server.walletId, SOL_ADDRESS, 'sol');
+          statusBody = upstreamStatus({ sender: undefined, actionRequest: { [field]: SOL_ADDRESS } });
+          const data = await getStatus();
+          data.should.deep.equal(trimmed);
+        });
+      }
+
+      it('should return the status if only the top level sender belongs to the wallet', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        statusBody = upstreamStatus({ actionRequest: undefined });
+        const data = await getStatus();
+        data.should.deep.equal(trimmed);
+      });
+
+      for (const [name, variant] of [['lowercase', SENDER.toLowerCase()], ['uppercase', '0x' + SENDER.slice(2).toUpperCase()]]) {
+        it(`should match an EVM address answered in ${name}`, async () => {
+          await giveAddress(server.walletId, SENDER, 'eth');
+          statusBody = upstreamStatus({ sender: variant, actionRequest: { sender: variant, recipient: RECIPIENT, refundTo: variant } });
+          const data = await getStatus();
+          data.should.deep.equal(trimmed);
+        });
+      }
+
+      it('should match an EVM address stored in lowercase', async () => {
+        await giveAddress(server.walletId, SENDER.toLowerCase(), 'eth');
+        const data = await getStatus();
+        data.should.deep.equal(trimmed);
+      });
+
+      it('should not match a non EVM address in another case', async () => {
+        await giveAddress(server.walletId, SOL_ADDRESS, 'sol');
+        statusBody = upstreamStatus({ sender: SOL_ADDRESS.toLowerCase(), actionRequest: { sender: SOL_ADDRESS.toUpperCase() } });
+        await expectRejected(() => getStatus(), failedMsg);
+      });
+
+      it('should not return the addresses nor the request of the swap to its owner', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        const data = await getStatus();
+        for (const field of ['sender', 'actionRequest', 'actionResponse', 'srcTx', 'dstTx', 'usdValue', 'org', 'bridgeDetails']) {
+          should.not.exist(data[field]);
+        }
+        JSON.stringify(data).should.not.contain(RECIPIENT);
+        JSON.stringify(data).should.not.contain(SENDER);
+      });
+
+      it('should return the same error as a failed request to a wallet that owns no address of the swap', async () => {
+        await giveAddress(server.walletId, '0x1111111111111111111111111111111111111111', 'eth');
+        await giveAddress('other-wallet', SENDER, 'eth');
+        await expectRejected(() => getStatus(), failedMsg);
+        getSpy.callCount.should.equal(1);
+      });
+
+      it('should return error without a wallet', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        await expectRejected(() => getStatus(null), failedMsg);
+      });
+
+      for (const [name, extra] of [
+        ['no addresses', { sender: undefined, actionRequest: undefined }],
+        ['empty addresses', { sender: '', actionRequest: { sender: '', recipient: null, refundTo: undefined } }],
+        ['addresses that are not strings', { sender: { $ne: null }, actionRequest: { sender: ['x'], recipient: 123, refundTo: { $gt: '' } } }],
+        ['an actionRequest that is not an object', { sender: 42, actionRequest: 'recipient' }],
+        ['addresses that are too long', { sender: 'a'.repeat(257), actionRequest: {} }],
+      ] as [string, any][]) {
+        it(`should return error and not query the addresses if the status has ${name}`, async () => {
+          await giveAddress(server.walletId, SENDER, 'eth');
+          const spy = sandbox.spy(server.storage, 'fetchAddressesByWalletId');
+          statusBody = upstreamStatus(extra);
+          await expectRejected(() => getStatus(), failedMsg);
           spy.called.should.equal(false);
-        }
+        });
+      }
+
+      it('should only query the addresses with strings', async () => {
+        await giveAddress(server.walletId, RECIPIENT, 'btc');
+        const spy = sandbox.spy(server.storage, 'fetchAddressesByWalletId');
+        statusBody = upstreamStatus({ sender: { $ne: null }, actionRequest: { sender: 123, recipient: RECIPIENT, refundTo: SENDER.toLowerCase() } });
+        await getStatus();
+        spy.args[0][0].should.equal(server.walletId);
+        spy.args[0][1].should.have.members([SENDER.toLowerCase(), SENDER, RECIPIENT]);
+        spy.args[0][1].length.should.equal(3);
+        spy.args[0][1].every(a => typeof a === 'string').should.equal(true);
       });
-    }
 
-    it('should return error if it does not have any of the required parameters', async () => {
-      delete req.body.txId;
-
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Moonpay Swap\'s request missing arguments');
-      }
-    });
-  });
-
-  describe('#moonpaySwapRegisterTxs', () => {
-    beforeEach(async () => {
-      req = {
-        headers: {},
-        body: {
-          env: 'sandbox',
-          txId: '0xdef',
-          txHash: 'abc123',
-        }
-      };
-      server.externalServices.moonpaySwap.request = fakeRequest;
-      await server.storage.storeMoonpaySwap({ walletId: server.walletId, txId: '0xdef' });
-    });
-
-    it('should post the transaction to register', async () => {
-      const spy = sandbox.spy(fakeRequest, 'post');
-      const data = await server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
-      should.exist(data);
-      spy.args[0][0].should.equal('moonpaySwapApi1/registerTxs');
-      spy.args[0][1].body.should.deep.equal([{ txId: '0xdef', txHash: 'abc123' }]);
-      loggerWarn.called.should.equal(false);
-    });
-
-    it('should return error and not call Moonpay Swap if the swap belongs to another wallet', async () => {
-      const spy = sandbox.spy(fakeRequest, 'post');
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, 'other-wallet');
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to register Moonpay Swap transaction');
-        spy.called.should.equal(false);
-      }
-    });
-
-    it('should return error and not call Moonpay Swap if the swap is unknown', async () => {
-      req.body.txId = '0xunknown';
-      const spy = sandbox.spy(fakeRequest, 'post');
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to register Moonpay Swap transaction');
-        spy.called.should.equal(false);
-      }
-    });
-
-    for (const [param, value] of [
-      ['txId', { $gt: '' }],
-      ['txId', 123],
-      ['txHash', { $gt: '' }],
-      ['txHash', 'a'.repeat(257)],
-    ] as [string, any][]) {
-      it(`should return error and not call Moonpay Swap if ${param} is ${JSON.stringify(value).slice(0, 20)}`, async () => {
-        req.body[param] = value;
-        const spy = sandbox.spy(fakeRequest, 'post');
-        try {
-          await server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
-          should.fail('should have thrown');
-        } catch (err) {
-          err.message.should.equal('Moonpay Swap\'s request has invalid arguments');
-          spy.called.should.equal(false);
-        }
-      });
-    }
-
-    it('should return error if Moonpay Swap does not accept the registration', async () => {
-      server.externalServices.moonpaySwap.request = {
-        post: (_url, _opts, cb) => { return cb(null, { statusCode: 200, body: [{ success: false, error: 'Transaction not found' }] }); },
-      };
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Failed to register Moonpay Swap transaction');
-      }
-    });
-
-    for (const statusCode of [429, 500]) {
-      it(`should return a sanitized error if Moonpay Swap answers ${statusCode} with a body`, async () => {
-        server.externalServices.moonpaySwap.request = {
-          post: (_url, _opts, cb) => { return cb(null, { statusCode, body: [{ success: true }] }); },
-        };
-        try {
-          await server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
-          should.fail('should have thrown');
-        } catch (err) {
-          err.message.should.equal('Failed to register Moonpay Swap transaction');
-        }
-      });
-    }
-
-    it('should return error if there is some missing arguments', async () => {
-      delete req.body.txHash;
-
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Moonpay Swap\'s request missing arguments');
-      }
-    });
-
-    it('should return error if post returns error', async () => {
-      const fakeRequest2 = {
-        post: (_url, _opts, _cb) => { return _cb(new Error('Error')); },
-      };
-
-      server.externalServices.moonpaySwap.request = fakeRequest2;
-      try {
-        await server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
-        should.fail('should have thrown');
-      } catch (err) {
+      it('should return error if the addresses can not be checked', async () => {
+        sandbox.stub(server.storage, 'fetchAddressesByWalletId').callsArgWith(2, new Error('db down'));
+        await expectRejected(() => getStatus(), failedMsg);
         loggerError.callCount.should.equal(1);
-        err.message.should.equal('Failed to register Moonpay Swap transaction');
+      });
+
+      it('should return the status of a swap of the wallet by txHash', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        req.body = { env: 'sandbox', txHash: '0xabc', chainId: 8453 };
+        const data = await getStatus();
+        getSpy.args[0][0].should.equal('moonpaySwapApi1/getStatus?txHash=0xabc&chainId=8453');
+        data.should.deep.equal(trimmed);
+      });
+
+      it('should return error if the txHash is of a swap of another wallet', async () => {
+        await giveAddress('other-wallet', SENDER, 'eth');
+        req.body = { env: 'sandbox', txHash: '0xabc', chainId: 8453 };
+        await expectRejected(() => getStatus(), failedMsg);
+      });
+
+      it('should only send the txId when a txHash comes with it', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        req.body.txHash = '0xvictim';
+        req.body.chainId = 1;
+        await getStatus();
+        getSpy.args[0][0].should.equal('moonpaySwapApi1/getStatus?txId=0xswap1');
+      });
+
+      it('should return error if Moonpay Swap answers a txId lookup with another swap', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        statusBody = upstreamStatus({ txId: '0xotherSwap' });
+        await expectRejected(() => getStatus(), failedMsg);
+      });
+
+      it('should return a sanitized error if a 200 carries an error envelope', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        statusBody = { txId: '0xswap1', sender: SENDER, success: false, error: { code: 'AMOUNT_TOO_LOW', message: 'upstream detail' } };
+        await expectRejected(() => getStatus(), failedMsg);
+      });
+
+      it('should return error if the response has no status', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        statusBody = upstreamStatus({ status: undefined });
+        await expectRejected(() => getStatus(), 'Moonpay Swap did not return a status');
+      });
+
+      it('should return error if the response is empty', async () => {
+        statusBody = undefined;
+        await expectRejected(() => getStatus(), failedMsg);
+      });
+
+      for (const statusCode of [400, 404, 429, 500]) {
+        it(`should return a sanitized error if Moonpay Swap answers ${statusCode} with a body`, async () => {
+          await giveAddress(server.walletId, SENDER, 'eth');
+          fakeRequest.get = (_url, _opts, _cb) => {
+            return _cb(null, { statusCode, body: { success: false, error: { code: 'AMOUNT_TOO_LOW', message: 'upstream detail' } } });
+          };
+          await expectRejected(() => getStatus(), failedMsg);
+        });
       }
+
+      for (const [param, value] of [
+        ['txId', { $gt: '' }],
+        ['txId', ['0xswap1']],
+        ['txId', 123],
+        ['txId', 'a'.repeat(257)],
+        ['txHash', { $gt: '' }],
+        ['txHash', 123],
+      ] as [string, any][]) {
+        it(`should return error and not call Moonpay Swap if ${param} is ${JSON.stringify(value).slice(0, 20)}`, async () => {
+          delete req.body.txId;
+          req.body[param] = value;
+          await expectRejected(() => getStatus(), 'Moonpay Swap\'s request has invalid arguments');
+          getSpy.called.should.equal(false);
+        });
+      }
+
+      it('should return error if it does not have any of the required parameters', async () => {
+        delete req.body.txId;
+        await expectRejected(() => getStatus(), 'Moonpay Swap\'s request missing arguments');
+      });
+    });
+
+    describe('#moonpaySwapRegisterTxs', () => {
+      const register = (walletId = server.walletId) => server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, walletId);
+      const failedMsg = 'Failed to register Moonpay Swap transaction';
+
+      beforeEach(() => {
+        req = { headers: {}, body: { env: 'sandbox', txId: '0xswap1', txHash: 'abc123' } };
+      });
+
+      it('should look the swap up and then post the transaction of the wallet of the sender', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        const data = await register();
+        data.should.deep.equal([{ success: true }]);
+        getSpy.args[0][0].should.equal('moonpaySwapApi1/getStatus?txId=0xswap1');
+        postSpy.args[0][0].should.equal('moonpaySwapApi1/registerTxs');
+        postSpy.args[0][1].body.should.deep.equal([{ txId: '0xswap1', txHash: 'abc123' }]);
+        getSpy.calledBefore(postSpy).should.equal(true);
+        loggerWarn.called.should.equal(false);
+      });
+
+      it('should post the transaction of the wallet of the recipient', async () => {
+        await giveAddress(server.walletId, RECIPIENT, 'btc');
+        await register();
+        postSpy.callCount.should.equal(1);
+      });
+
+      it('should match an EVM address answered in lowercase', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        statusBody = upstreamStatus({ sender: SENDER.toLowerCase(), actionRequest: { sender: SENDER.toLowerCase() } });
+        await register();
+        postSpy.callCount.should.equal(1);
+      });
+
+      it('should return error and never post if the wallet owns no address of the swap', async () => {
+        await giveAddress('other-wallet', SENDER, 'eth');
+        await expectRejected(() => register(), failedMsg);
+        getSpy.callCount.should.equal(1);
+        postSpy.called.should.equal(false);
+      });
+
+      it('should return error and never post if the status has no addresses', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        statusBody = upstreamStatus({ sender: undefined, actionRequest: undefined });
+        await expectRejected(() => register(), failedMsg);
+        postSpy.called.should.equal(false);
+      });
+
+      it('should return error and never post if Moonpay Swap answers the lookup with another swap', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        statusBody = upstreamStatus({ txId: '0xotherSwap' });
+        await expectRejected(() => register(), failedMsg);
+        postSpy.called.should.equal(false);
+      });
+
+      for (const statusCode of [404, 429, 500]) {
+        it(`should return error and never post if the lookup answers ${statusCode}`, async () => {
+          await giveAddress(server.walletId, SENDER, 'eth');
+          fakeRequest.get = (_url, _opts, _cb) => { return _cb(null, { statusCode, body: upstreamStatus() }); };
+          await expectRejected(() => register(), failedMsg);
+          postSpy.called.should.equal(false);
+        });
+      }
+
+      it('should return error and never post without a wallet', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        await expectRejected(() => register(null), failedMsg);
+        postSpy.called.should.equal(false);
+      });
+
+      for (const [param, value] of [
+        ['txId', { $gt: '' }],
+        ['txId', 123],
+        ['txHash', { $gt: '' }],
+        ['txHash', 'a'.repeat(257)],
+      ] as [string, any][]) {
+        it(`should return error and not call Moonpay Swap if ${param} is ${JSON.stringify(value).slice(0, 20)}`, async () => {
+          req.body[param] = value;
+          await expectRejected(() => register(), 'Moonpay Swap\'s request has invalid arguments');
+          getSpy.called.should.equal(false);
+          postSpy.called.should.equal(false);
+        });
+      }
+
+      it('should return error if Moonpay Swap does not accept the registration', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        fakeRequest.post = (_url, _opts, cb) => { return cb(null, { statusCode: 200, body: [{ success: false, error: 'Transaction not found' }] }); };
+        await expectRejected(() => register(), failedMsg);
+      });
+
+      for (const statusCode of [429, 500]) {
+        it(`should return a sanitized error if the registration answers ${statusCode} with a body`, async () => {
+          await giveAddress(server.walletId, SENDER, 'eth');
+          fakeRequest.post = (_url, _opts, cb) => { return cb(null, { statusCode, body: [{ success: true }] }); };
+          await expectRejected(() => register(), failedMsg);
+        });
+      }
+
+      it('should return error if there is some missing arguments', async () => {
+        delete req.body.txHash;
+        await expectRejected(() => register(), 'Moonpay Swap\'s request missing arguments');
+      });
+
+      it('should return error if post returns error', async () => {
+        await giveAddress(server.walletId, SENDER, 'eth');
+        fakeRequest.post = (_url, _opts, _cb) => { return _cb(new Error('Error')); };
+        await expectRejected(() => register(), failedMsg);
+        loggerError.callCount.should.equal(1);
+      });
     });
   });
 });
