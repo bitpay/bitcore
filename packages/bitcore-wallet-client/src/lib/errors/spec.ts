@@ -225,5 +225,10 @@ export const errorSpec: IErrorSpec[] = [
   {
     name: 'TSS_SESSION_EXPIRED',
     message: 'TSS session expired.'
+  },
+  {
+    // The swaps.xyz code and the amount limits of the swap come in messageData
+    name: 'MOONPAY_SWAP_ERROR',
+    message: 'MoonPay swap not available.'
   }
 ];

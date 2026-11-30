@@ -11,6 +11,7 @@ import { Common } from '../src/lib/common';
 import { WalletService } from '../src/lib/server';
 import { ExpressApp } from '../src/lib/expressapp';
 import { ClientError } from '../src/lib/errors/clienterror';
+import { MoonpaySwapService } from '../src/externalservices/moonpaySwap';
 import { BitcoreLib } from '@bitpay-labs/crypto-wallet-core';
 import * as TestData from './testdata';
 import { Stats } from '../src/lib/stats';
@@ -816,6 +817,165 @@ describe('ExpressApp', function() {
               res.statusCode.should.equal(401);
               done();
             });
+          });
+        });
+      });
+
+      describe('MoonPay Swap routes', function() {
+        const base = () => testHost + ':' + testPort + config.basePath + '/v1/service/moonpaySwap/';
+        const authHeaders = { 'x-identity': 'identity', 'x-signature': 'signature' };
+        const quote = () => ({
+          env: 'sandbox',
+          srcChainId: 8453,
+          srcToken: '0x0000000000000000000000000000000000000000',
+          dstChainId: 8453,
+          dstToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+          amount: '1000000000000000',
+          swapDirection: 'exact-amount-in'
+        });
+        const action = () => ({ ...quote(), sender: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045', slippage: 100 });
+        const upstreamError = (code, details?) => ({
+          success: false,
+          error: { code, name: 'BadRequestError', message: 'upstream detail', title: 'Bad Request', statusCode: 400, details }
+        });
+        let originalMoonpaySwap, originalDisabled, swaps, service, upstream;
+
+        function post(route, json, headers, cb) {
+          sandbox.stub(WalletService, 'initialize').callsArg(1);
+          sandbox.stub(WalletService, 'getInstance').returns({ externalServices: { moonpaySwap: service } } as any);
+          sandbox.stub(WalletService, 'getInstanceWithAuth').callsFake((_opts, cb2) => {
+            cb2(null, { walletId: 'wallet-1', externalServices: { moonpaySwap: service } } as any);
+          });
+          start(ExpressApp, function() {
+            request({ url: base() + route, method: 'post', json, headers }, function(err, res, body) {
+              should.not.exist(err);
+              cb(res, body);
+            });
+          });
+        }
+
+        beforeEach(function() {
+          originalMoonpaySwap = config.moonpaySwap;
+          originalDisabled = config.services.swapCrypto.moonpay.disabled;
+          config.services.swapCrypto.moonpay.disabled = false;
+          config.moonpaySwap = { sandbox: { api: 'moonpaySwapApi1', apiKey: 'moonpaySwapApiKey1' } };
+          swaps = [];
+          const storage = {
+            storeMoonpaySwap: async swap => { swaps.push(swap); },
+            fetchMoonpaySwap: async ({ walletId, txId }) => swaps.find(s => s.walletId === walletId && s.txId === txId)
+          };
+          service = new MoonpaySwapService(storage);
+          upstream = { statusCode: 200, body: {} };
+          service.request = {
+            get: (_url, _opts, cb) => cb(null, upstream),
+            post: (_url, _opts, cb) => cb(null, upstream)
+          };
+        });
+        afterEach(function() {
+          config.moonpaySwap = originalMoonpaySwap;
+          config.services.swapCrypto.moonpay.disabled = originalDisabled;
+        });
+
+        for (const [route, body] of [['getQuote', quote], ['getAction', action]] as [string, () => any][]) {
+          it(`/v1/service/moonpaySwap/${route} should answer 400 MOONPAY_SWAP_ERROR with the limits for a swap error`, function(done) {
+            upstream = { statusCode: 400, body: upstreamError('AMOUNT_TOO_LOW', { minAmount: 0.0005, sender: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' }) };
+            post(route, body(), authHeaders, function(res, resBody) {
+              res.statusCode.should.equal(400);
+              resBody.should.deep.equal({
+                code: 'MOONPAY_SWAP_ERROR',
+                message: 'The amount is below the minimum for this swap',
+                messageData: { code: 'AMOUNT_TOO_LOW', minAmount: 0.0005 }
+              });
+              done();
+            });
+          });
+
+          it(`/v1/service/moonpaySwap/${route} should answer 400 MOONPAY_SWAP_ERROR if a 200 carries a swap error`, function(done) {
+            upstream = { statusCode: 200, body: upstreamError('NO_AVAILABLE_ROUTE') };
+            post(route, body(), authHeaders, function(res, resBody) {
+              res.statusCode.should.equal(400);
+              resBody.should.deep.equal({
+                code: 'MOONPAY_SWAP_ERROR',
+                message: 'No route available for this swap',
+                messageData: { code: 'NO_AVAILABLE_ROUTE' }
+              });
+              done();
+            });
+          });
+
+          for (const statusCode of [429, 500]) {
+            it(`/v1/service/moonpaySwap/${route} should answer a sanitized 400 if Moonpay Swap answers ${statusCode}`, function(done) {
+              upstream = { statusCode, body: upstreamError('AMOUNT_TOO_LOW', { minAmount: 1 }) };
+              post(route, body(), authHeaders, function(res, resBody) {
+                res.statusCode.should.equal(400);
+                resBody.code.should.equal('BADREQUEST');
+                resBody.message.should.contain('Failed to get Moonpay Swap');
+                should.not.exist(resBody.messageData);
+                JSON.stringify(resBody).should.not.contain('upstream detail');
+                done();
+              });
+            });
+          }
+        }
+
+        for (const statusCode of [400, 429, 500]) {
+          it(`/v1/service/moonpaySwap/chainList should answer a sanitized 400 if Moonpay Swap answers ${statusCode}`, function(done) {
+            upstream = { statusCode, body: upstreamError('AMOUNT_TOO_LOW', { minAmount: 1 }) };
+            post('chainList', { env: 'sandbox' }, {}, function(res, resBody) {
+              res.statusCode.should.equal(400);
+              resBody.should.deep.equal({ code: 'BADREQUEST', message: 'Failed to get Moonpay Swap supported chains' });
+              done();
+            });
+          });
+        }
+
+        it('/v1/service/moonpaySwap/getAction should associate the swap with the authenticated wallet', function(done) {
+          upstream = { statusCode: 200, body: { txId: '0xswap1', tx: { to: '0xrouter' } } };
+          post('getAction', action(), authHeaders, function(res, resBody) {
+            res.statusCode.should.equal(200);
+            resBody.txId.should.equal('0xswap1');
+            swaps.should.deep.equal([{ walletId: 'wallet-1', txId: '0xswap1' }]);
+            done();
+          });
+        });
+
+        it('/v1/service/moonpaySwap/getStatus should answer the status of a swap of the authenticated wallet', function(done) {
+          swaps.push({ walletId: 'wallet-1', txId: '0xswap1' });
+          upstream = { statusCode: 200, body: { txId: '0xswap1', status: 'pending', actionRequest: { recipient: '0xrecipient' } } };
+          post('getStatus', { env: 'sandbox', txId: '0xswap1' }, authHeaders, function(res, resBody) {
+            res.statusCode.should.equal(200);
+            resBody.should.deep.equal({ txId: '0xswap1', status: 'pending' });
+            done();
+          });
+        });
+
+        it('/v1/service/moonpaySwap/getStatus should answer 400 for a swap of another wallet', function(done) {
+          swaps.push({ walletId: 'wallet-2', txId: '0xswap1' });
+          upstream = { statusCode: 200, body: { txId: '0xswap1', status: 'pending', actionRequest: { recipient: '0xrecipient' } } };
+          post('getStatus', { env: 'sandbox', txId: '0xswap1' }, authHeaders, function(res, resBody) {
+            res.statusCode.should.equal(400);
+            resBody.should.deep.equal({ code: 'BADREQUEST', message: 'Failed to get Moonpay Swap status' });
+            done();
+          });
+        });
+
+        it('/v1/service/moonpaySwap/registerTxs should answer 400 for a swap of another wallet', function(done) {
+          swaps.push({ walletId: 'wallet-2', txId: '0xswap1' });
+          upstream = { statusCode: 200, body: [{ success: true }] };
+          post('registerTxs', { env: 'sandbox', txId: '0xswap1', txHash: '0xabc' }, authHeaders, function(res, resBody) {
+            res.statusCode.should.equal(400);
+            resBody.should.deep.equal({ code: 'BADREQUEST', message: 'Failed to register Moonpay Swap transaction' });
+            done();
+          });
+        });
+
+        it('/v1/service/moonpaySwap/registerTxs should register a transaction of the authenticated wallet', function(done) {
+          swaps.push({ walletId: 'wallet-1', txId: '0xswap1' });
+          upstream = { statusCode: 200, body: [{ success: true }] };
+          post('registerTxs', { env: 'sandbox', txId: '0xswap1', txHash: '0xabc' }, authHeaders, function(res, resBody) {
+            res.statusCode.should.equal(200);
+            resBody.should.deep.equal([{ success: true }]);
+            done();
           });
         });
       });

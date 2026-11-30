@@ -28,7 +28,9 @@ const ACTION_PARAMS = [
 ];
 
 // swaps.xyz answers these with HTTP 400. They are an outcome of the quote, not a failure of the request,
-// so they are the only upstream errors a client gets to see. The message is ours, not the upstream one
+// so they are the only upstream errors a client gets to tell apart: BWS answers 400 with code
+// MOONPAY_SWAP_ERROR and the swaps.xyz code in messageData. The message is ours, not the upstream one
+const BUSINESS_ERROR_CODE = 'MOONPAY_SWAP_ERROR';
 const BUSINESS_ERRORS: { [code: string]: string } = {
   AMOUNT_TOO_LOW: 'The amount is below the minimum for this swap',
   AMOUNT_TOO_HIGH: 'The amount is above the maximum for this swap',
@@ -107,23 +109,22 @@ export class MoonpaySwapService {
   }
 
   // Rebuilds the error from scratch so nothing but the whitelisted fields leaves BWS
-  private getBusinessError(body) {
+  private getBusinessError(body): ClientError | undefined {
     const code = body?.success === false ? body.error?.code : undefined;
     if (typeof code !== 'string' || !Object.prototype.hasOwnProperty.call(BUSINESS_ERRORS, code)) return undefined;
 
-    const error: { code: string; message: string; details?: { [key: string]: number | string } } = {
-      code,
-      message: BUSINESS_ERRORS[code]
-    };
+    const messageData: { code: string; minAmount?: number | string; maxAmount?: number | string } = { code };
     for (const key of BUSINESS_ERROR_DETAILS) {
       const value = body.error.details?.[key];
       const isAmount =
         typeof value === 'number' ? Number.isFinite(value) : typeof value === 'string' && /^\d+(\.\d+)?$/.test(value);
-      if (!isAmount) continue;
-      error.details = error.details || {};
-      error.details[key] = value;
+      if (isAmount) messageData[key] = value;
     }
-    return { success: false, error };
+    return new ClientError(BUSINESS_ERROR_CODE, BUSINESS_ERRORS[code], messageData);
+  }
+
+  private isErrorEnvelope(body): boolean {
+    return body?.success === false && !Array.isArray(body);
   }
 
   private isSwapOwner(walletId: string, txId: string): Promise<boolean> {
@@ -173,11 +174,14 @@ export class MoonpaySwapService {
             return reject(new ClientError(opts.failedMsg));
           }
           const success = data.statusCode >= 200 && data.statusCode < 300;
-          if (!success) {
+          // An error envelope is a failure whatever its status code, and is never resolved
+          if (!success || this.isErrorEnvelope(data.body)) {
             const businessError =
-              opts.allowBusinessErrors && data.statusCode === 400 ? this.getBusinessError(data.body) : undefined;
+              opts.allowBusinessErrors && (success || data.statusCode === 400)
+                ? this.getBusinessError(data.body)
+                : undefined;
             if (businessError) {
-              return resolve(businessError);
+              return reject(businessError);
             }
             // The upstream body is not logged nor returned: it can quote the request, addresses included
             logger.warn(`Moonpay Swap request failed with status code ${data.statusCode}: ${logURL}`);
@@ -301,11 +305,6 @@ export class MoonpaySwapService {
       emptyMsg: 'Moonpay Swap did not return a transaction',
       allowBusinessErrors: true
     }).then(async action => {
-      if (action?.success === false) {
-        const businessError = this.getBusinessError(action);
-        if (!businessError) throw new ClientError(failedMsg);
-        return businessError;
-      }
       // The status and the registration of a swap are only served to the wallet that got it here
       if (!this.isValidTxRef(action?.txId)) {
         logger.warn('Moonpay Swap did not return a valid txId for the transaction');

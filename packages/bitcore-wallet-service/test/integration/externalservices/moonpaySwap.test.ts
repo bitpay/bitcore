@@ -9,6 +9,7 @@ import * as TestData from '../../testdata';
 import helpers from '../helpers';
 import config from '../../../src/config';
 import logger from '../../../src/lib/logger';
+import { ClientError } from '../../../src/lib/errors/clienterror';
 
 const should = chai.should();
 
@@ -300,6 +301,19 @@ describe('Moonpay Swap integration', () => {
           should.fail('should have thrown');
         } catch (err) {
           err.message.should.equal(failedMsg);
+          err.code.should.equal('BADREQUEST');
+          should.not.exist(err.messageData);
+        }
+      });
+
+      it(`#${method} should never resolve an error envelope, even with a 200`, async () => {
+        server.externalServices.moonpaySwap.request = answer(200, upstreamError('INTERNAL_DEBUG_INFO'));
+        try {
+          await call();
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal(failedMsg);
+          err.code.should.equal('BADREQUEST');
         }
       });
 
@@ -315,33 +329,45 @@ describe('Moonpay Swap integration', () => {
     }
 
     for (const method of ['moonpaySwapGetChainList', 'moonpaySwapGetTokenList', 'moonpaySwapGetPaths']) {
-      it(`#${method} should not pass a swap error through`, async () => {
-        const [, call, failedMsg] = calls.find(c => c[0] === method);
-        server.externalServices.moonpaySwap.request = answer(400, upstreamError('AMOUNT_TOO_LOW', { details: { minAmount: 1 } }));
-        try {
-          await call();
-          should.fail('should have thrown');
-        } catch (err) {
-          err.message.should.equal(failedMsg);
-        }
-      });
+      for (const statusCode of [200, 400]) {
+        it(`#${method} should not tell a swap error apart (${statusCode})`, async () => {
+          const [, call, failedMsg] = calls.find(c => c[0] === method);
+          server.externalServices.moonpaySwap.request = answer(statusCode, upstreamError('AMOUNT_TOO_LOW', { details: { minAmount: 1 } }));
+          try {
+            await call();
+            should.fail('should have thrown');
+          } catch (err) {
+            err.message.should.equal(failedMsg);
+            err.code.should.equal('BADREQUEST');
+            should.not.exist(err.messageData);
+          }
+        });
+      }
     }
 
     for (const method of ['moonpaySwapGetQuote', 'moonpaySwapGetAction']) {
       const call = () => calls.find(c => c[0] === method)[1]();
 
-      it(`#${method} should pass a 400 AMOUNT_TOO_LOW through with nothing but the code, our message and the limits`, async () => {
+      const swapError = async () => {
+        try {
+          await call();
+        } catch (err) {
+          return err;
+        }
+        should.fail('should have thrown');
+      };
+
+      it(`#${method} should reject a 400 AMOUNT_TOO_LOW as MOONPAY_SWAP_ERROR with nothing but the code, our message and the limits`, async () => {
         server.externalServices.moonpaySwap.request = answer(400, upstreamError('AMOUNT_TOO_LOW', {
           details: { minAmount: 0.0005, maxAmount: '12.5', sender: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' }
         }));
-        const data = await call();
-        data.should.deep.equal({
-          success: false,
-          error: {
-            code: 'AMOUNT_TOO_LOW',
-            message: 'The amount is below the minimum for this swap',
-            details: { minAmount: 0.0005, maxAmount: '12.5' }
-          }
+        const err = await swapError();
+        err.should.be.an.instanceOf(ClientError);
+        JSON.parse(JSON.stringify(err)).should.deep.equal({
+          name: 'MOONPAY_SWAP_ERROR',
+          code: 'MOONPAY_SWAP_ERROR',
+          message: 'The amount is below the minimum for this swap',
+          messageData: { code: 'AMOUNT_TOO_LOW', minAmount: 0.0005, maxAmount: '12.5' }
         });
         loggerWarn.called.should.equal(false);
       });
@@ -350,24 +376,29 @@ describe('Moonpay Swap integration', () => {
         server.externalServices.moonpaySwap.request = answer(400, upstreamError('AMOUNT_TOO_HIGH', {
           details: { minAmount: { $gt: '' }, maxAmount: '<script>' }
         }));
-        const data = await call();
-        data.should.deep.equal({
-          success: false,
-          error: { code: 'AMOUNT_TOO_HIGH', message: 'The amount is above the maximum for this swap' }
-        });
+        const err = await swapError();
+        err.code.should.equal('MOONPAY_SWAP_ERROR');
+        err.message.should.equal('The amount is above the maximum for this swap');
+        err.messageData.should.deep.equal({ code: 'AMOUNT_TOO_HIGH' });
       });
 
       for (const code of ['NO_AVAILABLE_ROUTE', 'INSUFFICIENT_LIQUIDITY', 'UNSUPPORTED_NETWORK', 'UNSUPPORTED_NETWORK_PAIR', 'UNSUPPORTED_NETWORK_TOKEN_PAIR']) {
-        it(`#${method} should pass a 400 ${code} through without the upstream message`, async () => {
+        it(`#${method} should reject a 400 ${code} as MOONPAY_SWAP_ERROR without the upstream message`, async () => {
           server.externalServices.moonpaySwap.request = answer(400, upstreamError(code));
-          const data = await call();
-          data.success.should.equal(false);
-          Object.keys(data).should.deep.equal(['success', 'error']);
-          Object.keys(data.error).should.deep.equal(['code', 'message']);
-          data.error.code.should.equal(code);
-          data.error.message.should.not.contain('upstream detail');
+          const err = await swapError();
+          err.should.be.an.instanceOf(ClientError);
+          err.code.should.equal('MOONPAY_SWAP_ERROR');
+          err.messageData.should.deep.equal({ code });
+          JSON.stringify(err).should.not.contain('upstream detail');
         });
       }
+
+      it(`#${method} should reject a 200 carrying a swap error as MOONPAY_SWAP_ERROR`, async () => {
+        server.externalServices.moonpaySwap.request = answer(200, upstreamError('AMOUNT_TOO_LOW', { details: { minAmount: 1 } }));
+        const err = await swapError();
+        err.code.should.equal('MOONPAY_SWAP_ERROR');
+        err.messageData.should.deep.equal({ code: 'AMOUNT_TOO_LOW', minAmount: 1 });
+      });
 
       it(`#${method} should not pass a known error code through if it is not a 400`, async () => {
         server.externalServices.moonpaySwap.request = answer(500, upstreamError('NO_AVAILABLE_ROUTE'));
@@ -376,6 +407,7 @@ describe('Moonpay Swap integration', () => {
           should.fail('should have thrown');
         } catch (err) {
           err.message.should.contain('Failed to get Moonpay Swap');
+          err.code.should.equal('BADREQUEST');
         }
       });
 
@@ -386,6 +418,7 @@ describe('Moonpay Swap integration', () => {
           should.fail('should have thrown');
         } catch (err) {
           err.message.should.contain('Failed to get Moonpay Swap');
+          err.code.should.equal('BADREQUEST');
         }
       });
     }
@@ -639,8 +672,13 @@ describe('Moonpay Swap integration', () => {
       server.externalServices.moonpaySwap.request = {
         get: (_url, _opts, cb) => { return cb(null, { statusCode: 400, body: { success: false, error: { code: 'AMOUNT_TOO_LOW', message: 'too low', txId: '0xswap1' }, txId: '0xswap1' } }); },
       };
-      const data = await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
-      data.success.should.equal(false);
+      try {
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.code.should.equal('MOONPAY_SWAP_ERROR');
+        err.messageData.should.deep.equal({ code: 'AMOUNT_TOO_LOW' });
+      }
       const count = await server.storage.db.collection('moonpay_swaps').countDocuments({});
       count.should.equal(0);
     });
@@ -920,8 +958,19 @@ describe('Moonpay Swap integration', () => {
       }
     });
 
+    it('should return a sanitized error if a 200 carries an error envelope', async () => {
+      statusBody = { txId: '0xswap1', success: false, error: { code: 'AMOUNT_TOO_LOW', message: 'upstream detail' } };
+      try {
+        await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Failed to get Moonpay Swap status');
+        err.code.should.equal('BADREQUEST');
+      }
+    });
+
     it('should return error if the response has no status', async () => {
-      statusBody = { txId: '0xswap1', success: false, error: { code: 'X', message: 'upstream detail' } };
+      statusBody = { txId: '0xswap1' };
       try {
         await server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
         should.fail('should have thrown');
