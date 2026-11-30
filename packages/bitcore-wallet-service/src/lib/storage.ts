@@ -44,7 +44,8 @@ const collections = {
   TX_CONFIRMATION_SUBS: 'tx_confirmation_subs',
   LOCKS: 'locks',
   TSS_KEYGEN: 'tss_keygen',
-  TSS_SIGN: 'tss_sign'
+  TSS_SIGN: 'tss_sign',
+  MOONPAY_SWAPS: 'moonpay_swaps'
 };
 
 const Defaults = Common.Defaults;
@@ -170,6 +171,10 @@ export class Storage {
     }, { unique: true });
     db.collection(collections.TSS_SIGN).createIndex({
       id: 1
+    }, { unique: true });
+    db.collection(collections.MOONPAY_SWAPS).createIndex({
+      txId: 1,
+      walletId: 1
     }, { unique: true });
   }
 
@@ -2046,6 +2051,23 @@ export class Storage {
 
   async removeTssSigSession({ id }: { id: string }) {
     return this.db.collection(collections.TSS_SIGN).deleteOne({ id }, { w: 1 });
+  }
+
+  async storeMoonpaySwap({ walletId, txId }: { walletId: string; txId: string }) {
+    try {
+      return await this.db.collection(collections.MOONPAY_SWAPS).updateOne(
+        { txId, walletId },
+        { $setOnInsert: { txId, walletId, createdOn: Math.floor(Date.now() / 1000) } },
+        { upsert: true }
+      );
+    } catch (err) {
+      // Two upserts of the same swap can race on the unique index. Either way it is stored
+      if (err?.code !== 11000) throw err;
+    }
+  }
+
+  async fetchMoonpaySwap({ walletId, txId }: { walletId: string; txId: string }) {
+    return this.db.collection(collections.MOONPAY_SWAPS).findOne({ txId, walletId });
   }
 
 }

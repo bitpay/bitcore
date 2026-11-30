@@ -431,19 +431,19 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
 
   router.post('/v1/service/moonpaySwap/getAction', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
+      return server.externalServices.moonpaySwap.moonpaySwapGetAction(req, server.walletId);
     });
   });
 
   router.post('/v1/service/moonpaySwap/getStatus', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.externalServices.moonpaySwap.moonpaySwapGetStatus(req);
+      return server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
     });
   });
 
   router.post('/v1/service/moonpaySwap/registerTxs', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req);
+      return server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
     });
   });
 

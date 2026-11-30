@@ -184,7 +184,7 @@ export class WalletService implements IWalletService {
       banxa: new BanxaService(),
       changelly: new ChangellyService(),
       moonpay: new MoonpayService(),
-      moonpaySwap: new MoonpaySwapService(),
+      moonpaySwap: new MoonpaySwapService(this.storage),
       oneInch: new OneInchService(this.storage),
       ramp: new RampService(),
       sardine: new SardineService(),

@@ -3,6 +3,7 @@ import config from '../config';
 import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { checkRequired } from '../lib/server';
+import { Storage } from '../lib/storage';
 
 // MoonPay swaps are served by the swaps.xyz API (https://docs.swaps.xyz)
 const QUOTE_PARAMS = [
@@ -26,8 +27,41 @@ const ACTION_PARAMS = [
   ...QUOTE_PARAMS
 ];
 
+// swaps.xyz answers these with HTTP 400. They are an outcome of the quote, not a failure of the request,
+// so they are the only upstream errors a client gets to see. The message is ours, not the upstream one
+const BUSINESS_ERRORS: { [code: string]: string } = {
+  AMOUNT_TOO_LOW: 'The amount is below the minimum for this swap',
+  AMOUNT_TOO_HIGH: 'The amount is above the maximum for this swap',
+  NO_AVAILABLE_ROUTE: 'No route available for this swap',
+  INSUFFICIENT_LIQUIDITY: 'Insufficient liquidity for this swap',
+  UNSUPPORTED_NETWORK: 'Unsupported network',
+  UNSUPPORTED_NETWORK_PAIR: 'Unsupported network pair',
+  UNSUPPORTED_NETWORK_TOKEN_PAIR: 'Unsupported token pair'
+};
+
+const BUSINESS_ERROR_DETAILS = ['minAmount', 'maxAmount'];
+
+// The rest of the upstream status (sender, recipient, refund address, usd value...) stays in BWS
+const STATUS_FIELDS = [
+  'txId',
+  'status',
+  'srcChainId',
+  'dstChainId',
+  'srcTxHash',
+  'dstTxHash',
+  'refundTxHash',
+  'estimatedSecondsRemaining'
+];
+
+const MAX_TX_REF_LENGTH = 256;
+
 export class MoonpaySwapService {
   request: any = request;
+  storage: Storage;
+
+  constructor(storage) {
+    this.storage = storage;
+  }
 
   private moonpaySwapGetKeys(req) {
     const swapCryptoConfig = config.services?.swapCrypto;
@@ -67,6 +101,36 @@ export class MoonpaySwapService {
     return true;
   }
 
+  // txId and txHash are looked up in storage, so they can't be anything but a plain string
+  private isValidTxRef(value): boolean {
+    return typeof value === 'string' && value.length > 0 && value.length <= MAX_TX_REF_LENGTH;
+  }
+
+  // Rebuilds the error from scratch so nothing but the whitelisted fields leaves BWS
+  private getBusinessError(body) {
+    const code = body?.success === false ? body.error?.code : undefined;
+    if (typeof code !== 'string' || !Object.prototype.hasOwnProperty.call(BUSINESS_ERRORS, code)) return undefined;
+
+    const error: { code: string; message: string; details?: { [key: string]: number | string } } = {
+      code,
+      message: BUSINESS_ERRORS[code]
+    };
+    for (const key of BUSINESS_ERROR_DETAILS) {
+      const value = body.error.details?.[key];
+      const isAmount =
+        typeof value === 'number' ? Number.isFinite(value) : typeof value === 'string' && /^\d+(\.\d+)?$/.test(value);
+      if (!isAmount) continue;
+      error.details = error.details || {};
+      error.details[key] = value;
+    }
+    return { success: false, error };
+  }
+
+  private isSwapOwner(walletId: string, txId: string): Promise<boolean> {
+    if (!walletId || !this.isValidTxRef(txId)) return Promise.resolve(false);
+    return this.storage.fetchMoonpaySwap({ walletId, txId }).then(swap => !!swap);
+  }
+
   private getQueryString(body, allowedParams: string[]): string {
     const qs = new URLSearchParams();
     for (const param of allowedParams) {
@@ -81,7 +145,7 @@ export class MoonpaySwapService {
     method: 'get' | 'post',
     keys: { API: string; API_KEY: string },
     uriPath: string,
-    opts: { body?: any; failedMsg: string; emptyMsg: string }
+    opts: { body?: any; failedMsg: string; emptyMsg: string; allowBusinessErrors?: boolean }
   ): Promise<any> {
     return new Promise((resolve, reject) => {
       const headers = {
@@ -110,7 +174,14 @@ export class MoonpaySwapService {
           }
           const success = data.statusCode >= 200 && data.statusCode < 300;
           if (!success) {
+            const businessError =
+              opts.allowBusinessErrors && data.statusCode === 400 ? this.getBusinessError(data.body) : undefined;
+            if (businessError) {
+              return resolve(businessError);
+            }
+            // The upstream body is not logged nor returned: it can quote the request, addresses included
             logger.warn(`Moonpay Swap request failed with status code ${data.statusCode}: ${logURL}`);
+            return reject(new ClientError(opts.failedMsg));
           }
           if (!data.body) {
             return reject(new ClientError(opts.emptyMsg));
@@ -187,11 +258,12 @@ export class MoonpaySwapService {
     const qs = this.getQueryString(req.body, QUOTE_PARAMS);
     return this.moonpaySwapRequest('get', keys, `/getQuote?${qs}`, {
       failedMsg: 'Failed to get Moonpay Swap quote',
-      emptyMsg: 'Moonpay Swap did not return a quote'
+      emptyMsg: 'Moonpay Swap did not return a quote',
+      allowBusinessErrors: true
     });
   }
 
-  moonpaySwapGetAction(req): Promise<any> {
+  moonpaySwapGetAction(req, walletId: string): Promise<any> {
     let keys;
     try {
       keys = this.moonpaySwapGetKeys(req);
@@ -217,15 +289,40 @@ export class MoonpaySwapService {
       return Promise.reject(new ClientError("Moonpay Swap's request has invalid arguments"));
     }
 
+    const failedMsg = 'Failed to get Moonpay Swap transaction';
+    if (!walletId) {
+      return Promise.reject(new ClientError(failedMsg));
+    }
+
     req.body.actionType = 'swap-action';
     const qs = this.getQueryString(req.body, ACTION_PARAMS);
     return this.moonpaySwapRequest('get', keys, `/getAction?${qs}`, {
-      failedMsg: 'Failed to get Moonpay Swap transaction',
-      emptyMsg: 'Moonpay Swap did not return a transaction'
+      failedMsg,
+      emptyMsg: 'Moonpay Swap did not return a transaction',
+      allowBusinessErrors: true
+    }).then(async action => {
+      if (action?.success === false) {
+        const businessError = this.getBusinessError(action);
+        if (!businessError) throw new ClientError(failedMsg);
+        return businessError;
+      }
+      // The status and the registration of a swap are only served to the wallet that got it here
+      if (!this.isValidTxRef(action?.txId)) {
+        logger.warn('Moonpay Swap did not return a valid txId for the transaction');
+        throw new ClientError(failedMsg);
+      }
+      try {
+        await this.storage.storeMoonpaySwap({ walletId, txId: action.txId });
+      } catch (err) {
+        // Without the record the wallet could sign a swap it can't track afterwards
+        logger.error(`Moonpay Swap could not be associated with the wallet: ${err?.message || err}`);
+        throw new ClientError(failedMsg);
+      }
+      return action;
     });
   }
 
-  moonpaySwapGetStatus(req): Promise<any> {
+  moonpaySwapGetStatus(req, walletId: string): Promise<any> {
     let keys;
     try {
       keys = this.moonpaySwapGetKeys(req);
@@ -237,14 +334,44 @@ export class MoonpaySwapService {
       return Promise.reject(new ClientError("Moonpay Swap's request missing arguments"));
     }
 
-    const qs = this.getQueryString(req.body, ['txHash', 'txId', 'chainId']);
-    return this.moonpaySwapRequest('get', keys, `/getStatus?${qs}`, {
-      failedMsg: 'Failed to get Moonpay Swap status',
-      emptyMsg: 'Moonpay Swap did not return a status'
-    });
+    const { txId, txHash } = req.body;
+    const byTxId = checkRequired(req.body, ['txId']);
+    if (!this.isValidTxRef(byTxId ? txId : txHash)) {
+      return Promise.reject(new ClientError("Moonpay Swap's request has invalid arguments"));
+    }
+
+    // A swap that belongs to another wallet fails like a swap that doesn't exist
+    const failedMsg = 'Failed to get Moonpay Swap status';
+    const emptyMsg = 'Moonpay Swap did not return a status';
+    return (async () => {
+      // The txId is checked before asking, and it is the only reference sent when present.
+      // A hash can only be resolved upstream, so its swap is checked before answering
+      if (byTxId && !(await this.isSwapOwner(walletId, txId))) {
+        throw new ClientError(failedMsg);
+      }
+
+      const qs = this.getQueryString(req.body, byTxId ? ['txId'] : ['txHash', 'chainId']);
+      const status = await this.moonpaySwapRequest('get', keys, `/getStatus?${qs}`, { failedMsg, emptyMsg });
+
+      const isOwner = byTxId
+        ? status?.txId === undefined || status?.txId === null || status.txId === txId
+        : await this.isSwapOwner(walletId, status?.txId);
+      if (!isOwner) {
+        throw new ClientError(failedMsg);
+      }
+      if (typeof status?.status !== 'string') {
+        throw new ClientError(emptyMsg);
+      }
+
+      const result = {};
+      for (const field of STATUS_FIELDS) {
+        if (status[field] !== undefined) result[field] = status[field];
+      }
+      return result;
+    })();
   }
 
-  moonpaySwapRegisterTxs(req): Promise<any> {
+  moonpaySwapRegisterTxs(req, walletId: string): Promise<any> {
     let keys;
     try {
       keys = this.moonpaySwapGetKeys(req);
@@ -256,11 +383,21 @@ export class MoonpaySwapService {
       return Promise.reject(new ClientError("Moonpay Swap's request missing arguments"));
     }
 
+    if (!this.isValidTxRef(req.body.txId) || !this.isValidTxRef(req.body.txHash)) {
+      return Promise.reject(new ClientError("Moonpay Swap's request has invalid arguments"));
+    }
+
     const failedMsg = 'Failed to register Moonpay Swap transaction';
-    return this.moonpaySwapRequest('post', keys, '/registerTxs', {
-      body: [{ txId: req.body.txId, txHash: req.body.txHash }],
-      failedMsg,
-      emptyMsg: 'Moonpay Swap did not return a registration result'
+    return this.isSwapOwner(walletId, req.body.txId).then(isOwner => {
+      // Only the wallet that got the swap from getAction can attach a transaction to it
+      if (!isOwner) {
+        throw new ClientError(failedMsg);
+      }
+      return this.moonpaySwapRequest('post', keys, '/registerTxs', {
+        body: [{ txId: req.body.txId, txHash: req.body.txHash }],
+        failedMsg,
+        emptyMsg: 'Moonpay Swap did not return a registration result'
+      });
     }).then(result => {
       // swaps.xyz answers 200 with a per-transaction result, so a rejected registration is not an HTTP error
       if (!Array.isArray(result) || result.some(r => !r?.success)) {
