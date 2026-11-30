@@ -23,7 +23,7 @@ services:
   test_runner:
     build:
       context: ../..
-      dockerfile: packages/crypto-rpc/test/docker/Dockerfile-test
+      dockerfile: packages/crypto-rpc/test/docker/test.Dockerfile
     volumes:
       - my_data1:/root/.lnd
       - my_data2:/root/.lnd2
