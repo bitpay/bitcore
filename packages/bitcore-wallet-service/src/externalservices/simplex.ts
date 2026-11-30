@@ -197,7 +197,7 @@ export class SimplexService {
       const apiHost = keys.API;
 
       if (
-        !checkRequired(req.body, ['account_details', 'transaction_details']) &&
+        !checkRequired(req.body, ['account_details', 'transaction_details']) ||
         !checkRequired(req.body.transaction_details, ['payment_details'])
       ) {
         return reject(new ClientError("Simplex's request missing arguments"));

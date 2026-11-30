@@ -530,6 +530,16 @@ describe('Simplex integration', () => {
       }
     });
 
+    it('should return error if payment_details is missing', async () => {
+      delete req.body.transaction_details.payment_details;
+      try {
+        await server.externalServices.simplex.simplexPaymentRequest(req);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Simplex\'s request missing arguments');
+      }
+    });
+
     it('should return error if simplex is commented in config', async () => {
       config.simplex = undefined;
 
