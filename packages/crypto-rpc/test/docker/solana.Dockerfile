@@ -1,7 +1,3 @@
-FROM node:24.22.3-bullseye
-WORKDIR /crypto-rpc
-RUN  npm install @solana/kit
-
 # Use the official Solana image
 FROM solanalabs/solana:v1.18.26
 

@@ -1,5 +1,6 @@
 services:
   start:
+    container_name: crypto-rpc-start
     build:
       context: ../..
       dockerfile: packages/crypto-rpc/start.dockerfile
@@ -21,9 +22,10 @@ services:
       - solana
 
   test_runner:
+    container_name: crypto-rpc-test_runner
     build:
       context: ../..
-      dockerfile: packages/crypto-rpc/test/docker/Dockerfile-test
+      dockerfile: packages/crypto-rpc/test/docker/test.Dockerfile
     volumes:
       - my_data1:/root/.lnd
       - my_data2:/root/.lnd2
@@ -213,7 +215,7 @@ services:
     command:
       --lnddir=/root/.lnd2
       --tlsextraip=172.29.0.10
-      --tlsextradomain=lightning
+      --tlsextradomain=lightning2
       --rpclisten=0.0.0.0:11010
       --bitcoin.active
       --bitcoin.regtest
