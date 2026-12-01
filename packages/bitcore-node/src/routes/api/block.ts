@@ -12,13 +12,16 @@ const router = express.Router({ mergeParams: true });
 const feeCache = new LRUCache({ max: 6000 });
 
 router.get('/', async function(req: Request, res: Response) {
-  const { chain, network } = req.params;
-  const { sinceBlock, date, since, direction, paging } = req.query as any;
-  let { limit } = req.query as any;
-  if (limit) {
-    limit = parseInt(limit) || undefined; // if limit is NaN or null, set it to undefined so it'll fallback to CSP default
-  }
   try {
+    const { chain, network } = req.params;
+    const { sinceBlock, date, since, direction, paging } = req.query as any;
+    let { limit } = req.query as any;
+    if (limit !== undefined && typeof limit !== 'string') {
+      return res.status(400).send('Invalid limit');
+    }
+    if (limit) {
+      limit = parseInt(limit) || undefined; // if limit is NaN or null, set it to undefined so it'll fallback to CSP default
+    }
     const payload = {
       chain,
       network,
