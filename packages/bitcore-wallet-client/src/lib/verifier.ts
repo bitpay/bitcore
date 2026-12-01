@@ -239,6 +239,7 @@ export class Verifier {
       if (!strEqual(o1.toAddress, o2.toAddress)) return false;
       if (!strEqual(o1.script, o2.script)) return false;
       if (!this.optionalAtomicValuesEqual(o1.tag, o2.tag)) return false;
+      if (!this.createAtaEqual(o1.createAta, o2.createAta)) return false;
       // Amounts need to be equal OR sendMax arg is set and amount arg is omitted, otherwise return check failure
       if (o1.amount != o2.amount && !(args.sendMax && o2.amount == null)) return false;
       let decryptedMessage: boolean | string = false;
@@ -946,4 +947,14 @@ export class Verifier {
     return this.optionalStringsEqual(txp.memo, signedOutput?.invoiceID);
   }
 
+  /**
+   * An output's createAta adds a Create to the signed transaction that the sender pays rent for, and
+   * names who owns the new account. The server must not add, drop, or change one. rentLamports isn't
+   * compared: it's BWS's balance bookkeeping and doesn't reach the transaction.
+   */
+  private static createAtaEqual(returned, requested): boolean {
+    if (returned == null || requested == null) return returned == null && requested == null;
+    return typeof requested.owner === 'string' && returned.owner === requested.owner &&
+      this.optionalStringsEqual(returned.tokenProgram, requested.tokenProgram);
+  }
 }
