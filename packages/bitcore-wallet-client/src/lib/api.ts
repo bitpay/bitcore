@@ -1645,6 +1645,12 @@ export class API extends EventEmitter {
         amount: number | bigint;
         /** A message to attach to this output. */
         message?: string;
+        /**
+         * (SPL only) Create toAddress, the associated token account of `owner` for tokenAddress, in the
+         * same transaction. The wallet pays the rent. `tokenProgram` defaults to the classic Token program,
+         * and `rentLamports` is the rent BWS holds against the SOL balance while the proposal is pending.
+         */
+        createAta?: { owner: string; tokenProgram?: string; rentLamports: number | bigint | string };
       }>;
       /** A message to attach to this transaction. */
       message?: string;
@@ -4389,6 +4395,7 @@ export interface Txp {
     toAddress: string;
     message?: string; // might be an encrypted object
     encryptedMessage?: string; // is set equal to `message` before decryption in processTxps()
+    createAta?: { owner: string; tokenProgram?: string; rentLamports: number | string };
   }>;
   payProUrl?: string;
   replaceTxByFee?: boolean;

@@ -4,6 +4,7 @@ import { Constants } from '../constants';
 
 
 export * as BI from './bigint';
+export * as Sol from './sol';
 
 export function isNativeSegwit(addressType) {
   return [

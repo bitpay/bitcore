@@ -1,5 +1,6 @@
 import { IChain } from '../../types/chain';
 import { Common } from '../common';
+import { ClientError } from '../errors/clienterror';
 import { IWallet, TxProposal } from '../model';
 import { WalletService } from '../server';
 import logger from './../logger';
@@ -178,6 +179,15 @@ class ChainProxy {
 
   refreshTxData(server, txp, opts, cb) {
     return this.get(txp.chain).refreshTxData(server, txp, opts, cb);
+  }
+
+  async validateCreateAta(wallet: IWallet, opts) {
+    if (!(opts.outputs || []).some(output => output?.createAta != null)) return;
+    const chain = this.get(wallet.chain);
+    if (!(chain instanceof SolChain)) {
+      throw new ClientError(`createAta is SOL specific and is not supported on ${wallet.chain.toUpperCase()}`);
+    }
+    return chain.validateCreateAta(wallet, opts);
   }
 }
 

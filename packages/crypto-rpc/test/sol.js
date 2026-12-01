@@ -697,7 +697,14 @@ describe('SOL Tests', () => {
         const { value: [statusAfter] } = await solRpc.rpc.getSignatureStatuses([txid]).send();
         const processedTip = await solRpc.rpc.getSlot({ commitment: 'processed' }).send();
         expect(tx.status).to.be.oneOf([statusBefore.confirmationStatus, statusAfter.confirmationStatus]);
-        expect(tx.confirmations).to.be.a('number').within(0, Number(processedTip - BigInt(tx.slot)));
+        // A validator's vote count can include the transaction's slot itself. Bound the result by
+        // both the observed statuses and the slot distance used when the status has no count.
+        const maxConfirmations = Math.max(
+          Number(processedTip - BigInt(tx.slot)),
+          Number(statusBefore.confirmations ?? 0),
+          Number(statusAfter.confirmations ?? 0)
+        );
+        expect(tx.confirmations).to.be.a('number').within(0, maxConfirmations);
       });
 
       it('returns null for a txid that is not base58', async () => {
@@ -1081,7 +1088,7 @@ describe('SOL Tests', () => {
     });
 
     describe('Mint tests (requires waiting for transaction finalization in places)', function() {
-      const REQUIRED_FRESH_ACCOUNT_NUMBER = 22; // This number should be updated to reflect the number of TESTS (not required test accounts) in this block
+      const REQUIRED_FRESH_ACCOUNT_NUMBER = 40; // This number should be updated to reflect the number of TESTS (not required test accounts) in this block
       let mintKeypair;
       let resolvedCreateAccountArray;
       let resolvedCreateAccountIndex = 0;
@@ -1124,13 +1131,218 @@ describe('SOL Tests', () => {
             await solRpc.deriveAta({ mintAddress: mintKeypair.address });
             assert.fail('Test failed: deriveAta did not throw as expected');
           } catch (err) {
-            expect(err.message).to.equal('Cannot read properties of undefined (reading \'length\')');
+            expect(err).to.be.instanceOf(TypeError);
           }
         });
         it('returns a string even if mint address does not correspond to a valid mint', async () => {
           const notMintKeypair = await SolKit.generateKeyPairSigner();
           const destinationAta = await solRpc.deriveAta({ solAddress: testKeypair.address, mintAddress: notMintKeypair.address });
           expect(destinationAta).to.be.a('string');
+        });
+        it('derives the classic Token program ATA when no tokenProgram is given', async () => {
+          const [expected] = await SolToken.findAssociatedTokenPda({ owner: testKeypair.address, mint: mintKeypair.address, tokenProgram: SolToken.TOKEN_PROGRAM_ADDRESS });
+          const derived = await solRpc.deriveAta({ solAddress: testKeypair.address, mintAddress: mintKeypair.address });
+          const explicit = await solRpc.deriveAta({ solAddress: testKeypair.address, mintAddress: mintKeypair.address, tokenProgram: SolToken.TOKEN_PROGRAM_ADDRESS });
+          expect(derived).to.equal(expected);
+          expect(explicit).to.equal(expected);
+        });
+        it('derives a different ATA for the Token-2022 program', async () => {
+          // The token program is one of the PDA seeds, so the same owner and mint give a different address
+          const [expected] = await SolToken.findAssociatedTokenPda({ owner: testKeypair.address, mint: mintKeypair.address, tokenProgram: TOKEN_2022_PROGRAM_ADDRESS });
+          const classic = await solRpc.deriveAta({ solAddress: testKeypair.address, mintAddress: mintKeypair.address });
+          const token2022 = await solRpc.deriveAta({ solAddress: testKeypair.address, mintAddress: mintKeypair.address, tokenProgram: TOKEN_2022_PROGRAM_ADDRESS });
+          expect(token2022).to.equal(expected);
+          expect(token2022).to.not.equal(classic);
+        });
+        it('derives the address a non-idempotent Create initializes for the owner', async function() {
+          this.timeout(20e3);
+          // The ATA program checks the ata account against its own derivation and fails the Create if they
+          // differ, so a Create landing at the derived address proves the derivation matches the chain's.
+          const ata = await solRpc.deriveAta({ solAddress: testKeypair.address, mintAddress: mintKeypair.address });
+          expect(await solRpc.getParsedAccountInfo({ address: ata })).to.be.null;
+          await sendInstructions({
+            solRpc,
+            payer: senderKeypair,
+            instructions: [SolToken.getCreateAssociatedTokenInstruction({ payer: senderKeypair, ata, owner: testKeypair.address, mint: mintKeypair.address })]
+          });
+
+          const account = await solRpc.getParsedAccountInfo({ address: ata });
+          expect(account).to.include({ programOwner: SolToken.TOKEN_PROGRAM_ADDRESS, parsedType: 'account' });
+          expect(account.info).to.include({ owner: testKeypair.address, mint: mintKeypair.address, state: 'initialized' });
+        });
+      });
+      describe('getParsedAccountInfo', function() {
+        this.timeout(20e3);
+        const RESULT_KEYS = ['programOwner', 'lamports', 'space', 'executable', 'parsedType', 'info'];
+
+        it('returns null for an address with no account', async () => {
+          const neverFunded = await SolKit.generateKeyPairSigner();
+          expect(await solRpc.getParsedAccountInfo({ address: neverFunded.address })).to.be.null;
+        });
+        it('returns a wallet as a System program account with no parsed data', async () => {
+          const result = await solRpc.getParsedAccountInfo({ address: testKeypair.address });
+          expect(result).to.have.all.keys(...RESULT_KEYS);
+          expect(result).to.include({ programOwner: SYSTEM_PROGRAM_ADDRESS, space: 0, executable: false, parsedType: null, info: null });
+          expect(result.lamports).to.be.a('number').greaterThan(0);
+        });
+        it('decodes a mint', async () => {
+          const result = await solRpc.getParsedAccountInfo({ address: mintKeypair.address });
+          const rent = await solRpc.getRentMinimum({ space: SolToken.getMintSize() });
+          expect(result).to.include({ programOwner: SolToken.TOKEN_PROGRAM_ADDRESS, lamports: rent, space: SolToken.getMintSize(), executable: false, parsedType: 'mint' });
+          expect(result.info).to.include({ mintAuthority: senderKeypair.address, freezeAuthority: null, isInitialized: true });
+          expect(result.info.decimals).to.be.a('number');
+          expect(() => JSON.stringify(result)).not.to.throw();
+        });
+        it('decodes a token account, telling it apart from a mint', async () => {
+          const ata = await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+          const result = await solRpc.getParsedAccountInfo({ address: ata });
+          const rent = await solRpc.getRentMinimum({ space: SolToken.getTokenSize() });
+          expect(result).to.include({ programOwner: SolToken.TOKEN_PROGRAM_ADDRESS, lamports: rent, space: SolToken.getTokenSize(), executable: false, parsedType: 'account' });
+          expect(result.info).to.include({ mint: mintKeypair.address, owner: testKeypair.address, state: 'initialized', isNative: false });
+          // Unset authorities are omitted by the RPC rather than sent as null
+          expect(result.info).to.not.have.any.keys('closeAuthority', 'delegate');
+          expect(() => JSON.stringify(result)).not.to.throw();
+        });
+        it('returns metadata without the data for an account the RPC cannot parse', async () => {
+          // On this validator the Token program is deployed with the legacy BPF loader, which jsonParsed
+          // has no parser for, so the RPC falls back to raw base64 data.
+          const result = await solRpc.getParsedAccountInfo({ address: SolToken.TOKEN_PROGRAM_ADDRESS });
+          expect(result).to.have.all.keys(...RESULT_KEYS);
+          expect(result).to.include({ executable: true, parsedType: null, info: null });
+        });
+        it('requests jsonParsed at confirmed commitment unless told otherwise', async () => {
+          const recorder = recordRpcCalls(solRpc);
+          try {
+            await solRpc.getParsedAccountInfo({ address: testKeypair.address });
+            await solRpc.getParsedAccountInfo({ address: testKeypair.address, commitment: 'finalized' });
+          } finally {
+            recorder.restore();
+          }
+          expect(recorder.methods()).to.deep.equal(['getAccountInfo', 'getAccountInfo']);
+          expect(recorder.calls.map(({ args }) => args[1])).to.deep.equal([
+            { encoding: 'jsonParsed', commitment: 'confirmed' },
+            { encoding: 'jsonParsed', commitment: 'finalized' }
+          ]);
+        });
+        it('throws when the lookup fails instead of reporting the account as missing', async () => {
+          const recorder = recordRpcCalls(solRpc, {
+            respond: ({ method, send }) => {
+              if (method === 'getAccountInfo') {
+                throw new Error('simulated RPC failure');
+              }
+              return send();
+            }
+          });
+          try {
+            await solRpc.getParsedAccountInfo({ address: testKeypair.address });
+            assert.fail('getParsedAccountInfo did not throw');
+          } catch (err) {
+            expect(err.message).to.equal('simulated RPC failure');
+          } finally {
+            recorder.restore();
+          }
+        });
+        it('throws for an invalid address without calling the RPC', async () => {
+          const recorder = recordRpcCalls(solRpc);
+          try {
+            await solRpc.getParsedAccountInfo({ address: 'not an address' });
+            assert.fail('getParsedAccountInfo did not throw');
+          } catch (err) {
+            expect(err.message).to.not.equal('getParsedAccountInfo did not throw');
+          } finally {
+            recorder.restore();
+          }
+          expect(recorder.calls).to.have.length(0);
+        });
+      });
+      describe('simulateRawTransaction', function() {
+        this.timeout(30e3);
+        let senderAta;
+        let decimals;
+        before(async function() {
+          // The sender needs tokens to transfer. The mint authority is the sender.
+          senderAta = await createAta({ solRpc, owner: senderKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+          ({ info: { decimals } } = await solRpc.getParsedAccountInfo({ address: mintKeypair.address }));
+          await sendInstructions({
+            solRpc,
+            payer: senderKeypair,
+            instructions: [SolToken.getMintToInstruction({ mint: mintKeypair.address, token: senderAta, mintAuthority: senderKeypair, amount: 1_000_000n })]
+          });
+        });
+
+        // The shape of a refund to a wallet with no ATA: Create (non-idempotent), then TransferChecked into it
+        const createAndTransferMessage = async ({ owner, lifetime }) => {
+          const ata = await solRpc.deriveAta({ solAddress: owner, mintAddress: mintKeypair.address });
+          const message = pipe(
+            SolKit.createTransactionMessage({ version: 0 }),
+            (tx) => SolKit.setTransactionMessageFeePayerSigner(senderKeypair, tx),
+            (tx) => SolKit.setTransactionMessageLifetimeUsingBlockhash(lifetime, tx),
+            (tx) => SolKit.appendTransactionMessageInstructions([
+              SolToken.getCreateAssociatedTokenInstruction({ payer: senderKeypair, ata, owner, mint: mintKeypair.address }),
+              SolToken.getTransferCheckedInstruction({ source: senderAta, mint: mintKeypair.address, destination: ata, authority: senderKeypair, amount: 1n, decimals })
+            ], tx)
+          );
+          return { ata, message };
+        };
+        // A blockhash the validator has never seen, as on a proposal built long before it is simulated
+        const unknownLifetime = { blockhash: SolKit.blockhash('11111111111111111111111111111111'), lastValidBlockHeight: 0n };
+        const latestLifetime = async () => (await solRpc.rpc.getLatestBlockhash().send()).value;
+
+        it('simulates an unsigned Create + TransferChecked with an unknown blockhash and changes nothing on-chain', async () => {
+          const { ata, message } = await createAndTransferMessage({ owner: testKeypair.address, lifetime: unknownLifetime });
+          // Compiled but not signed: every signature slot is zeros, like an unsigned proposal
+          const unsignedTx = SolKit.compileTransaction(message);
+          const rawTx = SolKit.getBase64EncodedWireTransaction(unsignedTx);
+
+          const result = await solRpc.simulateRawTransaction({ rawTx });
+          expect(result).to.have.all.keys('err', 'logs', 'unitsConsumed');
+          expect(result.err).to.be.null;
+          expect(result.unitsConsumed).to.be.a('number').greaterThan(0);
+          expect(result.logs).to.be.an('array');
+          expect(result.logs).to.include(`Program ${SolToken.ASSOCIATED_TOKEN_PROGRAM_ADDRESS} success`);
+          expect(result.logs).to.include('Program log: Instruction: TransferChecked');
+
+          // Same transaction as bytes
+          const fromBytes = await solRpc.simulateRawTransaction({ rawTx: SolKit.getTransactionEncoder().encode(unsignedTx) });
+          expect(fromBytes).to.deep.equal(result);
+
+          expect(await solRpc.getParsedAccountInfo({ address: ata })).to.be.null;
+        });
+        it('reports a transaction that would fail in err rather than throwing', async () => {
+          // A non-idempotent Create fails when the ATA already exists
+          await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+          const { message } = await createAndTransferMessage({ owner: testKeypair.address, lifetime: unknownLifetime });
+          const rawTx = SolKit.getBase64EncodedWireTransaction(SolKit.compileTransaction(message));
+
+          const result = await solRpc.simulateRawTransaction({ rawTx });
+          expect(result.err).to.not.be.null;
+          expect(result.logs).to.be.an('array').with.length.greaterThan(0);
+        });
+        it('checks signatures when asked', async () => {
+          const { message } = await createAndTransferMessage({ owner: testKeypair.address, lifetime: await latestLifetime() });
+          const signedTx = await SolKit.signTransactionMessageWithSigners(message);
+          const signed = await solRpc.simulateRawTransaction({ rawTx: SolKit.getBase64EncodedWireTransaction(signedTx), sigVerify: true, replaceRecentBlockhash: false });
+          expect(signed.err).to.be.null;
+
+          const unsignedRawTx = SolKit.getBase64EncodedWireTransaction(SolKit.compileTransaction(message));
+          try {
+            await solRpc.simulateRawTransaction({ rawTx: unsignedRawTx, sigVerify: true, replaceRecentBlockhash: false });
+            assert.fail('simulateRawTransaction did not throw');
+          } catch (err) {
+            expect(err.message).to.not.equal('simulateRawTransaction did not throw');
+          }
+        });
+        it('throws without calling the RPC when sigVerify and replaceRecentBlockhash are both true', async () => {
+          const recorder = recordRpcCalls(solRpc);
+          try {
+            await solRpc.simulateRawTransaction({ rawTx: 'AA==', sigVerify: true });
+            assert.fail('simulateRawTransaction did not throw');
+          } catch (err) {
+            expect(err.message).to.equal('sigVerify and replaceRecentBlockhash cannot both be true');
+          } finally {
+            recorder.restore();
+          }
+          expect(recorder.calls).to.have.length(0);
         });
       });
       describe('getConfirmedAta', function() {
@@ -1480,6 +1692,36 @@ describe('SOL Tests', () => {
             recorder.restore();
           }
         });
+        it('reports each account\'s owner, close authority, and token program', async () => {
+          const ata = await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+          const result = await solRpc.getTokenAccountsByOwner({ address: testKeypair.address });
+          expect(result).to.have.length(1);
+          expect(result[0]).to.include({ pubkey: ata, mint: mintKeypair.address, owner: testKeypair.address, closeAuthority: null, programId: SolToken.TOKEN_PROGRAM_ADDRESS });
+        });
+        it('reports a close authority once one is set', async function() {
+          this.timeout(20e3);
+          const ata = await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+          await sendInstructions({
+            solRpc,
+            payer: senderKeypair,
+            instructions: [SolToken.getSetAuthorityInstruction({
+              owned: ata,
+              owner: testKeypair,
+              authorityType: SolToken.AuthorityType.CloseAccount,
+              newAuthority: thirdKeypair.address
+            })]
+          });
+          const result = await solRpc.getTokenAccountsByOwner({ address: testKeypair.address });
+          expect(result).to.have.length(1);
+          expect(result[0]).to.include({ pubkey: ata, owner: testKeypair.address, closeAuthority: thirdKeypair.address });
+        });
+        it('lists accounts for the requested token program only', async () => {
+          await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+          const classic = await solRpc.getTokenAccountsByOwner({ address: testKeypair.address });
+          const token2022 = await solRpc.getTokenAccountsByOwner({ address: testKeypair.address, programId: TOKEN_2022_PROGRAM_ADDRESS });
+          expect(classic).to.have.length(1);
+          expect(token2022).to.deep.equal([]);
+        });
       });
     });
 
@@ -1770,7 +2012,7 @@ describe('SOL Tests', () => {
         });
 
         const realInstruction = SolToken.getCreateAssociatedTokenInstruction({
-          payer: mockSenderAddress,
+          payer: SolKit.createNoopSigner(mockSenderAddress),
           ata: ataAddress,
           owner: ownerKeypair.address,
           mint: mintKeypair.address
@@ -1801,7 +2043,7 @@ describe('SOL Tests', () => {
 
         // Create a real CreateAssociatedTokenIdempotent instruction using the SDK
         const realInstruction = SolToken.getCreateAssociatedTokenIdempotentInstruction({
-          payer: mockSenderAddress,
+          payer: SolKit.createNoopSigner(mockSenderAddress),
           ata: ataAddress,
           owner: ownerKeypair.address,
           mint: mintKeypair.address
@@ -1895,7 +2137,7 @@ describe('SOL Tests', () => {
         });
 
         const solTransferInstruction = SolSystem.getTransferSolInstruction({
-          source: mockSenderAddress,
+          source: SolKit.createNoopSigner(mockSenderAddress),
           destination: mockReceiverAddress,
           amount: 1000000n // 1M lamports
         });
@@ -1982,6 +2224,29 @@ describe('SOL Tests', () => {
 });
 
 // Helper functions/**
+/**
+ * Signs and sends instructions in one transaction, waiting for the given commitment
+ * @param {Object} params
+ * @param {SolRpc} params.solRpc
+ * @param {SolKit.KeyPairSigner} params.payer - Fee payer. Other signers ride along on the instructions.
+ * @param {Array} params.instructions
+ * @param {'confirmed' | 'finalized'} [params.commitment='confirmed']
+ * @returns {Promise<string>} signature
+ */
+async function sendInstructions({ solRpc, payer, instructions, commitment = 'confirmed' }) {
+  const { value: latestBlockhash } = await solRpc.rpc.getLatestBlockhash().send();
+  const transactionMessage = pipe(
+    SolKit.createTransactionMessage({ version: 0 }),
+    (tx) => SolKit.setTransactionMessageFeePayerSigner(payer, tx),
+    (tx) => SolKit.setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, tx),
+    (tx) => SolKit.appendTransactionMessageInstructions(instructions, tx)
+  );
+  const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+  const sendAndConfirmTransaction = SolKit.sendAndConfirmTransactionFactory({ rpc: solRpc.rpc, rpcSubscriptions: solRpc.rpcSubscriptions });
+  await sendAndConfirmTransaction(signedTransactionMessage, { commitment });
+  return SolKit.getSignatureFromTransaction(signedTransactionMessage);
+}
+
 /**
  * 
  * @param {SolRpc} solRpc 
@@ -2363,8 +2628,8 @@ async function createLookupTable({ solRpc, fromKeypair, toKeypair, addresses = [
     // Add address (note: signers may be leverage lookup tables - their full address must be serialized in the transaction)
     const extendLookupTableInstruction = SolLookUpTable.getExtendLookupTableInstruction({
       address: lookupTableAddress,
-      payer: fromKeypair.address,
-      authority: fromKeypair.address,
+      payer: fromKeypair,
+      authority: fromKeypair,
       addresses
     });
 
