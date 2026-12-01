@@ -108,6 +108,24 @@ describe('Utils', function() {
     });
   });
 
+  describe('#isUnsignedIntegerish', function() {
+    it('should return true for non-negative safe integers as numbers or decimal-digit strings', function() {
+      for (const value of [0, 1, 2039280, Number.MAX_SAFE_INTEGER, '0', '1', '2039280', '007', String(Number.MAX_SAFE_INTEGER)]) {
+        Utils.isUnsignedIntegerish(value).should.equal(true, `expected true for ${JSON.stringify(value)}`);
+      }
+    });
+    it('should return false for negatives, fractions, unsafe integers and non-decimal strings', function() {
+      for (const value of [-1, '-1', 1.5, '1.5', NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, String(Number.MAX_SAFE_INTEGER + 1), '', ' 1', '1 ', '+1', '0x10', '1e3', 'abc']) {
+        Utils.isUnsignedIntegerish(value).should.equal(false, `expected false for ${String(value)}`);
+      }
+    });
+    it('should return false for non-number, non-string types', function() {
+      for (const value of [null, undefined, 1n, true, {}, [], [1], new Number(1), new String('1')]) {
+        Utils.isUnsignedIntegerish(value).should.equal(false, `expected false for ${String(value)}`);
+      }
+    });
+  });
+
   describe('#hashMessage', function() {
     it('should create a hash', function() {
       const res = Utils.hashMessage('hola', false);

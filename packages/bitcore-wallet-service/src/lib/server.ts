@@ -2925,6 +2925,15 @@ export class WalletService implements IWalletService {
                 next => {
                   this._validateAndSanitizeTxOpts(wallet, opts, next);
                 },
+                async next => {
+                  try {
+                    // throws if chain isn't SOL
+                    await ChainService.validateCreateAta(wallet, opts);
+                  } catch (error) {
+                    return next(error);
+                  }
+                  return next();
+                },
                 next => {
                   this._canCreateTx((err, canCreate) => {
                     if (err) return next(err);

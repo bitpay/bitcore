@@ -133,6 +133,15 @@ export const Utils = {
   },
 
   /**
+   * True for a non-negative safe integer given as a number or a string of decimal digits.
+   * Stricter than isNumber(): rejects fractions, '', ' 1', '0x10', '1e3' and BigInts.
+   */
+  isUnsignedIntegerish(value: unknown): value is number | string {
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return false;
+    return Number.isSafeInteger(Number(value)) && Number(value) >= 0;
+  },
+
+  /**
    * Same as isNumber(), but also allows BigInts
    * @param val 
    * @returns {boolean}

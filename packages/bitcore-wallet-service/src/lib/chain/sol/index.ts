@@ -1,4 +1,4 @@
-import { Transactions, Utils, Validation } from '@bitpay-labs/crypto-wallet-core';
+import { SolKit, SolanaProgram, Transactions, Utils, Validation } from '@bitpay-labs/crypto-wallet-core';
 import _ from 'lodash';
 import { IChain } from '../../../types/chain';
 import { WalletWithOpts } from '../../blockchainexplorers/v8';
@@ -60,6 +60,9 @@ export class SolChain implements IChain {
             // Add gas used for tokens when getting native balance
             if (!opts.tokenAddress) {
               acc.fees += txp.fee ? BigInt(txp.fee) : 0n;
+              // SPL proposals that create the recipient's ATA also spend SOL on its rent. Locking it keeps
+              // concurrent proposals from committing more SOL than the wallet holds.
+              acc.fees += getCreateAtaRentLamports(txp.outputs);
             }
             
             // Filter tokens when getting native balance
@@ -108,11 +111,13 @@ export class SolChain implements IChain {
    * Lamports charged on top of the signature fee when a priority fee is set:
    * ceil(micro-lamports per compute unit * compute unit limit / 1e6).
    * Without computeUnits the runtime reserves a fixed limit per instruction, so count the
-   * instructions CWC builds for a transfer: one per recipient, plus one for a memo.
+   * instructions CWC builds for a transfer: one per recipient, one per ATA it creates for a
+   * recipient (createAta), plus one for a memo.
    */
   private getPriorityFee({ priorityFee, computeUnits, outputs = [], memo }) {
     const microLamportsPerUnit = Math.max(Defaults.SOL_MIN_PRIORITY_FEE, priorityFee);
-    const instructions = Math.max(outputs.length, 1) + (memo ? 1 : 0);
+    const createAtaInstructionsCount = outputs.filter(output => output.createAta != null).length;
+    const instructions = Math.max(outputs.length, 1) + createAtaInstructionsCount + (memo ? 1 : 0);
     const units = computeUnits || Math.min(Defaults.SOL_MAX_COMPUTE_UNITS, Defaults.SOL_COMPUTE_UNITS_PER_INSTRUCTION * instructions);
     return Math.ceil(microLamportsPerUnit * units / 1e6);
   }
@@ -136,11 +141,17 @@ export class SolChain implements IChain {
     const isSPL = tokenAddress && !payProUrl && !isTokenSwap;
     const chain = isSPL ? `${this.chain}SPL` : this.chain;
     const recipients = outputs.map(output => {
-      return {
+      const recipient: { amount: any; address: string; data: any; createAta?: { owner: string; tokenProgram?: string } } = {
         amount: output.amount,
         address: output.toAddress,
         data: output.data
       };
+      if (output.createAta) {
+        // rentLamports is BWS bookkeeping, not part of the transaction.
+        const { owner, tokenProgram } = output.createAta;
+        recipient.createAta = { owner, tokenProgram };
+      }
+      return recipient;
     });
     if (data) {
       recipients[0].data = data;
@@ -259,30 +270,77 @@ export class SolChain implements IChain {
         // since getWalletBalance leaves tokenAddress set on that object.
         server.getBalance({}, (err, solBalance) => {
           if (err) return cb(err);
-          if (solBalance.totalAmount < txp.fee) {
-            return cb(this.getFeeError('INSUFFICIENT_SOL_FEE', txp));
-          } else if (solBalance.availableAmount < txp.fee) {
-            return cb(this.getFeeError('LOCKED_SOL_FEE', txp));
+          // The SOL side also pays the rent for any ATAs this proposal creates.
+          const requiredSol = Number(txp.fee) + Number(getCreateAtaRentLamports(txp.outputs));
+          if (solBalance.totalAmount < requiredSol) {
+            return cb(this.getFeeError('INSUFFICIENT_SOL_FEE', requiredSol));
+          } else if (solBalance.availableAmount < requiredSol) {
+            return cb(this.getFeeError('LOCKED_SOL_FEE', requiredSol));
           } else {
             return cb(this.checkTx(txp));
           }
         });
       } else if (availableAmount - txp.fee < txp.getTotalAmountBigInt()) {
-        return cb(this.getFeeError('INSUFFICIENT_FUNDS_FOR_FEE', txp));
+        return cb(this.getFeeError('INSUFFICIENT_FUNDS_FOR_FEE', txp.fee));
       } else {
         return cb(this.checkTx(txp));
       }
     });
   }
 
-  private getFeeError(code: 'INSUFFICIENT_SOL_FEE' | 'LOCKED_SOL_FEE' | 'INSUFFICIENT_FUNDS_FOR_FEE', txp: TxProposal) {
+  private getFeeError(code: 'INSUFFICIENT_SOL_FEE' | 'LOCKED_SOL_FEE' | 'INSUFFICIENT_FUNDS_FOR_FEE', requiredFee: number) {
     return new ClientError(
       Errors.codes[code],
-      `${Errors[code].message}. RequiredFee: ${txp.fee}`,
+      `${Errors[code].message}. RequiredFee: ${requiredFee}`,
       {
-        requiredFee: txp.fee
+        requiredFee
       }
     );
+  }
+
+  /**
+   * Checks outputs that ask CWC to create the recipient's ATA (createAta). CWC builds the Create from
+   * these fields without checking them (its build is synchronous and PDA derivation isn't), and the
+   * sender pays the rent, so a bad field would fund an account nobody asked for or strand the tokens.
+   */
+  async validateCreateAta(_wallet: IWallet, opts) {
+    const outputs = (opts.outputs || []).filter(output => output.createAta != null);
+    if (!outputs.length) return;
+
+    // Only the SPL build path (see getBitcoreTx) adds the Create; any other path would drop it silently.
+    if (!opts.tokenAddress || opts.payProUrl || opts.isTokenSwap) {
+      throw new ClientError('createAta is only supported for SPL token transfers');
+    }
+    const atas = new Set<string>();
+    for (const output of outputs) {
+      const { owner, tokenProgram, rentLamports } = output.createAta;
+      if (typeof owner !== 'string' || !SolKit.isAddress(owner)) {
+        throw new ClientError('createAta.owner must be a valid address');
+      }
+      // An off-curve owner is a program-derived address, e.g. an ATA passed in place of its wallet.
+      // A nested ATA can be recovered, but only with a separate recovery transaction. Another program's
+      // PDA can only be spent by that program, so a payout there may be unrecoverable.
+      if (SolKit.isOffCurveAddress(owner)) {
+        throw new ClientError('createAta.owner must be an on-curve wallet address');
+      }
+
+      // Token programs a createAta output may name. Only the classic Token program for now (used by USDC & USDT)
+      // Token-2022 mints can carry extensions that change the account size and transfer semantics, and nothing here handles them yet.
+      if (tokenProgram !== undefined && ![SolanaProgram.Token.TOKEN_PROGRAM_ADDRESS as string].includes(tokenProgram)) {
+        throw new ClientError('createAta.tokenProgram is not supported');
+      }
+      if (!Common.Utils.isUnsignedIntegerish(rentLamports) || Number(rentLamports) <= 0) {
+        throw new ClientError('createAta.rentLamports must be a positive integer');
+      }
+      if (!await Utils.Sol.isAtaFor({ address: output.toAddress, owner, mint: opts.tokenAddress, tokenProgram })) {
+        throw new ClientError('createAta requires toAddress to be the associated token account of owner');
+      }
+      // The Create is not idempotent, so a second Create for the same ATA would fail the whole transaction.
+      if (atas.has(output.toAddress)) {
+        throw new ClientError('createAta can only create each associated token account once');
+      }
+      atas.add(output.toAddress);
+    }
   }
 
   validateAddress(wallet, inaddr, opts) {
@@ -394,4 +452,9 @@ export class SolChain implements IChain {
   onTx(_tx) {
     return null;
   }
+}
+
+/** Rent the sender pays for the ATAs a proposal creates (outputs with createAta). */
+function getCreateAtaRentLamports(outputs: Array<{ createAta?: { rentLamports?: any } }> = []): bigint {
+  return outputs.reduce((sum, output) => sum + BigInt(output.createAta?.rentLamports ?? 0), 0n);
 }
