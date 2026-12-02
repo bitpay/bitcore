@@ -5,31 +5,38 @@ import { CoinStorage, ICoin } from '../../models/coin';
 import { TransactionStorage } from '../../models/transaction';
 import { ChainStateProvider } from '../../providers/chain-state';
 import { isDateValid } from '../../utils';
+import { logStreamFailure, respondWithError, streamJsonArray } from '../apiUtils';
 import { CacheTimes, Confirmations, SetCache } from '../middleware';
 
 const router = express.Router({ mergeParams: true });
 const feeCache = new LRUCache({ max: 6000 });
 
 router.get('/', async function(req: Request, res: Response) {
-  const { chain, network } = req.params;
-  const { sinceBlock, date, since, direction, paging } = req.query as any;
-  let { limit } = req.query as any;
-  if (limit) {
-    limit = parseInt(limit) || undefined; // if limit is NaN or null, set it to undefined so it'll fallback to CSP default
-  }
   try {
+    const { chain, network } = req.params;
+    const { sinceBlock, date, since, direction, paging } = req.query as any;
+    let { limit } = req.query as any;
+    if (limit !== undefined && typeof limit !== 'string') {
+      return res.status(400).send('Invalid limit');
+    }
+    if (limit) {
+      limit = parseInt(limit) || undefined; // if limit is NaN or null, set it to undefined so it'll fallback to CSP default
+    }
     const payload = {
       chain,
       network,
       sinceBlock,
-      args: { date, limit, since, direction, paging },
-      req,
-      res
+      args: { date, limit, since, direction, paging }
     };
-    return ChainStateProvider.streamBlocks(payload);
+    const stream = await ChainStateProvider.streamBlocks(payload);
+    const result = await streamJsonArray(stream, req, res);
+    if (!result.success) {
+      logStreamFailure(result, 'streamBlocks');
+    }
+    return;
   } catch (err: any) {
     logger.error('Error getting blocks: %o', err.stack || err.message || err);
-    return res.status(500).send(err.message || err);
+    return respondWithError(res, err);
   }
 });
 

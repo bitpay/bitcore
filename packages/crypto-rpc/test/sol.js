@@ -9,9 +9,12 @@ import * as SolComputeBudget from '@solana-program/compute-budget';
 import * as SolLookUpTable from '@solana-program/address-lookup-table';
 import * as SolToken from '@solana-program/token';
 import { pipe } from '@solana/functional';
+import { SolKit as LibSolKit } from '@bitpay-labs/crypto-wallet-core';
 import { SolRpc } from '../lib/sol/SolRpc.js';
 import { SOL_ERROR_MESSAGES } from '../lib/sol/error_messages.js';
 import { parseInstructions, instructionKeys } from '../lib/sol/transaction-parser.js';
+import { assertAccountInfoShape, recordGetAccountInfoCalls, SYSTEM_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM_ADDRESS } from './getAccountInfo.helper.js';
+import { recordRpcCalls } from './solRpcCalls.helper.js';
 
 const require = createRequire(import.meta.url);
 const privateKey1 = require('../blockchain/solana/test/keypair/id.json');
@@ -545,6 +548,406 @@ describe('SOL Tests', () => {
       });
     });
 
+    describe('getTransaction compared with the validator', function() {
+      // The fields of meta that are the same in every encoding. innerInstructions is parsed only in the jsonParsed
+      // encoding, so it isn't compared: getTransaction returns the base64 meta, but used to return the jsonParsed one
+      // for lookup-table txs.
+      const META_FIELDS = ['fee', 'err', 'preBalances', 'postBalances', 'preTokenBalances', 'postTokenBalances', 'logMessages', 'computeUnitsConsumed'];
+      const txids = {};
+      const loadedAccounts = {};
+      // The lookup table created by the tx with inner instructions, which the tx's inner SOL transfer funds
+      let innerTransferDestination;
+
+      before(async function() {
+        // Two lookup tables, each holding a writable and a readonly account, so a tx can load both kinds from both tables
+        const tables = await Promise.all([senderKeypair, thirdKeypair].map(async authority => {
+          const [writable, readonly] = await Promise.all([SolKit.generateKeyPairSigner(), SolKit.generateKeyPairSigner()]);
+          const addresses = [writable.address, readonly.address];
+          const lookupTableAddress = await createLookupTable({ solRpc, fromKeypair: authority, addresses });
+          return { lookupTableAddress, writable: writable.address, readonly: readonly.address };
+        }));
+        loadedAccounts.writable = tables.map(({ writable }) => writable);
+        loadedAccounts.readonly = tables.map(({ readonly }) => readonly);
+
+        txids.legacy = await sendTransaction(solRpc, senderKeypair, receiverKeypair, 1000, 'legacy');
+        txids.versioned = await sendTransaction(solRpc, senderKeypair, receiverKeypair, 1000, 0);
+        txids.oneLookupTable = await sendTransactionLoadingFromLookupTables({ solRpc, fromKeypair: senderKeypair, tables: tables.slice(0, 1), amountInLamports: 1e6 });
+        txids.twoLookupTables = await sendTransactionLoadingFromLookupTables({ solRpc, fromKeypair: senderKeypair, tables, amountInLamports: 1e6 });
+        const innerInstructionsTx = await sendCreateLookupTable({ solRpc, authority: senderKeypair });
+        txids.innerInstructions = innerInstructionsTx.txid;
+        innerTransferDestination = innerInstructionsTx.lookupTableAddress;
+        await Promise.all(Object.values(txids).map(txid => waitForFinalized(solRpc, txid)));
+      });
+
+      // What the validator returns for a tx when asked directly, decoded with the same kit the library uses
+      const fetchFromValidator = async txid => {
+        const signature = LibSolKit.signature(txid);
+        const [jsonParsed, base64, { value: [status] }] = await Promise.all([
+          solRpc.rpc.getTransaction(signature, { ...solRpc._versionedConfig, encoding: 'jsonParsed' }).send(),
+          solRpc.rpc.getTransaction(signature, { ...solRpc._versionedConfig, encoding: 'base64' }).send(),
+          solRpc.rpc.getSignatureStatuses([signature], { searchTransactionHistory: true }).send()
+        ]);
+        const decoded = LibSolKit.getTransactionDecoder().decode(LibSolKit.getBase64Encoder().encode(base64.transaction[0]));
+        const compiled = LibSolKit.getCompiledTransactionMessageDecoder().decode(decoded.messageBytes);
+        const decompiled = await LibSolKit.decompileTransactionMessageFetchingLookupTables(compiled, solRpc.rpc);
+        return { jsonParsed, base64, status, compiled, decompiled };
+      };
+
+      // Calls getTransaction and returns the confirmed slots seen just before and just after it
+      const getTransactionTimed = async (txid, respond) => {
+        const slotBefore = await solRpc.rpc.getSlot({ commitment: 'confirmed' }).send();
+        const recorder = recordRpcCalls(solRpc, { respond });
+        let tx;
+        try {
+          tx = await solRpc.getTransaction({ txid, includeInnerInstructions: true });
+        } finally {
+          recorder.restore();
+        }
+        const slotAfter = await solRpc.rpc.getSlot({ commitment: 'confirmed' }).send();
+        return { tx, slotBefore, slotAfter, calls: recorder.calls };
+      };
+
+      // A finalized tx: every field getTransaction returns, checked against the validator
+      const expectMatchesValidator = async (txid, respond) => {
+        const { tx, slotBefore, slotAfter, calls } = await getTransactionTimed(txid, respond);
+        const { jsonParsed, status, compiled, decompiled } = await fetchFromValidator(txid);
+        assertValidTransaction(tx, true);
+
+        expect(tx.txid).to.equal(txid);
+        expect(tx.slot).to.equal(Number(jsonParsed.slot));
+        expect(tx.blockTime).to.equal(Number(jsonParsed.blockTime));
+        expect(tx.version).to.equal(compiled.version);
+        expect(tx.feePayerAddress).to.equal(decompiled.feePayer.address);
+        expect(tx.lifetimeConstraint).to.deep.equal({
+          blockhash: decompiled.lifetimeConstraint.blockhash,
+          lastValidBlockHeight: decompiled.lifetimeConstraint.lastValidBlockHeight
+        });
+        expect(tx.instructions).to.deep.equal(parseInstructions(decompiled.instructions));
+        expect(tx.accountKeys).to.deep.equal(jsonParsed.transaction.message.accountKeys.map(({ pubkey }) => pubkey));
+        for (const field of META_FIELDS) {
+          expect(tx.meta[field], `meta.${field}`).to.deep.equal(jsonParsed.meta[field]);
+        }
+        if (!jsonParsed.meta.innerInstructions?.length) {
+          expect(tx.innerInstructions).to.deep.equal({});
+        }
+        expect(tx).not.to.have.property('lookupTablesUsed');
+
+        expect(status.confirmationStatus).to.equal('finalized');
+        expect(tx.status).to.equal('finalized');
+        // A finalized status has no confirmation count, so confirmations is the confirmed tip minus the tx's slot
+        expect(tx.confirmations).to.be.within(Number(slotBefore - jsonParsed.slot), Number(slotAfter - jsonParsed.slot));
+        return { tx, calls };
+      };
+      // Whether getTransaction fetched the tx again as jsonParsed, which it does for a lookup-table tx when it can't use loadedAddresses
+      const refetchedAsJsonParsed = calls => calls.some(({ method, args }) => method === 'getTransaction' && args[1]?.encoding === 'jsonParsed');
+      const transfer = (destination, amount) => ({ amount, currency: 'SOL', destination, source: senderKeypair.address });
+
+      it('matches the validator for a finalized legacy tx', async () => {
+        const { tx } = await expectMatchesValidator(txids.legacy);
+        expect(tx.instructions[instructionKeys.TRANSFER_SOL]).to.deep.equal([transfer(receiverKeypair.address, 1000)]);
+      });
+
+      it('matches the validator for a finalized v0 tx', async () => {
+        const { tx } = await expectMatchesValidator(txids.versioned);
+        expect(tx.instructions[instructionKeys.TRANSFER_SOL]).to.deep.equal([transfer(receiverKeypair.address, 1000)]);
+      });
+
+      it('matches the validator for a v0 tx that loads accounts from a lookup table', async () => {
+        const { base64 } = await fetchFromValidator(txids.oneLookupTable);
+        expect(base64.meta.loadedAddresses).to.deep.equal({ writable: loadedAccounts.writable.slice(0, 1), readonly: loadedAccounts.readonly.slice(0, 1) });
+        const { tx } = await expectMatchesValidator(txids.oneLookupTable);
+        expect(tx.instructions[instructionKeys.TRANSFER_SOL]).to.deep.equal([transfer(loadedAccounts.writable[0], 1e6)]);
+      });
+
+      it('matches the validator for a v0 tx that loads writable and readonly accounts from two lookup tables', async () => {
+        const { base64 } = await fetchFromValidator(txids.twoLookupTables);
+        expect(base64.meta.loadedAddresses.writable).to.have.members(loadedAccounts.writable);
+        expect(base64.meta.loadedAddresses.readonly).to.have.members(loadedAccounts.readonly);
+        const { tx } = await expectMatchesValidator(txids.twoLookupTables);
+        expect(tx.instructions[instructionKeys.TRANSFER_SOL]).to.deep.equal(loadedAccounts.writable.map(writable => transfer(writable, 1e6)));
+        // The loaded accounts follow the static ones: every writable account, then every readonly one
+        const { staticAccounts } = (await fetchFromValidator(txids.twoLookupTables)).compiled;
+        expect(tx.accountKeys).to.deep.equal([...staticAccounts, ...base64.meta.loadedAddresses.writable, ...base64.meta.loadedAddresses.readonly]);
+      });
+
+      it('matches the validator for a lookup-table tx whose response has no loadedAddresses', async () => {
+        const respond = async ({ method, args, send }) => {
+          const response = await send();
+          if (method === 'getTransaction' && args[1]?.encoding === 'base64') {
+            const { loadedAddresses, ...meta } = response.meta;
+            return { ...response, meta };
+          }
+          return response;
+        };
+        const { calls } = await expectMatchesValidator(txids.twoLookupTables, respond);
+        expect(refetchedAsJsonParsed(calls)).to.be.true;
+      });
+
+      for (const list of ['writable', 'readonly']) {
+        it(`matches the validator for a lookup-table tx whose loadedAddresses has a ${list} account missing`, async () => {
+          const respond = async ({ method, args, send }) => {
+            const response = await send();
+            if (method === 'getTransaction' && args[1]?.encoding === 'base64') {
+              const { loadedAddresses } = response.meta;
+              return { ...response, meta: { ...response.meta, loadedAddresses: { ...loadedAddresses, [list]: loadedAddresses[list].slice(1) } } };
+            }
+            return response;
+          };
+          const { calls } = await expectMatchesValidator(txids.twoLookupTables, respond);
+          expect(refetchedAsJsonParsed(calls)).to.be.true;
+        });
+      }
+
+      it('matches the validator for a tx with inner instructions, fetching it as jsonParsed once more', async () => {
+        const { tx, calls } = await expectMatchesValidator(txids.innerInstructions);
+        const { jsonParsed } = await fetchFromValidator(txids.innerInstructions);
+        const innerGroups = jsonParsed.meta.innerInstructions;
+        expect(innerGroups).to.not.be.empty;
+        const returned = Object.values(tx.innerInstructions).flat();
+        expect(returned).to.have.lengthOf(innerGroups.reduce((count, group) => count + group.instructions.length, 0));
+        expect(new Set(returned.map(({ topLevelInstructionIndex }) => topLevelInstructionIndex))).to.deep.equal(new Set(innerGroups.map(({ index }) => index)));
+        expect(calls.filter(({ method, args }) => method === 'getTransaction' && args[1]?.encoding === 'jsonParsed')).to.have.lengthOf(1);
+        const [innerTransfer] = innerGroups[0].instructions.filter(({ program, parsed }) => program === 'system' && parsed.type === 'transfer');
+        expect(tx.innerInstructions[instructionKeys.TRANSFER_SOL]).to.deep.equal([
+          { topLevelInstructionIndex: 0, ...transfer(innerTransferDestination, Number(innerTransfer.parsed.info.lamports)) }
+        ]);
+      });
+
+      it('returns the validator\'s status for a tx that was just sent', async () => {
+        const txid = await sendTransaction(solRpc, senderKeypair, receiverKeypair, 1000, 0);
+        const { value: [statusBefore] } = await solRpc.rpc.getSignatureStatuses([txid]).send();
+        const tx = await solRpc.getTransaction({ txid });
+        const { value: [statusAfter] } = await solRpc.rpc.getSignatureStatuses([txid]).send();
+        const processedTip = await solRpc.rpc.getSlot({ commitment: 'processed' }).send();
+        expect(tx.status).to.be.oneOf([statusBefore.confirmationStatus, statusAfter.confirmationStatus]);
+        expect(tx.confirmations).to.be.a('number').within(0, Number(processedTip - BigInt(tx.slot)));
+      });
+
+      it('returns null for a txid that is not base58', async () => {
+        expect(await solRpc.getTransaction({ txid: 'not-a-txid!' })).to.be.null;
+      });
+
+      it('returns null for a txid the validator does not know', async () => {
+        const unknownTxid = LibSolKit.getBase58Decoder().decode(new Uint8Array(64).fill(7));
+        expect(await solRpc.getTransaction({ txid: unknownTxid })).to.be.null;
+      });
+
+      it('returns a null status and confirmations when decoding a tx that was never sent', async () => {
+        const rawTx = await createRawTransaction(solRpc.rpc, senderKeypair, receiverKeypair, 1000);
+        const decoded = await solRpc.decodeRawTransaction({ rawTx });
+        expect(decoded.status).to.be.null;
+        expect(decoded.confirmations).to.be.null;
+      });
+
+      describe('status and confirmations from the status response', () => {
+        // Statuses the validator only gives under conditions a test can't set up quickly (a count of 5, a tx
+        // that has aged out of the recent status cache, a failed lookup) are answered by the recorder instead
+        let finalizedStatus;
+        before(async () => {
+          ({ value: [finalizedStatus] } = await solRpc.rpc.getSignatureStatuses([txids.legacy], { searchTransactionHistory: true }).send());
+          expect(finalizedStatus.confirmations).to.be.null;
+        });
+        const statusWith = fields => ({ ...finalizedStatus, ...fields });
+
+        // Answers status lookups with `status` (and `recentStatus` when the recent cache alone is searched) and
+        // tip lookups with `tip`; everything else goes to the validator
+        const answer = ({ status, recentStatus = status, tip, statusError, slotError }) => ({ method, args, send }) => {
+          if (method === 'getSignatureStatuses') {
+            expect(args[0]).to.deep.equal([txids.legacy]);
+            if (statusError) throw statusError;
+            return { context: { slot: tip }, value: [args[1]?.searchTransactionHistory ? status : recentStatus] };
+          }
+          if (method === 'getSlot') {
+            if (slotError) throw slotError;
+            return tip;
+          }
+          return send();
+        };
+        const withAnswers = async (options, fn) => {
+          const recorder = recordRpcCalls(solRpc, { respond: answer(options) });
+          try {
+            return await fn();
+          } finally {
+            recorder.restore();
+          }
+        };
+        const getTransactionWith = options => withAnswers(options, () => solRpc.getTransaction({ txid: txids.legacy }));
+        const getConfirmationsWith = (options, txid = txids.legacy) => withAnswers(options, () => solRpc.getConfirmations({ txid }));
+
+        it('uses the status\'s confirmation count when it has one', async () => {
+          const tx = await getTransactionWith({ status: statusWith({ confirmations: 5n, confirmationStatus: 'confirmed' }), tip: finalizedStatus.slot + 50n });
+          expect(tx.status).to.equal('confirmed');
+          expect(tx.confirmations).to.equal(5);
+        });
+
+        it('counts confirmations from the tip when the status has no count', async () => {
+          const tx = await getTransactionWith({ status: statusWith({ confirmations: null }), tip: finalizedStatus.slot + 40n });
+          expect(tx.status).to.equal('finalized');
+          expect(tx.confirmations).to.equal(40);
+        });
+
+        it('counts confirmations from the status\'s slot', async () => {
+          // A status slot that differs from the tx's own slot shows which one is used
+          const tx = await getTransactionWith({ status: statusWith({ confirmations: null, slot: finalizedStatus.slot + 2n }), tip: finalizedStatus.slot + 40n });
+          expect(tx.confirmations).to.equal(38);
+        });
+
+        it('counts confirmations from the tip when the status count is 0', async () => {
+          const tx = await getTransactionWith({ status: statusWith({ confirmations: 0n, confirmationStatus: 'processed' }), tip: finalizedStatus.slot + 3n });
+          expect(tx.status).to.equal('processed');
+          expect(tx.confirmations).to.equal(3);
+        });
+
+        it('counts confirmations from the tx\'s slot when the status has no slot', async () => {
+          const tx = await getTransactionWith({ status: statusWith({ confirmations: null, slot: undefined }), tip: finalizedStatus.slot + 7n });
+          expect(tx.status).to.equal('finalized');
+          expect(tx.confirmations).to.equal(7);
+        });
+
+        it('counts confirmations from the confirmed tip', async () => {
+          const recorder = recordRpcCalls(solRpc, { respond: answer({ status: statusWith({ confirmations: null }), tip: finalizedStatus.slot + 40n }) });
+          try {
+            await solRpc.getTransaction({ txid: txids.legacy });
+            await solRpc.getConfirmations({ txid: txids.legacy });
+          } finally {
+            recorder.restore();
+          }
+          const tipLookups = recorder.calls.filter(({ method }) => method === 'getSlot');
+          expect(tipLookups).to.have.length.greaterThan(0);
+          expect(tipLookups.map(({ args }) => args[0]?.commitment)).to.deep.equal(tipLookups.map(() => 'confirmed'));
+        });
+
+        it('finds a tx that is no longer in the recent status cache', async () => {
+          const tx = await getTransactionWith({ status: statusWith({ confirmations: null }), recentStatus: null, tip: finalizedStatus.slot + 500n });
+          expect(tx.status).to.equal('finalized');
+          expect(tx.confirmations).to.equal(500);
+        });
+
+        it('returns a null status and confirmations when no status is found', async () => {
+          const tx = await getTransactionWith({ status: null, tip: finalizedStatus.slot + 1n });
+          expect(tx.status).to.be.null;
+          expect(tx.confirmations).to.be.null;
+          expect(tx.txid).to.equal(txids.legacy);
+        });
+
+        it('returns a null status and confirmations when the status lookup fails', async () => {
+          const tx = await getTransactionWith({ statusError: new Error('status lookup failed') });
+          expect(tx.status).to.be.null;
+          expect(tx.confirmations).to.be.null;
+        });
+
+        it('returns a null status and confirmations when the tip lookup fails', async () => {
+          const tx = await getTransactionWith({ status: statusWith({ confirmations: null }), slotError: new Error('tip lookup failed') });
+          expect(tx.status).to.be.null;
+          expect(tx.confirmations).to.be.null;
+        });
+
+        describe('getConfirmations', () => {
+          it('uses the status\'s confirmation count when it has one', async () => {
+            expect(await getConfirmationsWith({ status: statusWith({ confirmations: 5n }), tip: finalizedStatus.slot + 50n })).to.equal(5);
+          });
+
+          it('counts confirmations from the tip when the status has no count', async () => {
+            expect(await getConfirmationsWith({ status: statusWith({ confirmations: null }), tip: finalizedStatus.slot + 40n })).to.equal(40);
+          });
+
+          it('finds a tx that is no longer in the recent status cache', async () => {
+            expect(await getConfirmationsWith({ status: statusWith({ confirmations: null }), recentStatus: null, tip: finalizedStatus.slot + 500n })).to.equal(500);
+          });
+
+          it('counts confirmations from the tx\'s slot when no status is found', async () => {
+            expect(await getConfirmationsWith({ status: null, tip: finalizedStatus.slot + 9n })).to.equal(9);
+          });
+
+          it('returns null for a txid the validator does not know', async () => {
+            const unknownTxid = LibSolKit.getBase58Decoder().decode(new Uint8Array(64).fill(7));
+            expect(await solRpc.getConfirmations({ txid: unknownTxid })).to.be.null;
+          });
+        });
+      });
+
+      describe('RPC requests', () => {
+        const record = async (fn, respond) => {
+          const recorder = recordRpcCalls(solRpc, { respond });
+          try {
+            await fn();
+          } finally {
+            recorder.restore();
+          }
+          return recorder;
+        };
+        // Whether each status lookup also searched the ledger, not only the recent status cache
+        const historySearches = recorder => recorder.calls
+          .filter(({ method }) => method === 'getSignatureStatuses')
+          .map(({ args }) => args[1]?.searchTransactionHistory === true);
+        // Answers lookups of the recent status cache alone as if the tx had aged out of it
+        const agedOut = ({ method, args, send }) => method === 'getSignatureStatuses' && !args[1]?.searchTransactionHistory
+          ? { context: { slot: 0n }, value: [null] }
+          : send();
+
+        for (const kind of ['legacy', 'versioned', 'oneLookupTable', 'twoLookupTables']) {
+          it(`fetches a finalized ${kind} tx, its status and the tip once each`, async () => {
+            const recorder = await record(() => solRpc.getTransaction({ txid: txids[kind] }));
+            expect(recorder.methods()).to.deep.equal(['getTransaction', 'getSignatureStatuses', 'getSlot']);
+            expect(recorder.calls[0].args[1].encoding).to.equal('base64');
+            expect(historySearches(recorder)).to.deep.equal([true]);
+          });
+        }
+
+        it('fetches a finalized tx with inner instructions a second time as jsonParsed, and its status and the tip once each', async () => {
+          const recorder = await record(() => solRpc.getTransaction({ txid: txids.innerInstructions, includeInnerInstructions: true }));
+          expect(recorder.methods().filter(m => m === 'getTransaction')).to.have.lengthOf(2);
+          expect(recorder.methods()).to.deep.equal(['getTransaction', 'getSignatureStatuses', 'getSlot', 'getTransaction']);
+          expect(recorder.calls.filter(({ method }) => method === 'getTransaction').map(({ args }) => args[1].encoding)).to.deep.equal(['base64', 'jsonParsed']);
+          expect(historySearches(recorder)).to.deep.equal([true]);
+        });
+
+        it('fetches a tx with inner instructions once when they are not requested', async () => {
+          let tx;
+          const recorder = await record(async () => {
+            tx = await solRpc.getTransaction({ txid: txids.innerInstructions });
+          });
+          expect(recorder.methods()).to.deep.equal(['getTransaction', 'getSignatureStatuses', 'getSlot']);
+          expect(tx).not.to.have.property('innerInstructions');
+        });
+
+        it('fetches a tx that is no longer in the recent status cache, its status and the tip once each', async () => {
+          const recorder = await record(() => solRpc.getTransaction({ txid: txids.versioned }), agedOut);
+          expect(recorder.methods()).to.deep.equal(['getTransaction', 'getSignatureStatuses', 'getSlot']);
+        });
+
+        it('does not fetch the tip when the status has a confirmation count', async () => {
+          const { value: [status] } = await solRpc.rpc.getSignatureStatuses([txids.legacy], { searchTransactionHistory: true }).send();
+          const respond = ({ method, send }) => method === 'getSignatureStatuses'
+            ? { context: { slot: 0n }, value: [{ ...status, confirmations: 5n, confirmationStatus: 'confirmed' }] }
+            : send();
+          const recorder = await record(() => solRpc.getTransaction({ txid: txids.legacy }), respond);
+          expect(recorder.methods()).to.deep.equal(['getTransaction', 'getSignatureStatuses']);
+        });
+
+        it('does not fetch the tx again when its status has no slot', async () => {
+          const { value: [status] } = await solRpc.rpc.getSignatureStatuses([txids.legacy], { searchTransactionHistory: true }).send();
+          const respond = ({ method, send }) => method === 'getSignatureStatuses'
+            ? { context: { slot: 0n }, value: [{ ...status, confirmations: null, slot: undefined }] }
+            : send();
+          const recorder = await record(() => solRpc.getTransaction({ txid: txids.legacy }), respond);
+          expect(recorder.methods()).to.deep.equal(['getTransaction', 'getSignatureStatuses', 'getSlot']);
+        });
+
+        it('looks up the status once when decoding a tx that was never sent', async () => {
+          const rawTx = await createRawTransaction(solRpc.rpc, senderKeypair, receiverKeypair, 1000);
+          const recorder = await record(() => solRpc.decodeRawTransaction({ rawTx }));
+          expect(recorder.methods()).to.deep.equal(['getSignatureStatuses']);
+          expect(historySearches(recorder)).to.deep.equal([true]);
+        });
+
+        it('getConfirmations looks up the status and the tip once each for a tx that is no longer in the recent status cache', async () => {
+          const recorder = await record(() => solRpc.getConfirmations({ txid: txids.versioned }), agedOut);
+          expect(recorder.methods()).to.deep.equal(['getSignatureStatuses', 'getSlot']);
+        });
+      });
+    });
+
     describe('getTransactions', () => {
       /** @type {import('@solana/kit').KeyPairSigner<string>} */
       let targetKeypair;
@@ -718,7 +1121,7 @@ describe('SOL Tests', () => {
     });
 
     describe('Mint tests (requires waiting for transaction finalization in places)', function() {
-      const REQUIRED_FRESH_ACCOUNT_NUMBER = 16; // This number should be updated to reflect the number of TESTS (not required test accounts) in this block
+      const REQUIRED_FRESH_ACCOUNT_NUMBER = 22; // This number should be updated to reflect the number of TESTS (not required test accounts) in this block
       let mintKeypair;
       let resolvedCreateAccountArray;
       let resolvedCreateAccountIndex = 0;
@@ -864,40 +1267,71 @@ describe('SOL Tests', () => {
           const result = await solRpc.getAccountInfo({ address: testKeypair.address });
 
           // Assertions
-          expect(result).to.be.an('object');
-          expect(result).not.to.be.null;
-          expect(result).to.have.property('lamports').that.is.a('number').greaterThan(0);
-          expect(result).to.have.property('atas').that.is.an('array').with.length(1);
-          for (const ata of result.atas) {
-            expect(ata).to.be.an('object');
-            expect(ata).to.have.property('mint').that.is.a('string');
-            expect(ata).to.have.property('pubkey').that.is.a('string').not.equal(testKeypair.address);
-            expect(ata).to.have.property('state').that.is.a('string');
-          }
+          assertAccountInfoShape(result);
+          expect(result).to.have.property('lamports').that.is.greaterThan(0);
+          expect(result).to.have.property('atas').that.has.length(1);
+          expect(result).to.have.property('space', 0);
+          expect(result.atas[0]).to.have.property('pubkey').not.equal(testKeypair.address);
         });
         it('can return an account balance and empty array of associated tokens', async () => {
           const result = await solRpc.getAccountInfo({ address: testKeypair.address });
-          expect(result).to.be.an('object');
-          expect(result).not.to.be.null;
-          expect(result).to.have.property('lamports').that.is.a('number').greaterThan(0);
-          expect(result).to.have.property('atas').that.is.an('array').with.length(0);
+          assertAccountInfoShape(result);
+          expect(result).to.have.property('lamports').that.is.greaterThan(0);
+          expect(result).to.have.property('atas').that.has.length(0);
+          expect(result).to.have.property('space', 0);
         });
         it('returns an object with lamports 0 if provided address is not found onchain', async () => {
           const newKeypair = await SolKit.generateKeyPairSigner();
           const result = await solRpc.getAccountInfo({ address: newKeypair.address });
-          expect(result).to.be.an('object');
-          expect(result).not.to.be.null;
+          assertAccountInfoShape(result);
           expect(result).to.have.property('lamports').that.equals(0);
-          expect(result).to.have.property('atas').that.is.an('array').with.length(0);
+          expect(result).to.have.property('atas').that.has.length(0);
+          expect(result).to.have.property('owner', undefined);
+          expect(result).to.have.property('space', undefined);
         });
-        it('throws error if provided address is ATA address', async () => {
+        it('still discovers ATAs owned by an address that has no SOL account of its own', async () => {
+          // An "owner" on a token account is just a pubkey reference - it can own ATAs (funded by
+          // someone else acting as payer) without ever having been initialized as a SOL account itself.
+          // getAccountInfo must not skip ATA discovery just because its own getAccountInfo call for the
+          // owner came back null - a real owner with zero lamports can still legitimately hold ATAs.
+          const unfundedOwner = await SolKit.generateKeyPairSigner();
+          const ata = await createAta({ solRpc, owner: unfundedOwner.address, mint: mintKeypair.address, payer: senderKeypair });
+
+          const result = await solRpc.getAccountInfo({ address: unfundedOwner.address });
+          assertAccountInfoShape(result);
+          expect(result).to.have.property('lamports').that.equals(0);
+          expect(result).to.have.property('owner', undefined);
+          expect(result).to.have.property('space', undefined);
+          expect(result).to.have.property('atas').that.has.length(1);
+          expect(result.atas[0]).to.have.property('pubkey').that.equals(ata);
+          expect(result.atas[0]).to.have.property('mint').that.equals(mintKeypair.address);
+        });
+        it('reports the System Program as the owner of a SOL wallet address', async () => {
+          // `owner` is the program that controls the account, not the person holding the keys. Every
+          // ordinary SOL wallet is a System Program account, so this is the value callers can key off of
+          // to tell a wallet address apart from a token account without fetching the account data itself.
+          const result = await solRpc.getAccountInfo({ address: testKeypair.address });
+          assertAccountInfoShape(result);
+          expect(result).to.have.property('owner').that.equals(SYSTEM_PROGRAM_ADDRESS);
+          expect(result.owner).to.equal('11111111111111111111111111111111'); // The literal value, spelled out as documentation
+        });
+        it('reports a token program as the owner of an ATA address', async () => {
+          // An ATA is owned by whichever token program created it. Only the original SPL Token program is
+          // in play here (getTokenAccountsByOwner queries no other), but asserting against both valid
+          // token programs documents that a Token-2022 ATA would be an equally correct owner.
           const ata = await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
-          try {
-            await solRpc.getAccountInfo({ address: ata });
-            assert.fail('Expected getAccountInfo to reject, but it resolved.');
-          } catch (err) {
-            expect(err.message).to.equal(SOL_ERROR_MESSAGES.ATA_ADD_SENT_INSTEAD_OF_SOL_ADD);
-          }
+          const result = await solRpc.getAccountInfo({ address: ata });
+          assertAccountInfoShape(result);
+          expect(result).to.have.property('owner').that.is.oneOf([SolToken.TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM_ADDRESS]); // Either is a valid ATA owner in the general case
+          expect(result.owner).to.equal(SolToken.TOKEN_PROGRAM_ADDRESS);
+          expect(result.owner).to.not.equal(SYSTEM_PROGRAM_ADDRESS);
+        });
+        it('returns rent lamports and account space if provided address is an ATA', async () => {
+          const ata = await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+          const result = await solRpc.getAccountInfo({ address: ata });
+          assertAccountInfoShape(result);
+          const rent = await solRpc.rpc.getMinimumBalanceForRentExemption(SolToken.getTokenSize()).send();
+          expect(result).to.deep.equal({ lamports: Number(rent), atas: [], owner: SolToken.TOKEN_PROGRAM_ADDRESS, space: SolToken.getTokenSize() });
         });
         it('returns nested ATAs across multiple depths in one run', async function() {
           // !! NOTE !! This is a large test because it involves some sequencing and testing along the way
@@ -1026,6 +1460,66 @@ describe('SOL Tests', () => {
           // Clean up spy
           getTokenAccountsByOwnerSpy.restore();
         });
+        it('requests dataSlice: { offset: 0, length: 0 } so the account data payload is omitted while lamports and space are preserved', async () => {
+          const targetAddress = mintKeypair.address;
+          
+          // Control: confirm the mint account actually has non-empty data when NOT sliced (unlike a
+          // plain SOL wallet account, which has 0 bytes of data regardless of slicing). Without this,
+          // an empty payload below wouldn't prove the slice is doing anything. Done before the recorder
+          // is installed so it isn't itself captured as one of the calls under test.
+          const unsliced = await solRpc.rpc.getAccountInfo(targetAddress, { encoding: 'base64' }).send();
+          expect(unsliced.value.data[0]).to.be.a('string').with.length.greaterThan(0);
+
+          const recorder = recordGetAccountInfoCalls(solRpc);
+          try {
+            const result = await solRpc.getAccountInfo({ address: targetAddress });
+
+            expect(recorder.calls).to.have.length(1);
+            const [{ args, response }] = recorder.calls;
+            // Regression assertion - the code must not remove dataSlice
+            expect(args[1]).to.deep.equal({ encoding: 'base64', dataSlice: { offset: 0, length: 0 } });
+            expect(response.value.data).to.deep.equal(['', 'base64']);
+            expect(Number(response.value.lamports)).to.equal(result.lamports);
+            expect(Number(response.value.space)).to.equal(result.space);
+            expect(result.space).to.equal(SolToken.getMintSize());
+          } finally {
+            recorder.restore();
+          }
+        });
+      });
+
+      describe('getTokenAccountsByOwner', function() {
+        it('runs its own existence check against an ATA without hitting the base58 size-limit RPC error', async () => {
+          // An ATA's account data (165 bytes) is over the RPC's base58 encoding limit (128 bytes), so this
+          // call only succeeds if the existence check inside getTokenAccountsByOwner requests base64.
+          const ata = await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+          const result = await solRpc.getTokenAccountsByOwner({ address: ata });
+          expect(result).to.be.an('array');
+        });
+        it('requests dataSlice: { offset: 0, length: 0 } in its existence check so the account data payload is omitted', async () => {
+          const ata = await createAta({ solRpc, owner: testKeypair.address, mint: mintKeypair.address, payer: senderKeypair });
+
+          // Control: confirm the ATA actually has non-empty data when NOT sliced, before the recorder is
+          // installed so this call isn't itself captured as one of the calls under test.
+          const unsliced = await solRpc.rpc.getAccountInfo(ata, { encoding: 'base64' }).send();
+          expect(unsliced.value.data[0]).to.be.a('string').with.length.greaterThan(0);
+
+          const recorder = recordGetAccountInfoCalls(solRpc);
+          try {
+            const result = await solRpc.getTokenAccountsByOwner({ address: ata });
+            expect(result).to.be.an('array');
+
+            expect(recorder.calls).to.have.length(1);
+            const [{ args, response }] = recorder.calls;
+            // Regression assertion - the code must not remove dataSlice
+            expect(args[1]).to.deep.equal({ encoding: 'base64', dataSlice: { offset: 0, length: 0 } });
+            expect(response.value.data).to.deep.equal(['', 'base64']);
+            expect(Number(response.value.lamports)).to.be.greaterThan(0);
+            expect(Number(response.value.space)).to.equal(SolToken.getTokenSize());
+          } finally {
+            recorder.restore();
+          }
+        });
       });
     });
 
@@ -1123,15 +1617,10 @@ describe('SOL Tests', () => {
     });
     it('can retrieve account info including lamports and ata array', async () => {
       const result = await solRpc.getAccountInfo({ address: senderKeypair.address });
-      expect(result).to.be.an('object');
-      expect(result).not.to.be.null;
-      expect(result).to.have.property('lamports').that.is.a('number').greaterThan(0);
-      expect(result).to.have.property('atas').that.is.an('array');
+      assertAccountInfoShape(result);
+      expect(result).to.have.property('lamports').that.is.greaterThan(0);
       for (const ata of result.atas) {
-        expect(ata).to.be.an('object');
-        expect(ata).to.have.property('mint').that.is.a('string');
-        expect(ata).to.have.property('pubkey').that.is.a('string').not.equal(senderKeypair.address);
-        expect(ata).to.have.property('state').that.is.a('string');
+        expect(ata).to.have.property('pubkey').not.equal(senderKeypair.address);
       }
     });
     describe('getTokenAccountsByOwner', function() {
@@ -1880,9 +2369,10 @@ async function sendNoisyTransactionUsingMultipleLookupTables({ solRpc, fromKeypa
  * @param {Object} params
  * @param {SolRpc} params.solRpc
  * @param {SolKit.KeyPairSigner<string>} params.fromKeypair
- * @param {SolKit.KeyPairSigner<string>} params.toKeypair
+ * @param {SolKit.KeyPairSigner<string>} [params.toKeypair] - its address is the table's only entry, unless `addresses` is given
+ * @param {string[]} [params.addresses] - the table's entries
  */
-async function createLookupTable({ solRpc, fromKeypair, toKeypair }) {
+async function createLookupTable({ solRpc, fromKeypair, toKeypair, addresses = [toKeypair.address] }) {
   try {
     const sendAndConfirmTransaction = SolKit.sendAndConfirmTransactionFactory({ rpc: solRpc.rpc, rpcSubscriptions: solRpc.rpcSubscriptions });
     const { value: recentBlockhash } = await solRpc.rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
@@ -1915,9 +2405,7 @@ async function createLookupTable({ solRpc, fromKeypair, toKeypair }) {
       address: lookupTableAddress,
       payer: fromKeypair.address,
       authority: fromKeypair.address,
-      addresses: [
-        toKeypair.address
-      ]
+      addresses
     });
 
     const { value: recenterBlockhash } = await solRpc.rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
@@ -1937,4 +2425,80 @@ async function createLookupTable({ solRpc, fromKeypair, toKeypair }) {
     console.error('err', err);
     throw err;
   }
+}
+
+/**
+ * Sends a v0 tx that transfers to each table's writable address, with each table's readonly address added to the
+ * transfer as an extra readonly account, so the validator loads writable and readonly accounts from every table.
+ * @param {Object} params
+ * @param {SolRpc} params.solRpc
+ * @param {SolKit.KeyPairSigner<string>} params.fromKeypair
+ * @param {Array<{ lookupTableAddress: string, writable: string, readonly: string }>} params.tables
+ * @param {number} params.amountInLamports - enough to fund a new account
+ */
+async function sendTransactionLoadingFromLookupTables({ solRpc, fromKeypair, tables, amountInLamports }) {
+  const lookupTableAccounts = await SolKit.fetchJsonParsedAccounts(solRpc.rpc, tables.map(({ lookupTableAddress }) => lookupTableAddress));
+  for (const lookupTableAccount of lookupTableAccounts) {
+    SolKit.assertAccountDecoded(lookupTableAccount);
+    SolKit.assertAccountExists(lookupTableAccount);
+  }
+
+  const instructions = tables.map(({ writable, readonly }) => {
+    const transfer = SolSystem.getTransferSolInstruction({ amount: amountInLamports, destination: writable, source: fromKeypair });
+    return { ...transfer, accounts: [...transfer.accounts, { address: readonly, role: SolKit.AccountRole.READONLY }] };
+  });
+  const { value: recentBlockhash } = await solRpc.rpc.getLatestBlockhash().send();
+  const transactionMessage = pipe(
+    SolKit.createTransactionMessage({ version: 0 }),
+    (tx) => SolKit.setTransactionMessageFeePayerSigner(fromKeypair, tx),
+    (tx) => SolKit.setTransactionMessageLifetimeUsingBlockhash(recentBlockhash, tx),
+    (tx) => SolKit.appendTransactionMessageInstructions(instructions, tx)
+  );
+  const transactionMessageWithLookupTables = SolKit.compressTransactionMessageUsingAddressLookupTables(
+    transactionMessage,
+    Object.fromEntries(lookupTableAccounts.map(({ address, data }) => [address, data.addresses]))
+  );
+
+  const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessageWithLookupTables);
+  await SolKit.sendAndConfirmTransactionFactory({ rpc: solRpc.rpc, rpcSubscriptions: solRpc.rpcSubscriptions })(signedTransactionMessage, { commitment: 'confirmed' });
+  return SolKit.getSignatureFromTransaction(signedTransactionMessage);
+}
+
+/**
+ * Creates an empty lookup table. The lookup table program funds and sets up the table's account by calling the
+ * system program, so the tx has an inner SOL transfer along with other inner instructions, and no token balances.
+ * @param {Object} params
+ * @param {SolRpc} params.solRpc
+ * @param {SolKit.KeyPairSigner<string>} params.authority - also the fee payer
+ * @returns {Promise<{ txid: string, lookupTableAddress: string }>}
+ */
+async function sendCreateLookupTable({ solRpc, authority }) {
+  const recentSlot = await solRpc.rpc.getSlot({ commitment: 'finalized' }).send();
+  const createLookupTableInstruction = await SolLookUpTable.getCreateLookupTableInstructionAsync({ authority, recentSlot });
+  const lookupTableAddress = createLookupTableInstruction.accounts.find(account => account.role === SolKit.AccountRole.WRITABLE).address;
+  const { value: latestBlockhash } = await solRpc.rpc.getLatestBlockhash().send();
+  const transactionMessage = pipe(
+    SolKit.createTransactionMessage({ version: 0 }),
+    (tx) => SolKit.setTransactionMessageFeePayerSigner(authority, tx),
+    (tx) => SolKit.setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, tx),
+    (tx) => SolKit.appendTransactionMessageInstructions([createLookupTableInstruction], tx)
+  );
+  const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+  await SolKit.sendAndConfirmTransactionFactory({ rpc: solRpc.rpc, rpcSubscriptions: solRpc.rpcSubscriptions })(signedTransactionMessage, { commitment: 'confirmed' });
+  return { txid: SolKit.getSignatureFromTransaction(signedTransactionMessage), lookupTableAddress };
+}
+
+/**
+ * @param {SolRpc} solRpc
+ * @param {string} txid
+ */
+async function waitForFinalized(solRpc, txid) {
+  for (let i = 0; i < 240; i++) {
+    const { value: [status] } = await solRpc.rpc.getSignatureStatuses([txid]).send();
+    if (status?.confirmationStatus === 'finalized') {
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error(`${txid} was not finalized`);
 }

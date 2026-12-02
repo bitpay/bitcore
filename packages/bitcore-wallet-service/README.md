@@ -20,10 +20,16 @@ More about BWS at https://blog.bitpay.com/announcing-the-bitcore-wallet-suite/
 
 ## Getting Started
 
+BWS is developed as part of the Bitcore monorepo. Clone the repo and install
+from the root — this installs and links every backend package (including
+this one) and compiles it automatically; see the root
+[SETUP.md](../../SETUP.md) for the exact Node/npm versions and
+other monorepo development commands.
+
 ```sh
 git clone https://github.com/bitpay/bitcore.git
 cd bitcore
-npm install
+npm ci
 npm run bws
 ```
 
@@ -33,6 +39,22 @@ BWS needs mongoDB. You can configure the connection inside the "bitcoreWalletSer
 
 
 BWS uses by default a Request Rate Limitation to CreateWallet endpoint. If you need to modify it, check defaults.js' `Defaults.RateLimit`
+
+### Crash Recovery
+
+The BWS executable logs uncaught exceptions and unhandled promise rejections,
+then exits with status 1. It does not continue serving after a fatal error.
+In cluster mode, the primary process continues to replace failed workers.
+
+The Docker launcher runs BWS as the main process and sends its logs directly
+to stdout/stderr. Configure the container's restart policy in your deployment,
+for example `--restart on-failure` with `docker run`, or `restart: on-failure`
+in Compose. Without a restart policy, the container exits but does not restart.
+Supporting services still run in the background; their exits alone do not
+restart the container.
+
+The non-Docker `start.sh` launcher does not supervise its background processes.
+Use an external process manager if automatic recovery is required outside Docker.
 
 
 ## Security Considerations
@@ -86,9 +108,6 @@ There are plenty examples of creating and sending proposals in the `/test/integr
 - copay running on port: 8100
 - bitcoin-core running on regtest mode (blue icon logo)
 
-> mongo topology crashes sometimes due to notifications being incompatible in a web browser
-> **bitcore-wallet-service/lib/notificationbroadcaster.js**
-> Note: If testing on a PC browser, comment out notificationbroadcaster.js to disable notifications.
 
 ### Steps:
 

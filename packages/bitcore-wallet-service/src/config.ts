@@ -130,6 +130,14 @@ const Config = (): any => {
           url: 'https://api-eth.bitcore.io'
         }
       },
+      arc: {
+        livenet: {
+          url: 'https://api-eth.bitcore.io'
+        },
+        testnet: {
+          url: 'https://api-eth.bitcore.io'
+        }
+      },
       sol: {
         livenet: {
           url: 'https://api-sol.bitcore.io'
@@ -229,10 +237,6 @@ const Config = (): any => {
         transak: {
           disabled: false,
           removed: false
-        },
-        wyre: {
-          disabled: false,
-          removed: false
         }
       },
       sellCrypto: {
@@ -250,6 +254,11 @@ const Config = (): any => {
         disabled: false,
         changelly: {
           disabled: false,
+          removed: false
+        },
+        moonpay: {
+          // Enable once moonpaySwap credentials are configured
+          disabled: true,
           removed: false
         },
         thorswap: {
@@ -400,7 +409,18 @@ const Config = (): any => {
     //     publicKey: 'simplex_web_public_key_here',
     //   }
     // },
-    // thorswap : {
+    // swaps.xyz has no test network: a sandbox key still executes mainnet swaps
+    // moonpaySwap: {
+    //   sandbox: {
+    //     api: 'https://api-v2.swaps.xyz/api',
+    //     apiKey: 'moonpay_swap_sandbox_api_key_here'
+    //   },
+    //   production: {
+    //     api: 'https://api-v2.swaps.xyz/api',
+    //     apiKey: 'moonpay_swap_production_api_key_here'
+    //   },
+    // },
+    // thorswap: {
     //   sandbox: {
     //     api: 'https://dev-api.thorswap.net',
     //     apiKey: 'thorswap_sandbox_api_key_here',
@@ -414,7 +434,7 @@ const Config = (): any => {
     //     referer: 'thorswap_production_referer_here'
     //   },
     // },
-    // transak : {
+    // transak: {
     //   sandbox: {
     //     api: 'https://api-stg.transak.com',
     //     widgetApi: 'https://global-stg.transak.com',
@@ -438,23 +458,8 @@ const Config = (): any => {
     //     widgetApi: 'https://global.transak.com',
     //     apiKey: 'transak_production_web_api_key_here',
     //     secretKey: 'transak_production_web_secret_key_here',
-    //   }
-    // },
-    // wyre: {
-    //   sandbox: {
-    //     apiKey: 'wyre_sandbox_api_key_here',
-    //     secretApiKey: 'wyre_sandbox_secret_api_key_here',
-    //     api: 'https://api.testwyre.com',
-    //     widgetUrl: 'https://pay.testwyre.com',
-    //     appProviderAccountId: 'wyre_provider_sandbox_account_id_here'
     //   },
-    //   production: {
-    //     apiKey: 'wyre_production_api_key_here',
-    //     secretApiKey: 'wyre_production_secret_api_key_here',
-    //     api: 'https://api.sendwyre.com',
-    //     widgetUrl: 'https://pay.sendwyre.com/',
-    //     appProviderAccountId: 'wyre_provider_production_account_id_here'
-    //   }
+    //   whitelist: []
     // },
     // changelly: {
     //   v1: {

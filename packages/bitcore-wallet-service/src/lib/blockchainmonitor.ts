@@ -1,5 +1,4 @@
 import * as async from 'async';
-import _ from 'lodash';
 import 'source-map-support/register';
 import preconditions from 'preconditions';
 import { BlockChainExplorer } from './blockchainexplorer';
@@ -17,6 +16,8 @@ import { Storage } from './storage';
 const $ = preconditions.singleton();
 
 const Constants = Common.Constants;
+const EVM_TX_CONFIRMATION_SUB_MAX_AGE_SECONDS = 60 * 60;
+const EVM_TX_CONFIRMATION_CHECK_CONCURRENCY = 5;
 
 const throttle = (fn: (bcmContext: any, chain: string, network: string, hash: string) => void) => {
   let lastCalled = 0;
@@ -41,21 +42,38 @@ const throttledNewBlocks = throttle((bcmContext, chain, network, hash) => {
   bcmContext._handleTxConfirmations(chain, network, hash);
 }) as throttledNewBlocksFnType;
 
+type ChainNetworkMap<T> = Partial<{
+  [C in keyof typeof Constants.NETWORKS]: {
+    [N in (typeof Constants.NETWORKS)[C][number]]?: T
+  }
+}>;
+
+interface Options {
+  blockchainExplorers?: ChainNetworkMap<ReturnType<typeof BlockChainExplorer>>;
+  blockchainExplorerOpts?: ChainNetworkMap<{ url?: string; provider?: any; regtestEnabled?: boolean }>;
+  N?: number;
+  storage?: Storage;
+  storageOpts?: any;
+  messageBroker?: MessageBroker;
+  messageBrokerOpts?: any;
+  lock?: Lock;
+}
+
 export class BlockchainMonitor {
-  explorers: any;
+  explorers: ChainNetworkMap<ReturnType<typeof BlockChainExplorer>>;
   storage: Storage;
   messageBroker: MessageBroker;
   lock: Lock;
   walletId: string;
-  blockThrottleSettings: { [chain: string]: { [network: string]: number } } =
-    Constants.CHAIN_NEW_BLOCK_THROTTLE_TIME_SECONDS;
+  blockThrottleSettings = Constants.CHAIN_NEW_BLOCK_THROTTLE_TIME_SECONDS;
   last: Array<string>;
-  Ni: number;
   N: number;
-  lastTx: Array<string>;
+  Ni: number;
   Nix: number;
+  lastTx: Array<string>;
+  evmTxConfirmationChecks = new Set<string>();
 
-  start(opts, cb) {
+  start(opts: Options, cb: (err?: Error) => void) {
     opts = opts || {};
 
     // prevent checking same address if repeading with in 100 events
@@ -66,63 +84,33 @@ export class BlockchainMonitor {
     async.parallel(
       [
         done => {
-          this.explorers = {
-            btc: {},
-            bch: {},
-            eth: {},
-            matic: {},
-            xrp: {},
-            doge: {},
-            ltc: {},
-            arb: {},
-            base: {},
-            op: {},
-            sol: {},
-          };
+          this.explorers = {};
+          for (const [chain, networks] of Object.entries(Constants.NETWORKS)) {
+            this.explorers[chain] = {};
+            for (const network of networks) {
+              let explorer;
+              if (opts.blockchainExplorers?.[chain]?.[network]) {
+                explorer = opts.blockchainExplorers[chain][network];
+              } else if (opts.blockchainExplorerOpts?.[chain]?.[network]) {
+                const config = opts.blockchainExplorerOpts[chain][network];
 
-          const chainNetworkPairs = [];
-          _.each(_.values(Constants.CHAINS), chain => {
-            _.each(_.values(Constants.NETWORKS[chain]), network => {
-              chainNetworkPairs.push({
-                chain,
-                network
-              });
-            });
-          });
-          _.each(chainNetworkPairs, pair => {
-            let explorer;
-            if (
-              opts.blockchainExplorers &&
-              opts.blockchainExplorers[pair.chain] &&
-              opts.blockchainExplorers[pair.chain][pair.network]
-            ) {
-              explorer = opts.blockchainExplorers[pair.chain][pair.network];
-            } else {
-              let config: { url?: string; provider?: any; regtestEnabled?: boolean } = {};
-              if (
-                opts.blockchainExplorerOpts &&
-                opts.blockchainExplorerOpts[pair.chain] &&
-                opts.blockchainExplorerOpts[pair.chain][pair.network]
-              ) {
-                config = opts.blockchainExplorerOpts[pair.chain][pair.network];
+                const bcNetwork = Utils.getNetworkType(network) === 'testnet' && config.regtestEnabled ? 'regtest' : network;
+                explorer = BlockChainExplorer({
+                  provider: config.provider,
+                  chain: chain,
+                  network: bcNetwork,
+                  url: config.url,
+                  userAgent: WalletService.getServiceVersion()
+                });
               } else {
-                return;
+                continue;
               }
+              $.checkState(explorer, 'Failed State: explorer undefined at <start()>');
 
-              const bcNetwork = Utils.getNetworkType(pair.network) === 'testnet' && config.regtestEnabled ? 'regtest' : pair.network;
-              explorer = BlockChainExplorer({
-                provider: config.provider,
-                chain: pair.chain,
-                network: bcNetwork,
-                url: config.url,
-                userAgent: WalletService.getServiceVersion()
-              });
+              this._initExplorer(chain, network, explorer);
+              this.explorers[chain][network] = explorer;
             }
-            $.checkState(explorer, 'Failed State: explorer undefined at <start()>');
-
-            this._initExplorer(pair.chain, pair.network, explorer);
-            this.explorers[pair.chain][pair.network] = explorer;
-          });
+          }
           done();
         },
         done => {
@@ -151,7 +139,7 @@ export class BlockchainMonitor {
       ],
       err => {
         if (err) {
-          logger.error('%o', err);
+          logger.error('Error starting BlockchainMonitor: %o', err);
         }
         return cb(err);
       }
@@ -160,8 +148,8 @@ export class BlockchainMonitor {
 
   _initExplorer(chain, network, explorer) {
     explorer.initSocket({
-      onBlock: _.bind(this._handleNewBlock, this, chain, network),
-      onIncomingPayments: _.bind(this._handleIncomingPayments, this, chain, network)
+      onBlock: this._handleNewBlock.bind(this, chain, network),
+      onIncomingPayments: this._handleIncomingPayments.bind(this, chain, network)
     });
   }
 
@@ -189,21 +177,11 @@ export class BlockchainMonitor {
       const walletId = txp.walletId;
 
       if (!processIt) {
-        logger.debug(
-          'Detected broadcast ' +
-            data.txid +
-            ' of an accepted txp [' +
-            txp.id +
-            '] for wallet ' +
-            walletId +
-            ' [' +
-            txp.amount +
-            'sat ]'
-        );
+        logger.debug(`Detected broadcast ${data.txid} of an accepted txp [${txp.id}] for wallet ${walletId} [${txp.amount}sat ]`);
         return setTimeout(this._handleThirdPartyBroadcasts.bind(this, chain, network, data, true), 20 * 1000);
       }
 
-      logger.debug('Processing accepted txp [' + txp.id + '] for wallet ' + walletId + ' [' + txp.amount + 'sat ]');
+      logger.debug(`Processing accepted txp [${txp.id}] for wallet ${walletId} [${txp.amount}sat ]`);
 
       txp.setBroadcasted();
 
@@ -235,14 +213,14 @@ export class BlockchainMonitor {
     if (!Constants.EVM_CHAINS[chain.toUpperCase()]) {
       if (!(out.amount > 0)) return;
       if (this.last.indexOf(out.address) >= 0) {
-        logger.debug('The incoming tx"s out ' + out.address + ' was already processed');
+        logger.debug(`The incoming tx"s out ${out.address} was already processed`);
         return;
       }
       this.last[this.Ni++] = out.address;
       if (this.Ni >= this.N) this.Ni = 0;
     } else {
       if (this.lastTx.indexOf(data.txid) >= 0) {
-        logger.debug('The incoming tx ' + data.txid + ' was already processed');
+        logger.debug(`The incoming tx ${data.txid} was already processed`);
         return;
       }
 
@@ -265,15 +243,15 @@ export class BlockchainMonitor {
       const fromTs = Date.now() - 24 * 3600 * 1000;
       this.storage.fetchNotifications(walletId, null, fromTs, (err, notifications) => {
         if (err) return;
-        const alreadyNotified = _.some(notifications, n => {
+        const alreadyNotified = notifications.some(n => {
           return n.type == 'NewIncomingTx' && n.data && n.data.txid == data.txid;
         });
         if (alreadyNotified) {
-          logger.debug('The incoming tx ' + data.txid + ' was already notified');
+          logger.debug(`The incoming tx ${data.txid} was already notified`);
           return;
         }
 
-        logger.debug('Incoming tx for wallet ' + walletId + ' [' + out.amount + 'amount -> ' + out.address + ']');
+        logger.debug(`Incoming tx for wallet ${walletId} [${out.amount}amount -> ${out.address}]`);
         const notification = Notification.create({
           type: 'NewIncomingTx',
           data: {
@@ -286,7 +264,11 @@ export class BlockchainMonitor {
           },
           walletId
         });
-        if (Utils.getNetworkType(network) !== 'testnet') {
+        const tokenOpts = Constants[`${chain.toUpperCase()}_TOKEN_OPTS`] || {};
+        const isUnsupportedToken =
+          out.tokenAddress &&
+          !Object.keys(tokenOpts).some(address => address.toLowerCase() === out.tokenAddress.toLowerCase());
+        if (Utils.getNetworkType(network) !== 'testnet' && !isUnsupportedToken) {
           this.storage.fetchWallet(walletId, (err, wallet) => {
             if (err) return;
             async.each(
@@ -297,7 +279,10 @@ export class BlockchainMonitor {
                   walletId,
                   txid: data.txid,
                   amount: out.amount,
-                  isCreator: false
+                  isCreator: false,
+                  chain,
+                  network,
+                  tokenAddress: out.tokenAddress
                 });
                 this.storage.storeTxConfirmationSub(sub, next);
               },
@@ -332,6 +317,7 @@ export class BlockchainMonitor {
 
   _handleTxConfirmations(chain, network, hash) {
     if (!ChainService.notifyConfirmations(chain, network)) return;
+    if (Constants.EVM_CHAINS[chain.toUpperCase()]) return this._handleEvmTxConfirmations(chain, network);
 
     const processTriggeredSub = (sub, cb) => {
       logger.debug('New tx confirmation ' + sub.txid);
@@ -384,6 +370,77 @@ export class BlockchainMonitor {
         txSub = await stream.next();
       }
     });
+  }
+
+  _handleEvmTxConfirmations(chain, network) {
+    const explorer = this.explorers[chain][network];
+    const chainNetwork = `${chain}:${network}`;
+    if (!explorer || this.evmTxConfirmationChecks.has(chainNetwork)) return;
+
+    this.evmTxConfirmationChecks.add(chainNetwork);
+    const done = () => this.evmTxConfirmationChecks.delete(chainNetwork);
+    const minCreatedOn = Math.floor(Date.now() / 1000) - EVM_TX_CONFIRMATION_SUB_MAX_AGE_SECONDS;
+    this.storage.fetchActiveTxConfirmationSubsByChain(chain, network, minCreatedOn, (err, subs: TxConfirmationSub[]) => {
+      if (err) {
+        logger.error('Could not fetch tx confirmation subs: %o', err.message);
+        return done();
+      }
+
+      const subsByTxid = new Map<string, TxConfirmationSub[]>();
+      for (const sub of subs) {
+        const txSubs = subsByTxid.get(sub.txid);
+        if (txSubs) txSubs.push(sub);
+        else subsByTxid.set(sub.txid, [sub]);
+      }
+
+      async.eachLimit(
+        [...subsByTxid.keys()],
+        EVM_TX_CONFIRMATION_CHECK_CONCURRENCY,
+        (txid, next) => {
+          explorer.getTransaction(txid, (err, tx) => {
+            if (err) {
+              logger.error('Could not fetch tx %o: %o', txid, err.message);
+              return next();
+            }
+            if (!(tx?.blockHeight >= 0)) return next();
+
+            this._notifyIncomingTxConfirmed(subsByTxid.get(txid), next);
+          });
+        },
+        done
+      );
+    });
+  }
+
+  _notifyIncomingTxConfirmed(subs: TxConfirmationSub[], cb: () => void) {
+    const notifiedWalletIds = new Set<string>();
+    async.each(
+      subs,
+      (sub, next) => {
+        this.storage.deactivateTxConfirmationSub(sub.copayerId, sub.txid, (err, deactivated) => {
+          if (err) {
+            logger.error('Could not deactivate tx confirmation sub: %o', err.message);
+            return next();
+          }
+          if (!deactivated || notifiedWalletIds.has(sub.walletId)) return next();
+
+          notifiedWalletIds.add(sub.walletId);
+          const notification = Notification.create({
+            type: 'IncomingTxConfirmed',
+            walletId: sub.walletId,
+            data: {
+              txid: sub.txid,
+              chain: sub.chain,
+              network: sub.network,
+              amount: sub.amount,
+              tokenAddress: sub.tokenAddress
+            }
+          });
+          this._storeAndBroadcastNotification(notification, next);
+        });
+      },
+      cb
+    );
   }
 
   _handleNewBlock(chain, network, hash) {

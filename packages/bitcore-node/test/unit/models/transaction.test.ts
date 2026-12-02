@@ -5,6 +5,15 @@ import { Readable } from 'stream';
 import { Web3 } from '@bitpay-labs/crypto-wallet-core';
 import { CoinStorage } from '../../../src/models/coin';
 import { MintOp, SpendOp, TaggedBitcoinTx, TransactionStorage, TxOp } from '../../../src/models/transaction';
+import { ChainStateProvider } from '../../../src/providers/chain-state';
+import { Gnosis } from '../../../src/providers/chain-state/evm/api/gnosis';
+import { Erc20RelatedFilterTransform } from '../../../src/providers/chain-state/evm/api/erc20Transform';
+import { MultisigRelatedFilterTransform } from '../../../src/providers/chain-state/evm/api/multisigTransform';
+import * as MultisigTransformModule from '../../../src/providers/chain-state/evm/api/multisigTransform';
+import { Config } from '../../../src/services/config';
+import { EVMListTransactionsStream } from '../../../src/providers/chain-state/evm/api/transform';
+import { BaseEVMStateProvider } from '../../../src/providers/chain-state/evm/api/csp';
+import { getArcUsdcEffects } from '../../../src/providers/chain-state/evm/api/arc';
 import { EVMTransactionStorage } from '../../../src/providers/chain-state/evm/models/transaction';
 import { WalletAddressStorage } from '../../../src/models/walletAddress';
 import { BitcoinTransaction, TransactionInput } from '../../../src/types/namespaces/Bitcoin';
@@ -16,6 +25,22 @@ import { BitcoreLib } from '@bitpay-labs/crypto-wallet-core';
 
 describe('Transaction Model', function() {
   const { Transaction } = BitcoreLib;
+  const collectEvmListTransactionRows = async (walletAddresses: Array<string>, tokenAddress: string | undefined, txs: Array<any>) => {
+    const rows = new Array<any>();
+    const stream = new EVMListTransactionsStream(walletAddresses, tokenAddress);
+    const done = new Promise<void>((resolve, reject) => {
+      stream
+        .on('data', chunk => rows.push(JSON.parse(chunk.toString())))
+        .on('error', reject)
+        .on('end', resolve);
+    });
+    for (const tx of txs) {
+      stream.write(tx);
+    }
+    stream.end();
+    await done;
+    return rows;
+  };
   
   before(unitBeforeHelper);
   after(unitAfterHelper);
@@ -198,6 +223,505 @@ describe('Transaction Model', function() {
   });
 
   describe('EVM', function() {
+    describe('Arc native USDC history', function() {
+      const sender = Web3.utils.toChecksumAddress('0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+      const recipient = Web3.utils.toChecksumAddress('0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+      const usdc = '0x3600000000000000000000000000000000000000';
+      const emitter = '0xfffffffffffffffffffffffffffffffffffffffe';
+      const legacyEmitter = '0x1800000000000000000000000000000000000000';
+      const abi = new Web3().eth.abi;
+      const transferLog = (from: string, to: string, amount: string, address = emitter,
+        event = 'Transfer(address,address,uint256)') => ({
+        address, logIndex: 0, data: abi.encodeParameter('uint256', amount),
+        topics: [abi.encodeEventSignature(event),
+          abi.encodeParameter('address', from), abi.encodeParameter('address', to)]
+      });
+      const makeTx = (overrides: Record<string, any> = {}) => ({
+        _id: new ObjectId(), chain: 'ARC', network: 'testnet', txid: 'arc-tx',
+        from: sender, to: recipient, value: '0', blockHeight: 123,
+        gasPrice: 0, gasLimit: 0, fee: 0, effects: [], ...overrides
+      });
+
+      it('should stream native, ERC20 and internal USDC transfers once in native units', async () => {
+        sandbox.stub(BaseEVMStateProvider, 'initializeRpcs');
+        const provider = new BaseEVMStateProvider('ARC');
+        sandbox.stub(provider, 'getWeb3').resolves({ web3: new Web3() } as any);
+        const getWalletAddresses = sandbox.stub(provider, 'getWalletAddresses');
+        sandbox.stub(EVMTransactionStorage, 'collection').get(() => ({ updateOne: sandbox.stub().resolves() }));
+        const contract = Web3.utils.toChecksumAddress('0xcccccccccccccccccccccccccccccccccccccccc');
+        const makeTxs = () => [
+          makeTx({ txid: 'native', value: '1000000000000000001' }),
+          makeTx({ txid: 'erc20' }),
+          makeTx({ txid: 'internal', from: contract, value: '500000000000000000' }),
+          makeTx({ txid: 'legacy' })
+        ];
+        const logs = {
+          native: [transferLog(sender, recipient, '1000000000000000001')],
+          erc20: [transferLog(sender, recipient, '1000000000000000000'), transferLog(sender, recipient, '1000000', usdc)],
+          internal: [0, 1].map(logIndex => ({ ...transferLog(contract, recipient, '500000000000000000'), logIndex })),
+          legacy: [transferLog(sender, recipient, '1000000000000000000', legacyEmitter,
+            'NativeCoinTransferred(address,address,uint256)'), transferLog(sender, recipient, '1000000', usdc)]
+        };
+        const getReceipt = sandbox.stub(provider, 'getReceipt').callsFake(async (_network, txid) => ({
+          status: true, gasUsed: 21000, effectiveGasPrice: 25000000000, logs: logs[txid]
+        }));
+        sandbox.stub(provider, '_buildWalletTransactionsStream').callsFake(async (_params, { transactionStream }) => ({
+          stream: Readable.from(makeTxs()).pipe(transactionStream)
+        }));
+        const collect = async (walletAddress = recipient) => {
+          getWalletAddresses.resolves([{ address: walletAddress }] as any);
+          const stream = await provider.streamWalletTransactions({ chain: 'ARC', network: 'testnet',
+            wallet: { _id: new ObjectId() }, args: {} } as any);
+          const rows: any[] = [];
+          for await (const row of stream) rows.push(JSON.parse(row.toString()));
+          return rows;
+        };
+
+        const received = await collect();
+        expect(received.map(row => row.satoshis)).to.deep.equal([
+          '1000000000000000001', '1000000000000000000', '1000000000000000000', '1000000000000000000'
+        ]);
+        expect(received.every(row => row.category === 'receive')).to.equal(true);
+        const sent = await collect(sender);
+        expect(sent.map(row => row.satoshis)).to.deep.equal([
+          '-1000000000000000001', '-1000000000000000000', '-1000000000000000000'
+        ]);
+        expect(sent.every(row => row.category === 'send')).to.equal(true);
+        expect(sent.map(row => row.fee)).to.deep.equal([525000000000000, 525000000000000, 525000000000000]);
+
+        getReceipt.rejects(new Error('Arc receipt unavailable'));
+        try {
+          await collect();
+          expect.fail('Expected Arc receipt error');
+        } catch (err: any) {
+          expect(err.message).to.equal('Arc receipt unavailable');
+        }
+      });
+
+      it('should decode historical testnet mints and burns without enabling them on mainnet', async () => {
+        const logs = ['NativeCoinMinted', 'NativeCoinBurned'].map((event, logIndex) => ({
+          address: legacyEmitter, logIndex, data: abi.encodeParameter('uint256', '1000000000000000000'),
+          topics: [abi.encodeEventSignature(`${event}(address,uint256)`), abi.encodeParameter('address', recipient)]
+        }));
+        const effects = getArcUsdcEffects(logs, [], 'testnet');
+        const zeroAddress = '0x0000000000000000000000000000000000000000';
+        expect(effects).to.deep.equal([
+          { from: zeroAddress, to: recipient, amount: '1000000000000000000', callStack: '0' },
+          { from: recipient, to: zeroAddress, amount: '1000000000000000000', callStack: '1' }
+        ]);
+        expect(getArcUsdcEffects(logs, [], 'mainnet')).to.deep.equal([]);
+      });
+
+      it('should report self-transfers, failed transactions and relayed USDC sends', async () => {
+        const txs = [
+          makeTx({ from: recipient, value: '1000000000000000000', receipt: { status: true }, fee: 525000000000000 }),
+          makeTx({ from: recipient, to: sender, value: '1000000000000000000', receipt: { status: false }, fee: 525000000000000 }),
+          makeTx({ to: usdc, receipt: { status: true },
+            effects: getArcUsdcEffects([transferLog(recipient, sender, '1000000000000000000')]) })
+        ];
+        const rows = await collectEvmListTransactionRows([recipient], undefined, txs);
+        expect(rows.map(row => [row.category, row.satoshis, row.fee])).to.deep.equal([
+          ['move', '1000000000000000000', 525000000000000], ['send', '0', 525000000000000],
+          ['send', '-1000000000000000000', 0]
+        ]);
+        expect(rows[2].initialFrom).to.equal(sender);
+        expect(rows[2].from).to.equal(recipient);
+      });
+    });
+
+    describe('EVM token wallet history filtering', function() {
+      beforeEach(() => {
+        sandbox.stub(Config, 'chainConfig').returns({ leanTransactionStorage: false } as any);
+      });
+
+      const gnosisBusdToken = Web3.utils.toChecksumAddress('0x4fabb145d64652a948d72533023f6e7a623c7c53');
+      const gnosisMultisigContractAddress = Web3.utils.toChecksumAddress('0xa91cfe0dcad33f36f3c9428d48eccbd8a71951b4');
+      const gnosisCounterpartyAddress = Web3.utils.toChecksumAddress('0x8489935991b0eac9ce9e9330d35b9734ecdf2cad');
+      const gnosisTokenEffect = (overrides: Record<string, any> = {}) => ({
+        to: gnosisCounterpartyAddress,
+        from: gnosisMultisigContractAddress,
+        amount: '112519572370000003072',
+        type: 'ERC20:transfer',
+        contractAddress: gnosisBusdToken,
+        callStack: '0',
+        ...overrides
+      });
+      const gnosisTokenTx = (overrides: Record<string, any> = {}) => ({
+        _id: new ObjectId(),
+        txid: '0x28d6aa82a06e58290d10cc33ed2bc782d6c7aeb38d29ce218be53678731fe911',
+        chain: 'ETH',
+        network: 'mainnet',
+        blockHeight: 15950646,
+        blockTimeNormalized: new Date('2022-11-12T01:26:59.000Z'),
+        from: gnosisMultisigContractAddress,
+        to: gnosisBusdToken,
+        value: 0,
+        fee: 622112000000000,
+        gasPrice: 16000000000,
+        gasLimit: 160000,
+        nonce: 5,
+        transactionIndex: 0,
+        data: Buffer.from(''),
+        internal: [],
+        calls: [],
+        receipt: { status: true },
+        effects: [gnosisTokenEffect()],
+        ...overrides
+      });
+      const collectGnosisTokenRowsAfterRetrieval = async (tx: Record<string, any>) => {
+        const rows = new Array<any>();
+        const multisigTransform = new MultisigRelatedFilterTransform(gnosisMultisigContractAddress, gnosisBusdToken);
+        const listTransform = new EVMListTransactionsStream([gnosisMultisigContractAddress], gnosisBusdToken);
+        const done = new Promise<void>((resolve, reject) => {
+          multisigTransform
+            .pipe(listTransform)
+            .on('data', chunk => rows.push(JSON.parse(chunk.toString())))
+            .on('error', reject)
+            .on('end', resolve);
+        });
+        multisigTransform.write(tx);
+        multisigTransform.end();
+        await done;
+        return rows;
+      };
+      const collectTokenRowsAfterErc20Filter = async (
+        walletAddress: string,
+        tokenAddress: string,
+        tx: Record<string, any>
+      ) => {
+        const rows = new Array<any>();
+        const erc20Transform = new Erc20RelatedFilterTransform(tokenAddress);
+        const listTransform = new EVMListTransactionsStream([walletAddress], tokenAddress);
+        const done = new Promise<void>((resolve, reject) => {
+          erc20Transform
+            .pipe(listTransform)
+            .on('data', chunk => rows.push(JSON.parse(chunk.toString())))
+            .on('error', reject)
+            .on('end', resolve);
+        });
+        erc20Transform.write(tx);
+        erc20Transform.end();
+        await done;
+        return rows;
+      };
+      // stream over a stubbed cursor, separate from the collector so lifecycle tests
+      // can destroy it unconsumed
+      const buildGnosisTokenStream = async (
+        tx: Record<string, any>,
+        requestOverrides: { multisigContractAddress?: string; tokenAddress?: string } = {}
+      ) => {
+        const cursor = Readable.from([tx], { objectMode: true }) as any;
+        cursor.sort = sandbox.stub().returns(cursor);
+        cursor.addCursorFlag = sandbox.stub().returns(cursor);
+        cursor.close = sandbox.stub();
+        let findQuery: any;
+        sandbox.stub(EVMTransactionStorage, 'collection').get(() => ({
+          find: sandbox.stub().callsFake(query => {
+            findQuery = query;
+            return cursor;
+          })
+        }));
+        sandbox.stub(ChainStateProvider, 'get').returns({
+          getWalletTransactionQuery: sandbox.stub().returns({
+            chain: 'ETH',
+            network: 'mainnet',
+            wallets: new ObjectId(),
+            'wallets.0': { $exists: true }
+          }),
+          populateEffects: sandbox.stub().callsFake(tx => tx),
+          populateReceipt: sandbox.stub().callsFake(tx => tx)
+        } as any);
+
+        // streamGnosisWalletTransactions returns a jsonl stream now; the route does the
+        // HTTP framing, so consumers read the newline-delimited rows straight off the stream.
+        const stream = await Gnosis.streamGnosisWalletTransactions({
+          chain: 'ETH',
+          network: 'mainnet',
+          multisigContractAddress: requestOverrides.multisigContractAddress || gnosisMultisigContractAddress,
+          wallet: { _id: new ObjectId() },
+          args: { tokenAddress: requestOverrides.tokenAddress || gnosisBusdToken }
+        } as any);
+        return { stream, cursor, findQuery };
+      };
+
+      const collectGnosisTokenHistoryRows = async (
+        tx: Record<string, any>,
+        requestOverrides: { multisigContractAddress?: string; tokenAddress?: string } = {}
+      ) => {
+        const { stream, findQuery } = await buildGnosisTokenStream(tx, requestOverrides);
+        const rows = new Array<any>();
+        await new Promise<void>((resolve, reject) => {
+          stream
+            .on('data', chunk => {
+              for (const line of chunk.toString().split('\n').filter(Boolean)) {
+                rows.push(JSON.parse(line));
+              }
+            })
+            .on('error', reject)
+            .on('end', resolve);
+        });
+        return { findQuery, rows };
+      };
+
+      it('should not emit token history rows for failed ERC20 sends', async () => {
+        const busdToken = Web3.utils.toChecksumAddress('0x4fabb145d64652a948d72533023f6e7a623c7c53');
+        const walletAddress = Web3.utils.toChecksumAddress('0xa91cfe0dcad33f36f3c9428d48eccbd8a71951b4');
+        const counterpartyAddress = Web3.utils.toChecksumAddress('0x8489935991b0eac9ce9e9330d35b9734ecdf2cad');
+        const rows = await collectEvmListTransactionRows([walletAddress], busdToken, [{
+          _id: new ObjectId(),
+          txid: '0x28d6aa82a06e58290d10cc33ed2bc782d6c7aeb38d29ce218be53678731fe911',
+          chain: 'ETH',
+          network: 'mainnet',
+          blockHeight: 15950646,
+          blockTimeNormalized: new Date('2022-11-12T01:26:59.000Z'),
+          from: walletAddress,
+          to: counterpartyAddress,
+          value: 112519572370000003072,
+          fee: 622112000000000,
+          gasPrice: 16000000000,
+          gasLimit: 160000,
+          nonce: 5,
+          transactionIndex: 0,
+          data: Buffer.from(''),
+          internal: [],
+          calls: [],
+          receipt: { status: false },
+          effects: [{
+            to: counterpartyAddress,
+            from: walletAddress,
+            amount: '112519572370000003072',
+            type: 'ERC20:transfer',
+            contractAddress: busdToken,
+            callStack: '0'
+          }]
+        }]);
+
+        expect(rows).to.deep.equal([]);
+      });
+
+      it('should emit token history rows with lowercase effect contract addresses', async () => {
+        const busdToken = Web3.utils.toChecksumAddress('0x4fabb145d64652a948d72533023f6e7a623c7c53');
+        const walletAddress = Web3.utils.toChecksumAddress('0xa91cfe0dcad33f36f3c9428d48eccbd8a71951b4');
+        const counterpartyAddress = Web3.utils.toChecksumAddress('0x8489935991b0eac9ce9e9330d35b9734ecdf2cad');
+        const rows = await collectTokenRowsAfterErc20Filter(walletAddress, busdToken, {
+          _id: new ObjectId(),
+          txid: '0x28d6aa82a06e58290d10cc33ed2bc782d6c7aeb38d29ce218be53678731fe911',
+          chain: 'ETH',
+          network: 'mainnet',
+          blockHeight: 15950646,
+          blockTimeNormalized: new Date('2022-11-12T01:26:59.000Z'),
+          from: counterpartyAddress,
+          to: busdToken,
+          value: 0,
+          fee: 622112000000000,
+          gasPrice: 16000000000,
+          gasLimit: 160000,
+          nonce: 5,
+          transactionIndex: 0,
+          data: Buffer.from(''),
+          internal: [],
+          calls: [],
+          receipt: { status: true },
+          effects: [{
+            to: walletAddress,
+            from: counterpartyAddress,
+            amount: '100',
+            type: 'ERC20:transfer',
+            contractAddress: busdToken.toLowerCase(),
+            callStack: '0'
+          }]
+        });
+
+        expect(rows).to.have.length(1);
+        expect(rows[0].category).to.equal('receive');
+        expect(rows[0].satoshis).to.equal('100');
+      });
+
+      it('should emit one row per ERC20 transfer without summing sibling effects', async () => {
+        const busdToken = Web3.utils.toChecksumAddress('0x4fabb145d64652a948d72533023f6e7a623c7c53');
+        const walletAddress = Web3.utils.toChecksumAddress('0xa91cfe0dcad33f36f3c9428d48eccbd8a71951b4');
+        const counterpartyAddress = Web3.utils.toChecksumAddress('0x8489935991b0eac9ce9e9330d35b9734ecdf2cad');
+        const rows = await collectTokenRowsAfterErc20Filter(walletAddress, busdToken, {
+          _id: new ObjectId(),
+          txid: '0x28d6aa82a06e58290d10cc33ed2bc782d6c7aeb38d29ce218be53678731fe911',
+          chain: 'ETH',
+          network: 'mainnet',
+          blockHeight: 15950646,
+          blockTimeNormalized: new Date('2022-11-12T01:26:59.000Z'),
+          from: counterpartyAddress,
+          to: busdToken,
+          value: 0,
+          fee: 622112000000000,
+          gasPrice: 16000000000,
+          gasLimit: 160000,
+          nonce: 5,
+          transactionIndex: 0,
+          data: Buffer.from(''),
+          internal: [],
+          calls: [],
+          receipt: { status: true },
+          effects: [
+            {
+              to: walletAddress,
+              from: counterpartyAddress,
+              amount: '100',
+              type: 'ERC20:transfer',
+              contractAddress: busdToken,
+              callStack: '0'
+            },
+            {
+              to: walletAddress,
+              from: counterpartyAddress,
+              amount: '200',
+              type: 'ERC20:transfer',
+              contractAddress: busdToken,
+              callStack: '1'
+            }
+          ]
+        });
+
+        expect(rows).to.have.length(2);
+        expect(rows.map(row => row.satoshis)).to.deep.equal(['100', '200']);
+      });
+
+      it('should close the mongo cursor once when the gnosis stream is destroyed', async () => {
+        const { stream, cursor } = await buildGnosisTokenStream(gnosisTokenTx({
+          effects: [gnosisTokenEffect({ amount: '100' })]
+        }));
+        stream.destroy();
+        await new Promise(r => setImmediate(r));
+        expect(cursor.close.callCount).to.equal(1);
+        // repeated terminal events must not re-close the cursor
+        stream.destroy();
+        stream.emit('close');
+        await new Promise(r => setImmediate(r));
+        expect(cursor.close.callCount).to.equal(1);
+      });
+
+      it('should propagate cursor errors to the gnosis stream and close the cursor', async () => {
+        // pipe() does not forward source errors; the explicit cursor listener must
+        const { stream, cursor } = await buildGnosisTokenStream(gnosisTokenTx({
+          effects: [gnosisTokenEffect({ amount: '100' })]
+        }));
+        const observed = new Promise<Error>(resolve => stream.on('error', resolve));
+        const boom = new Error('cursor boom');
+        cursor.emit('error', boom);
+        expect(await observed).to.equal(boom);
+        expect(stream.destroyed).to.equal(true);
+        await new Promise(r => setImmediate(r));
+        expect(cursor.close.callCount).to.equal(1);
+      });
+
+      it('should propagate a mid-chain transform error to the gnosis stream and close the cursor', async () => {
+        // pipe() re-emits a mid-chain transform error with no listener, which crashes the
+        // worker; eventPipe wires each stage to forward into the next so it reaches
+        // finalStream instead. Capture the real multisigTransform instance mid-chain (it's
+        // constructed inside streamGnosisWalletTransactions) so we can trigger its error
+        // directly, the way an unexpected per-item failure would.
+        const RealMultisigTransform = MultisigTransformModule.MultisigRelatedFilterTransform;
+        let capturedMultisigTransform: MultisigRelatedFilterTransform | undefined;
+        sandbox.stub(MultisigTransformModule, 'MultisigRelatedFilterTransform').callsFake((...args: any[]) => {
+          capturedMultisigTransform = new (RealMultisigTransform as any)(...args);
+          return capturedMultisigTransform;
+        });
+
+        const { stream, cursor } = await buildGnosisTokenStream(gnosisTokenTx({
+          effects: [gnosisTokenEffect({ amount: '100' })]
+        }));
+        const observed = new Promise<Error>(resolve => stream.on('error', resolve));
+        // let the pipeline construct and wire up before triggering the failure
+        await new Promise(r => setImmediate(r));
+        expect(capturedMultisigTransform, 'multisig transform was constructed').to.exist;
+
+        const boom = new Error('multisig transform boom');
+        capturedMultisigTransform!.emit('error', boom);
+        expect(await observed).to.equal(boom);
+        await new Promise(r => setImmediate(r));
+        expect(cursor.close.callCount).to.equal(1);
+      });
+
+      it('should not emit Gnosis token history rows for failed ERC20 sends', async () => {
+        const { rows } = await collectGnosisTokenHistoryRows(gnosisTokenTx({
+          receipt: { status: false }
+        }));
+
+        expect(rows).to.deep.equal([]);
+      });
+
+      it('should emit one Gnosis token history row for successful ERC20 sends', async () => {
+        const { rows } = await collectGnosisTokenHistoryRows(gnosisTokenTx({
+          effects: [gnosisTokenEffect({ amount: '100' })]
+        }));
+
+        expect(rows).to.have.length(1);
+        expect(rows[0].category).to.equal('send');
+        expect(rows[0].satoshis).to.equal(-100);
+      });
+
+      it('should emit one Gnosis token history row for successful ERC20 receives', async () => {
+        const { findQuery, rows } = await collectGnosisTokenHistoryRows(gnosisTokenTx({
+          from: gnosisCounterpartyAddress,
+          effects: [gnosisTokenEffect({
+            to: gnosisMultisigContractAddress,
+            from: gnosisCounterpartyAddress,
+            amount: '100'
+          })]
+        }));
+
+        expect(rows).to.have.length(1);
+        expect(rows[0].category).to.equal('receive');
+        expect(rows[0].satoshis).to.equal('100');
+        expect(findQuery.$or).to.deep.include({
+          chain: 'ETH',
+          network: 'mainnet',
+          'effects.contractAddress': { $in: [gnosisBusdToken, gnosisBusdToken.toLowerCase()] },
+          'effects.to': { $in: [gnosisMultisigContractAddress, gnosisMultisigContractAddress.toLowerCase()] }
+        });
+      });
+
+      it('should match Gnosis token receives when request addresses are lowercase', async () => {
+        const { findQuery, rows } = await collectGnosisTokenHistoryRows(gnosisTokenTx({
+          from: gnosisCounterpartyAddress,
+          effects: [gnosisTokenEffect({
+            to: gnosisMultisigContractAddress,
+            from: gnosisCounterpartyAddress,
+            amount: '100'
+          })]
+        }), {
+          multisigContractAddress: gnosisMultisigContractAddress.toLowerCase(),
+          tokenAddress: gnosisBusdToken.toLowerCase()
+        });
+
+        expect(rows).to.have.length(1);
+        expect(rows[0].category).to.equal('receive');
+        expect(rows[0].satoshis).to.equal('100');
+        expect(findQuery.$or).to.deep.include({
+          chain: 'ETH',
+          network: 'mainnet',
+          'effects.contractAddress': { $in: [gnosisBusdToken, gnosisBusdToken.toLowerCase()] },
+          'effects.to': { $in: [gnosisMultisigContractAddress, gnosisMultisigContractAddress.toLowerCase()] }
+        });
+      });
+
+      it('should emit Gnosis token receives with lowercase effects after retrieval', async () => {
+        const lowercaseEffect = gnosisTokenEffect({
+          to: gnosisMultisigContractAddress.toLowerCase(),
+          from: gnosisCounterpartyAddress.toLowerCase(),
+          contractAddress: gnosisBusdToken.toLowerCase(),
+          amount: '100'
+        });
+
+        const rows = await collectGnosisTokenRowsAfterRetrieval(gnosisTokenTx({
+          from: gnosisCounterpartyAddress,
+          effects: [lowercaseEffect]
+        }));
+
+        expect(rows).to.have.length(1);
+        expect(rows[0].category).to.equal('receive');
+        expect(rows[0].satoshis).to.equal('100');
+      });
+    });
+
     describe('getEffects', function() {
       it('should get effects for simple USDC transaction', async () => {
         const effects = EVMTransactionStorage.getEffects(EvmTxData.SimpleUSDCTransfer);

@@ -51,6 +51,63 @@ describe('Utils', function() {
     });
   });
 
+  describe('#isObject', function() {
+    it('should return true for plain and non-plain objects', function() {
+      for (const value of [{}, { a: 1 }, Object.create(null), new Date(), new Map()]) {
+        Utils.isObject(value).should.equal(true);
+      }
+    });
+    it('should return exactly false, not the falsy input, for non-objects', function() {
+      for (const value of [null, undefined, 0, '', NaN, false, 1, 'str', true, [], [1], () => {}, Symbol('s'), 1n]) {
+        should.equal(Utils.isObject(value), false, `expected false for ${String(value)}`);
+      }
+    });
+  });
+
+  describe('#getNetworkName', function() {
+    it('should map a generic network to the chain-specific one', function() {
+      Utils.getNetworkName('btc', 'testnet').should.equal('testnet4');
+      Utils.getNetworkName('doge', 'testnet').should.equal('testnet3');
+      Utils.getNetworkName('eth', 'testnet').should.equal('sepolia');
+      Utils.getNetworkName('matic', 'testnet').should.equal('amoy');
+      Utils.getNetworkName('eth', 'mainnet').should.equal('livenet');
+    });
+    it('should return the network unchanged when there is no alias for it', function() {
+      Utils.getNetworkName('eth', 'livenet').should.equal('livenet');
+      Utils.getNetworkName('eth', 'sepolia').should.equal('sepolia');
+      Utils.getNetworkName('xrp', 'testnet').should.equal('testnet');
+    });
+    it('should return the network unchanged for an unknown chain', function() {
+      Utils.getNetworkName('nochain', 'testnet').should.equal('testnet');
+      should.not.exist(Utils.getNetworkName('eth', undefined));
+    });
+    it('should not resolve names inherited from Object.prototype', function() {
+      for (const network of ['__proto__', 'constructor', 'prototype', 'toString', 'hasOwnProperty']) {
+        Utils.getNetworkName('eth', network).should.equal(network);
+      }
+      Utils.getNetworkName('constructor', 'prototype').should.equal('prototype');
+      Utils.getNetworkName('__proto__', 'toString').should.equal('toString');
+    });
+  });
+
+  describe('#getOwn', function() {
+    it('should return an own property', function() {
+      Utils.getOwn({ a: 1 }, 'a').should.equal(1);
+      should.equal(Utils.getOwn({ a: null }, 'a'), null);
+      Utils.getOwn(JSON.parse('{"__proto__":{"b":2}}'), '__proto__').should.deep.equal({ b: 2 });
+    });
+    it('should return undefined for missing and inherited properties', function() {
+      should.not.exist(Utils.getOwn({ a: 1 }, 'b'));
+      for (const key of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+        should.equal(Utils.getOwn({}, key), undefined, key);
+      }
+    });
+    it('should return undefined when there is no object', function() {
+      should.equal(Utils.getOwn(undefined, 'a'), undefined);
+      should.equal(Utils.getOwn(null, 'a'), undefined);
+    });
+  });
+
   describe('#hashMessage', function() {
     it('should create a hash', function() {
       const res = Utils.hashMessage('hola', false);
@@ -78,7 +135,11 @@ describe('Utils', function() {
       res.should.equal(false);
     });
     it('should call logger when _tryImportSignature throws', function() {
-      const logSpy = sinon.spy(logger, 'error');
+      // winston's LeveledLogMethod is overloaded, and TypeScript resolves a bare
+      // reference to an overloaded method (as sinon.spy needs here) to its last
+      // overload -- `(infoObject: object)` -- even though these calls all use the
+      // plain string-message overload, so narrow the view to what's really used.
+      const logSpy = sinon.spy(logger as unknown as { error: (message: string, ...meta: any[]) => any }, 'error');
       const res = Utils.verifyMessage('hola', null, '02555a2d45e309c00cc8c5090b6ec533c6880ab2d3bc970b3943def989b3373f16');
       should.exist(res);
       res.should.equal(false);
@@ -86,7 +147,7 @@ describe('Utils', function() {
       logSpy.calledOnceWith('_tryImportSignature encountered an error: %o').should.equal(true);
     });
     it('should call logger when _tryImportPublicKey throws', function() {
-      const logSpy = sinon.spy(logger, 'error');
+      const logSpy = sinon.spy(logger as unknown as { error: (message: string, ...meta: any[]) => any }, 'error');
       const res = Utils.verifyMessage('hola', '3045022100d6186930e4cd9984e3168e15535e2297988555838ad10126d6c20d4ac0e74eb502201095a6319ea0a0de1f1e5fb50f7bf10b8069de10e0083e23dbbf8de9b8e02785', null);
       should.exist(res);
       res.should.equal(false);
@@ -94,8 +155,10 @@ describe('Utils', function() {
       logSpy.calledOnceWith('_tryImportPublicKey encountered an error: %o').should.equal(true);
     });
     it('should call logger when _tryVerifyMessage throws', function() {
-      const logSpy = sinon.spy(logger, 'error');
-      const fn = () => [];
+      const logSpy = sinon.spy(logger as unknown as { error: (message: string, ...meta: any[]) => any }, 'error');
+      // Deliberately hands back a value of the wrong shape (a plain array, not a Buffer/Uint8Array)
+      // to make _tryVerifyMessage's underlying secp256k1 call throw and exercise its catch path.
+      const fn: any = () => [];
       sinon.stub(Utils, '_tryImportSignature').callsFake(fn);
       sinon.stub(Utils, '_tryImportPublicKey').callsFake(fn);
       const res = Utils.verifyMessage('hola', [], []);

@@ -1,3 +1,4 @@
+import { Readable } from 'stream';
 import { CryptoRpc } from '@bitpay-labs/crypto-rpc';
 import { Utils, Web3, type Web3Types } from '@bitpay-labs/crypto-wallet-core';
 import {
@@ -15,10 +16,10 @@ import { Storage } from '../../../../services/storage';
 import { IBlock } from '../../../../types/Block';
 import { ChainId } from '../../../../types/ChainNetwork';
 import { SpentHeightIndicators } from '../../../../types/Coin';
-import { normalizeChainNetwork, partition, range } from '../../../../utils';
+import { disposeOnce, normalizeChainNetwork, partition, range } from '../../../../utils';
 import { StatsUtil } from '../../../../utils/stats';
 import { TransformWithEventPipe } from '../../../../utils/streamWithEventPipe';
-import { ExternalApiStream } from '../../external/streams/apiStream';
+import { AdapterError, AdapterErrorCode } from '../../external/adapters/errors';
 import { AavePoolAbi } from '../abi/aavePool';
 import { AavePoolAbiV2 } from '../abi/aavePoolV2';
 import { ERC20Abi } from '../abi/erc20';
@@ -27,6 +28,7 @@ import { EVMBlockStorage } from '../models/block';
 import { EVMTransactionStorage } from '../models/transaction';
 import { EVMTransactionJSON, IEVMBlock, IEVMTransaction, IEVMTransactionInProcess } from '../types';
 import { AaveAccountData, AaveReserveData, AaveReserveTokensAddresses, AaveV2AccountData, AaveV3AccountData, AaveVersion, getAavePoolAddress } from './aave';
+import { getArcUsdcEffects } from './arc';
 import { Erc20RelatedFilterTransform } from './erc20Transform';
 import { InternalTxRelatedFilterTransform } from './internalTxTransform';
 import { PopulateEffectsForAddressTransform } from './populateEffectsTransform';
@@ -61,6 +63,16 @@ export interface BuildWalletTxsStreamParams {
   walletAddresses: string[];
 }
 
+export interface BuildWalletTxsStreamResult {
+  stream: TransformWithEventPipe;
+  // Teardown for whatever the builder opened (e.g. the mongo cursor). streamWalletTransactions
+  // runs it against the FINAL piped stream, because destroy() does not propagate upstream
+  // through eventPipe chains and the route only ever destroys the final stream.
+  dispose?: () => void | Promise<unknown>;
+}
+
+// Balance (2^128 - 1 wei) given to the sender via state override so blind gas estimates never fail on insufficient funds
+const BLIND_ESTIMATE_BALANCE = '0xffffffffffffffffffffffffffffffff';
 
 export class BaseEVMStateProvider extends InternalStateProvider implements IChainStateService {
   config: IChainConfig<IEVMNetworkConfig>;
@@ -306,7 +318,8 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
         let feerate;
         if (txType?.toString() === '2') {
           const { rpc } = await this.getWeb3(network, { type: 'historical' });
-          feerate = await rpc.estimateFee({ nBlocks: target, txType: txType?.toString() });
+          // RPC type-2 estimates are BigInt; the Mongo cache and API use numbers.
+          feerate = Number(await rpc.estimateFee({ nBlocks: target, txType: txType?.toString() }));
         } else {
           const txs = await EVMTransactionStorage.collection
             .find({ chain, network, blockHeight: { $gt: 0 } })
@@ -370,8 +383,14 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
     }
     let addresses = await this.getWalletAddresses(wallet._id);
     addresses = !args.address ? addresses : addresses.filter(({ address }) => address.toLowerCase() === args.address.toLowerCase());
+    // every address is read at the same block, so look it up once
+    const blockNumber = args.time && addresses.length
+      ? await this.getBlockHeightBeforeTime({ chain: this.chain, network, time: args.time })
+      : undefined;
     const addressBalances = await Promise.all<WalletBalanceType>(addresses.map(({ address }) =>
-      this.getBalanceForAddress({ chain: this.chain, network, address, args })
+      blockNumber === undefined
+        ? this.getBalanceForAddress({ chain: this.chain, network, address, args })
+        : this.getBalanceAtBlock({ network, address, args, blockNumber })
     ));
     const balance = addressBalances.reduce(
       (prev, cur) => ({
@@ -390,37 +409,60 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
 
   async getBalanceForAddress(params: GetBalanceForAddressParams): Promise<WalletBalanceType> {
     const { chain, network, address, args } = params;
-    const { web3 } = await this.getWeb3(network, { type: args?.time ? 'historical' : 'realtime' });
+    if (args?.time) {
+      // only the latest balance is cached
+      const blockNumber = await this.getBlockHeightBeforeTime({ chain, network, time: args.time });
+      return this.getBalanceAtBlock({ network, address, args, blockNumber });
+    }
     const tokenAddress = args?.tokenAddress;
     const addressLower = address.toLowerCase();
-    const hex = args?.hex === 'true' || args?.hex === '1';
-    let blockNumber: number | string = 'latest';
-    if (args?.time) {
-      const block = await this.getBlockBeforeTime({ chain, network, time: args.time });
-      if (!block) {
-        throw new Error(`Balance not found at ${args.time}`);
-      }
-      blockNumber = block.height;
-    }
     const cacheKey = tokenAddress
       ? `getBalanceForAddress-${chain}-${network}-${addressLower}-${tokenAddress.toLowerCase()}`
       : `getBalanceForAddress-${chain}-${network}-${addressLower}`;
     const balance = await CacheStorage.getGlobalOrRefresh(
       cacheKey,
-      async () => {
-        if (tokenAddress) {
-          const token = new web3.eth.Contract(ERC20Abi, tokenAddress);
-          const balance = await token.methods.balanceOf(address).call<bigint>({}, blockNumber);
-          const numberBalance = '0x' + BigInt(balance).toString(16);
-          return { confirmed: numberBalance, unconfirmed: '0x0', balance: numberBalance };
-        } else {
-          const balance = await web3.eth.getBalance(address, blockNumber);
-          const numberBalance = '0x' + BigInt(balance).toString(16);
-          return { confirmed: numberBalance, unconfirmed: '0x0', balance: numberBalance };
-        }
-      },
-      args?.time ? CacheStorage.Times.None : CacheStorage.Times.Minute
+      () => this.getRawBalance({ network, address, tokenAddress, blockNumber: 'latest' }),
+      CacheStorage.Times.Minute
     );
+    return this.formatBalance(balance, args);
+  }
+
+  async getBlockHeightBeforeTime(params: { chain: string; network: string; time: string }) {
+    const block = await this.getBlockBeforeTime(params);
+    if (!block) {
+      throw new Error(`Balance not found at ${params.time}`);
+    }
+    return block.height;
+  }
+
+  async getBalanceAtBlock(params: { network: string; address: string; args: any; blockNumber: number }) {
+    const { network, address, args, blockNumber } = params;
+    const balance = await this.getRawBalance({ network, address, tokenAddress: args?.tokenAddress, blockNumber });
+    return this.formatBalance(balance, args);
+  }
+
+  async getRawBalance(params: {
+    network: string;
+    address: string;
+    tokenAddress?: string;
+    blockNumber: number | 'latest';
+  }) {
+    const { network, address, tokenAddress, blockNumber } = params;
+    const { web3 } = await this.getWeb3(network, { type: blockNumber === 'latest' ? 'realtime' : 'historical' });
+    if (tokenAddress) {
+      const token = new web3.eth.Contract(ERC20Abi, tokenAddress);
+      const balance = await token.methods.balanceOf(address).call<bigint>({}, blockNumber);
+      const numberBalance = '0x' + BigInt(balance).toString(16);
+      return { confirmed: numberBalance, unconfirmed: '0x0', balance: numberBalance };
+    } else {
+      const balance = await web3.eth.getBalance(address, blockNumber);
+      const numberBalance = '0x' + BigInt(balance).toString(16);
+      return { confirmed: numberBalance, unconfirmed: '0x0', balance: numberBalance };
+    }
+  }
+
+  formatBalance(balance: { confirmed: string; unconfirmed: string; balance: string }, args: any): WalletBalanceType {
+    const hex = args?.hex === 'true' || args?.hex === '1';
     return {
       confirmed: hex ? balance.confirmed : Number(balance.confirmed),
       unconfirmed: hex ? balance.unconfirmed : Number(balance.unconfirmed),
@@ -439,13 +481,23 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
   }
 
   async populateReceipt(tx: MongoBound<IEVMTransaction>) {
-    if (!tx.receipt) {
+    const isArc = this.chain === 'ARC';
+    if (!tx.receipt || (isArc && !Array.isArray(tx.receipt.logs))) {
       const receipt = await this.getReceipt(tx.network, tx.txid);
       if (receipt) {
-        const fee = Number(BigInt(receipt.gasUsed) * BigInt(tx.gasPrice));
-        await EVMTransactionStorage.collection.updateOne({ _id: tx._id }, { $set: { receipt, fee } });
+        const fee = Number(BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice ?? tx.gasPrice));
+        await EVMTransactionStorage.collection.updateOne({ _id: tx._id }, { $set: { receipt: receipt as any, fee } });
         tx.receipt = receipt as any;
         tx.fee = fee;
+      }
+    }
+    // Normalize Arc's native USDC events before discarding the large receipt logs.
+    if (isArc) {
+      const logs = tx.receipt?.logs;
+      if (Array.isArray(logs)) {
+        tx.effects = getArcUsdcEffects(logs, tx.effects, tx.network);
+      } else if ((tx.blockHeight ?? -1) >= 0) {
+        throw new Error(`Missing Arc receipt logs for ${tx.txid}`);
       }
     }
     // logs can be very large and are not currently needed for any use case in this codebase.
@@ -531,18 +583,11 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
   }
 
   async streamAddressTransactions(params: StreamAddressUtxosParams) {
-    return new Promise<void>(async (resolve, reject) => {
-      try {
-        await this._buildAddressTransactionsStream(params);
-        return resolve();
-      } catch (err) {
-        return reject(err);
-      }
-    });
+    return this._buildAddressTransactionsStream(params);
   }
 
   async _buildAddressTransactionsStream(params: StreamAddressUtxosParams) {
-    const { req, res, args, chain, network, address } = params;
+    const { args, chain, network, address } = params;
     const { limit, /* since,*/ tokenAddress } = args;
 
     if (!args.tokenAddress) {
@@ -557,23 +602,20 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
 
       // NOTE: commented out since and paging for now b/c they were causing extra long query times on insight.
       // The case where an address has >1000 txns is an edge case ATM and can be addressed later
-      Storage.apiStreamingFind(EVMTransactionStorage, query, { limit /* since, paging: '_id'*/ }, req!, res!);
-    } else {
-      try {
-        const tokenTransfers = await this.getErc20Transfers(network, address, tokenAddress, args);
-        res!.json(tokenTransfers);
-      } catch (err: any) {
-        logger.error('Error streaming address transactions: %o', err.stack || err.message || err);
-        throw err;
-      }
+      return Storage.apiStreamingFind(EVMTransactionStorage, query, { limit /* since, paging: '_id'*/ });
     }
+    const tokenTransfers = await this.getErc20Transfers(network, address, tokenAddress, args);
+    // Streams elements one-by-one so the route wraps them via streamJsonArray.
+    // The response remains a JSON array of the same N transfer objects; only inter-element
+    // whitespace differs from the prior res.json() output (compact `[..]` vs newline-separated).
+    return Readable.from(tokenTransfers, { objectMode: true });
   }
 
 
   @historical
   @internal
   async streamTransactions(params: StreamTransactionsParams) {
-    const { chain, network, req, res, args } = params;
+    const { chain, network, args } = params;
     const { blockHash, blockHeight } = args;
     if (!chain || !network) {
       throw new Error('Missing chain or network');
@@ -590,7 +632,7 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
     }
     const tip = await this.getLocalTip(params);
     const tipHeight = tip ? tip.height : 0;
-    return Storage.apiStreamingFind(EVMTransactionStorage, query, args, req, res, t => {
+    return Storage.apiStreamingFind(EVMTransactionStorage, query, args, t => {
       let confirmations = 0;
       if (t.blockHeight !== undefined && t.blockHeight >= 0) {
         confirmations = tipHeight - t.blockHeight + 1;
@@ -677,79 +719,84 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
   }
 
   async streamWalletTransactions(params: StreamWalletTransactionsParams) {
-    return new Promise<void>(async (resolve, reject) => {
-      const { network, wallet, req, res, args } = params;
-      const { web3 } = await this.getWeb3(network);
-      args.tokenAddress = args.tokenAddress ? web3.utils.toChecksumAddress(args.tokenAddress) : undefined;
+    const { network, wallet, args } = params;
+    const { web3 } = await this.getWeb3(network);
+    args.tokenAddress = args.tokenAddress ? web3.utils.toChecksumAddress(args.tokenAddress) : undefined;
 
-      let transactionStream = new TransformWithEventPipe({ objectMode: true, passThrough: true });
-      const walletAddresses = (await this.getWalletAddresses(wallet._id!)).map(waddres => waddres.address);
-      if (walletAddresses.length === 0) {
-        res.status(400).send('No addresses found for wallet');
-        return resolve();
-      }
-      const ethTransactionTransform = new EVMListTransactionsStream(walletAddresses, args.tokenAddress);
-      const populateReceipt = new PopulateReceiptTransform(this);
-      const populateEffects = new PopulateEffectsForAddressTransform(this, walletAddresses);
+    let transactionStream = new TransformWithEventPipe({ objectMode: true, passThrough: true });
+    const walletAddresses = (await this.getWalletAddresses(wallet._id!)).map(waddres => waddres.address);
+    if (walletAddresses.length === 0) {
+      // Status remains 400 via respondWithError; body shape changes from text/plain to
+      // the JSON {error, message} shape used by every other 4xx path.
+      throw new AdapterError('walletAddresses', AdapterErrorCode.INVALID_REQUEST, 'No addresses found for wallet');
+    }
+    const ethTransactionTransform = new EVMListTransactionsStream(walletAddresses, args.tokenAddress);
+    const populateReceipt = new PopulateReceiptTransform(this);
+    const populateEffects = new PopulateEffectsForAddressTransform(this, walletAddresses);
 
-      const streamParams: BuildWalletTxsStreamParams = {
-        transactionStream,
-        populateEffects,
-        walletAddresses
-      };
-      transactionStream = await this._buildWalletTransactionsStream(params, streamParams);
+    const streamParams: BuildWalletTxsStreamParams = {
+      transactionStream,
+      populateEffects,
+      walletAddresses
+    };
+    const { stream: builtStream, dispose } = await this._buildWalletTransactionsStream(params, streamParams);
+    transactionStream = builtStream;
 
-      if (!args.tokenAddress && wallet._id) {
-        const internalTxTransform = new InternalTxRelatedFilterTransform(web3, wallet._id);
-        transactionStream = transactionStream.eventPipe(internalTxTransform);
-      }
+    // Arc's receipt events are aggregated below instead of expanding native traces.
+    if (!args.tokenAddress && wallet._id && this.chain !== 'ARC') {
+      const internalTxTransform = new InternalTxRelatedFilterTransform(web3, wallet._id);
+      transactionStream = transactionStream.eventPipe(internalTxTransform);
+    }
 
-      transactionStream = transactionStream
-        .eventPipe(populateReceipt)
-        .eventPipe(ethTransactionTransform);
+    transactionStream = transactionStream
+      .eventPipe(populateReceipt)
+      .eventPipe(ethTransactionTransform);
 
-      try {
-        const result = await ExternalApiStream.onStream(transactionStream, req!, res!, { jsonl: true });
-        if (!result?.success) {
-          logger.error('Error mid-stream (streamWalletTransactions): %o', result.error?.log || result.error);
-        }  
-        return resolve();
-      } catch (err) {
-        return reject(err);
+    // Run the builder's teardown (e.g. cursor.close) when the FINAL stream the route pipes
+    // from settles. destroy() on this stream does not reliably propagate upstream through
+    // eventPipe chains, so the hook must live here rather than beside the cursor.
+    const runDispose = disposeOnce(dispose, err =>
+      logger.warn(`Failed to tear down ${this.chain} wallet transaction stream: %o`, err));
+    const finalStream = transactionStream;
+    finalStream.on('close', runDispose);
+    finalStream.on('end', runDispose);
+    finalStream.on('error', err => {
+      runDispose();
+      // Don't just consume the error: if it fires before the route attaches its own
+      // handlers the request would hang. Destroying the stream surfaces it, since
+      // streamJsonArray rejects up front on a destroyed stream.
+      if (!finalStream.destroyed) {
+        finalStream.destroy(err);
       }
     });
+
+    (transactionStream as any).jsonl = true;
+    return transactionStream;
   }
 
-  async _buildWalletTransactionsStream(params: StreamWalletTransactionsParams, streamParams: BuildWalletTxsStreamParams) {
+  async _buildWalletTransactionsStream(
+    params: StreamWalletTransactionsParams,
+    streamParams: BuildWalletTxsStreamParams
+  ): Promise<BuildWalletTxsStreamResult> {
     const query = this.getWalletTransactionQuery(params);
     let { transactionStream } = streamParams;
     const { populateEffects } = streamParams;
 
-    // Store cursor reference for cleanup
     const cursor = EVMTransactionStorage.collection
       .find(query)
       .sort({ blockTimeNormalized: 1 })
       .addCursorFlag('noCursorTimeout', true);
 
-    // Add cleanup handlers when client disconnects
-    let cursorClosed = false;
-    const cleanupCursor = () => {
-      if (!cursorClosed) {
-        cursorClosed = true;
-        try {
-          cursor.close();
-        } catch {
-          // Cursor might already be closed, ignore
-        }
-      }
-    };
-
-    const { req, res } = params;
-    req.on('close', cleanupCursor);
-    res.on('close', cleanupCursor);
-
     // Pipe cursor to transform stream
-    transactionStream = cursor.pipe(new TransformWithEventPipe({ objectMode: true, passThrough: true }));
+    const cursorTransform = new TransformWithEventPipe({ objectMode: true, passThrough: true });
+    // pipe() does not forward source errors, and the driver only emits them when a listener
+    // exists; without this a cursor failure ends the stream cleanly as a truncated success
+    cursor.on('error', (err: any) => {
+      if (!cursorTransform.destroyed) {
+        cursorTransform.destroy(err);
+      }
+    });
+    transactionStream = cursor.pipe(cursorTransform);
 
     transactionStream = transactionStream.eventPipe(populateEffects); // For old db entries
 
@@ -757,7 +804,10 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
       const erc20Transform = new Erc20RelatedFilterTransform(params.args.tokenAddress);
       transactionStream = transactionStream.eventPipe(erc20Transform);
     }
-    return transactionStream;
+
+    // cursor.close() resolves a promise; awaiting it is what lets a failure reach the
+    // caller's dispose error handler instead of becoming an unhandled rejection.
+    return { stream: transactionStream, dispose: async () => { await cursor.close(); } };
   }
 
   async getErc20Transfers(
@@ -797,7 +847,7 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
 
     windowSize = Utils.BI.min<bigint>([windowSize, endBlock - startBlock]);
     const tokenTransfers: Partial<Web3Types.TransactionInfo>[] = [];
-    while (windowSize > 0n) {
+    while (windowSize >= 0n) {
       const [sent, received] = await Promise.all([
         token.getPastEvents('Transfer', {
           filter: { _from: address },
@@ -884,13 +934,11 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
       return Number(gasLimit);
     }
 
-    let _value;
-    if (data) {
-      // Gas estimation might fail with `insufficient funds` if value is higher than balance for a normal send.
-      // We want this method to give a blind fee estimation, though, so we should not include the value
-      // unless it's needed for estimating smart contract execution.
-      _value = Utils.toHex(value);
-    }
+    // Passing `value` makes eth_estimateGas fail with an insufficient funds error if `from` can't cover it.
+    // We want a blind estimate, so override the sender's balance for this call only (state override, 3rd param).
+    // Also, don't pass `gasPrice` or `gasFeeCap`; those are checked against the balance as well.
+    const fromAddr = from && from.toLowerCase();
+    const stateOverride = fromAddr ? { [fromAddr]: { balance: BLIND_ESTIMATE_BALANCE } } : undefined;
 
     const opts = {
       method: 'eth_estimateGas',
@@ -898,10 +946,11 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
         {
           data,
           to: to && to.toLowerCase(),
-          from: from && from.toLowerCase(),
-          // gasPrice: Utils.toHex(gasPrice), // Setting this lower than the baseFee of the last block will cause an error. Better to just leave it out.
-          value: _value
-        }
+          from: fromAddr,
+          value: Utils.toHex(value ?? 0)
+        },
+        'latest',
+        ...(stateOverride ? [stateOverride] : [])
       ],
       jsonrpc: '2.0',
       id: 'bitcore-' + Date.now()
@@ -946,7 +995,7 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
       const walletAddressInserts = addressBatch.map(address => {
         return {
           insertOne: {
-            document: { chain, network, wallet: params.wallet._id, address, processed: false }
+            document: { chain, network, wallet: params.wallet._id!, address, processed: false }
           }
         };
       });

@@ -3,18 +3,26 @@
 import * as chai from 'chai';
 import 'chai/register-should';
 import util from 'util';
+import assert from 'assert';
 import sinon from 'sinon';
+import http from 'http';
+import request from 'request';
 import * as CWC from '@bitpay-labs/crypto-wallet-core';
 import { ChainService } from '../../src/lib/chain/index';
 import config from '../../src/config';
 import { WalletService, UPGRADES } from '../../src/lib/server';
 import { Storage } from '../../src/lib/storage';
 import { Common } from '../../src/lib/common';
+import logger from '../../src/lib/logger';
 import * as Model from '../../src/lib/model';
+import { TssKeyGenModel } from '../../src/lib/model/tsskeygen';
 import { BCHAddressTranslator } from '../../src/lib/bchaddresstranslator';
 import * as TestData from '../testdata';
 import helpers from './helpers';
 import { ClientError } from '../../src/lib/errors/clienterror';
+import { ExpressApp } from '../../src/lib/expressapp';
+import { ERC20Abi } from '../../src/lib/chain/eth/abi-erc20';
+import { type JoinWalletOpts } from '../../src/lib/server';
 
 const should = chai.should();
 config.moralis = config.moralis ?? {
@@ -393,6 +401,169 @@ describe('Wallet service', function() {
 
     beforeEach(function() {
       server = new WalletService();
+    });
+
+    describe('scalar validation', function() {
+      for (const field of ['chain', 'coin', 'network']) {
+        for (const value of [1, true, ['testnet'], {}, 0, false]) {
+          it(`should reject ${field}=${JSON.stringify(value)} before accessing storage`, async function() {
+            const opts = {
+              id: 'invalid-scalar-wallet',
+              name: 'my wallet',
+              m: 1,
+              n: 1,
+              pubKey: TestData.keyPair.pub,
+              chain: 'btc',
+              [field]: value
+            };
+            const callback = sinon.spy();
+            const fetchWallet = sinon.spy(server.storage, 'fetchWallet');
+            const storeWallet = sinon.spy(server.storage, 'storeWallet');
+
+            await new Promise<void>((resolve, reject) => {
+              server.createWallet(opts, (...args) => {
+                callback(...args);
+                resolve();
+              }).catch(reject);
+            });
+
+            sinon.assert.calledOnce(callback);
+            should.exist(callback.firstCall.args[0]);
+            callback.firstCall.args[0].should.be.instanceof(ClientError);
+            should.not.exist(callback.firstCall.args[1]);
+            sinon.assert.notCalled(fetchWallet);
+            sinon.assert.notCalled(storeWallet);
+            (await server.storage.db.collection('wallets').countDocuments({})).should.equal(0);
+          });
+        }
+      }
+
+      for (const value of [undefined, null, '']) {
+        it(`should preserve defaults for ${JSON.stringify(value)} scalar options`, async function() {
+          const opts = {
+            name: 'my wallet', m: 1, n: 1, pubKey: TestData.keyPair.pub,
+            coin: value, chain: value, network: value
+          };
+          const walletId = await util.promisify(server.createWallet).call(server, opts);
+          const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
+          wallet.coin.should.equal('btc');
+          wallet.chain.should.equal('btc');
+          wallet.network.should.equal('livenet');
+        });
+      }
+
+      it('should preserve explicit chains, token coins and network aliases', async function() {
+        const opts = {
+          name: 'my wallet', m: 1, n: 1, pubKey: TestData.keyPair.pub,
+          coin: 'usdc', chain: 'eth', network: 'testnet'
+        };
+        const walletId = await util.promisify(server.createWallet).call(server, opts);
+        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
+        wallet.coin.should.equal('usdc');
+        wallet.chain.should.equal('eth');
+        wallet.network.should.equal('sepolia');
+      });
+    });
+
+    describe('public HTTP requests', function() {
+      let httpServer: http.Server;
+      let walletUrl: string;
+
+      beforeEach(async function() {
+        const app = new ExpressApp();
+        await util.promisify(app.start).call(app, {
+          storage: helpers.getStorage(),
+          blockchainExplorer: helpers.getBlockchainExplorer(),
+          request: sinon.stub(),
+          disableLogs: true,
+          ignoreRateLimiter: true,
+          basePath: config.basePath
+        });
+        httpServer = http.createServer(app.app);
+        await new Promise<void>((resolve, reject) => {
+          httpServer.once('error', reject);
+          httpServer.listen(0, '127.0.0.1', resolve);
+        });
+        const address = httpServer.address();
+        assert(address && typeof address !== 'string');
+        walletUrl = `http://127.0.0.1:${address.port}${config.basePath}/v2/wallets/`;
+      });
+
+      afterEach(function(done) {
+        if (!httpServer?.listening) return done();
+        httpServer.close(done);
+      });
+
+      async function postWallet(overrides = {}) {
+        return util.promisify(request.post)({
+          url: walletUrl,
+          timeout: 1000,
+          json: {
+            id: 'http-create-wallet',
+            name: 'my wallet', m: 1, n: 1, pubKey: TestData.keyPair.pub,
+            ...overrides
+          }
+        });
+      }
+
+      it('should reject malformed chain and coin defaults, then create the same wallet successfully', async function() {
+        for (const invalid of [{ chain: 1 }, { coin: {} }]) {
+          const response = await postWallet(invalid);
+          response.statusCode.should.equal(400);
+          response.body.code.should.equal('BADREQUEST');
+          (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+        }
+
+        const response = await postWallet();
+        response.statusCode.should.equal(200);
+        response.body.walletId.should.equal('http-create-wallet');
+        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, response.body.walletId);
+        wallet.chain.should.equal('btc');
+        wallet.network.should.equal('livenet');
+      });
+
+      for (const code of ['BADREQUEST', 'NOT_AUTHORIZED']) {
+        it(`should preserve a rejected ClientError with code ${code}`, async function() {
+          const failure = new ClientError(code, 'Invalid TSS session');
+          failure.messageData = { session: 'missing-session' };
+          sinon.stub(helpers.getStorage(), 'fetchTssKeyGenSession').rejects(failure);
+          const logError = sinon.stub(logger, 'error');
+
+          const response = await postWallet({ tssKeyId: 'missing-session' });
+
+          response.statusCode.should.equal(code === 'NOT_AUTHORIZED' ? 401 : 400);
+          response.body.should.deep.equal({
+            code, message: failure.message, messageData: failure.messageData
+          });
+          sinon.assert.notCalled(logError);
+          (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+        });
+      }
+
+      for (const code of [undefined, 11600]) {
+        it(`should handle a rejected TSS lookup with code ${code} and recover on the next request`, async function() {
+          const failure = Object.assign(new Error('connect ECONNREFUSED mongo.internal:27017'), { code });
+          const logError = sinon.stub(logger, 'error');
+          const lookup = sinon.stub(helpers.getStorage(), 'fetchTssKeyGenSession').rejects(failure);
+          const response = await postWallet({ tssKeyId: 'missing-session' });
+          response.statusCode.should.equal(500);
+          response.body.should.deep.equal({ error: 'Error: Internal server error' });
+          sinon.assert.calledOnce(logError);
+          sinon.assert.match(logError.firstCall.args, [sinon.match.string, sinon.match.same(failure)]);
+          (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+          (await helpers.getStorage().db.collection('locks').countDocuments({})).should.equal(0);
+
+          lookup.restore();
+          const missingSession = await postWallet({ tssKeyId: 'missing-session' });
+          missingSession.statusCode.should.equal(400);
+          missingSession.body.code.should.equal('BADREQUEST');
+          (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+
+          const recovered = await postWallet();
+          recovered.statusCode.should.equal(200);
+          recovered.body.walletId.should.equal('http-create-wallet');
+        });
+      }
     });
 
     it('should create and store wallet', function(done) {
@@ -1114,7 +1285,7 @@ describe('Wallet service', function() {
           xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
           requestPubKey: TestData.copayers[0].pubKey_1H_0,
         };
-        server.joinWallet(copayerOpts, function(err) {
+        server.joinWallet(copayerOpts as JoinWalletOpts, function(err) {
           should.exist(err);
           err.message.should.contain('argument: copayerSignature missing');
           done();
@@ -1132,6 +1303,271 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err) {
           err.message.should.equal('Bad request');
           done();
+        });
+      });
+
+      it('should fail to join with wrong signature even when hardwareSourcePublicKey is present', function(done) {
+        const copayerOpts = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'me',
+          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        copayerOpts.name = 'me2'; // invalidates the signature, same as the plain wrong-signature case above
+        copayerOpts.hardwareSourcePublicKey = 'attacker-controlled-hw-pubkey';
+        server.joinWallet(copayerOpts, function(err, result) {
+          should.not.exist(result);
+          should.exist(err);
+          err.message.should.equal('Bad request');
+          // The rejected join must not have persisted a copayer despite carrying
+          // hardwareSourcePublicKey - a regression that returns an error but still adds the
+          // copayer would pass the assertions above alone.
+          server.getWallet({}, function(err, wallet) {
+            should.not.exist(err);
+            wallet.copayers.length.should.equal(0);
+            done();
+          });
+        });
+      });
+
+      it('should fail to join with wrong signature even when clientDerivedPublicKey is present', function(done) {
+        const copayerOpts = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'me',
+          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        copayerOpts.name = 'me2'; // invalidates the signature, same as the plain wrong-signature case above
+        copayerOpts.clientDerivedPublicKey = 'attacker-controlled-client-derived-pubkey';
+        server.joinWallet(copayerOpts, function(err, result) {
+          should.not.exist(result);
+          should.exist(err);
+          err.message.should.equal('Bad request');
+          // Same persisted-state guard as the hardwareSourcePublicKey case above.
+          server.getWallet({}, function(err, wallet) {
+            should.not.exist(err);
+            wallet.copayers.length.should.equal(0);
+            done();
+          });
+        });
+      });
+
+      it('should join existing wallet with a valid signature and hardwareSourcePublicKey present', function(done) {
+        const copayerOpts = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'me',
+          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        copayerOpts.hardwareSourcePublicKey = 'legit-hw-pubkey';
+        server.joinWallet(copayerOpts, function(err, result) {
+          should.not.exist(err);
+          should.exist(result);
+          should.exist(result.copayerId);
+          server.getWallet({}, function(err, wallet) {
+            should.not.exist(err);
+            wallet.copayers.length.should.equal(1);
+            const copayer = wallet.copayers[0];
+            copayer.id.should.equal(result.copayerId);
+            copayer.hardwareSourcePublicKey.should.equal('legit-hw-pubkey');
+            done();
+          });
+        });
+      });
+
+      it('should join existing wallet with a valid signature and clientDerivedPublicKey present', function(done) {
+        const copayerOpts = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'me',
+          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        copayerOpts.clientDerivedPublicKey = 'legit-client-derived-pubkey';
+        server.joinWallet(copayerOpts, function(err, result) {
+          should.not.exist(err);
+          should.exist(result);
+          should.exist(result.copayerId);
+          server.getWallet({}, function(err, wallet) {
+            should.not.exist(err);
+            wallet.copayers.length.should.equal(1);
+            const copayer = wallet.copayers[0];
+            copayer.id.should.equal(result.copayerId);
+            copayer.clientDerivedPublicKey.should.equal('legit-client-derived-pubkey');
+            done();
+          });
+        });
+      });
+
+      it('should reject a join with hardwareSourcePublicKey present when xPubKey is absent', function(done) {
+        // xPubKey is the canonical copayer identity for every join; the ancillary
+        // hardwareSourcePublicKey field is metadata and must not stand in for it. The
+        // signature is created while xPubKey is genuinely absent - it covers
+        // [name, undefined, requestPubKey].join('|') === 'me||<requestPubKey>' - so the
+        // rejection below is attributable to the missing identity field, not to a
+        // signature invalidated by deleting an xpub after signing.
+        const copayerOpts: any = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'me',
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        should.not.exist(copayerOpts.xPubKey);
+        copayerOpts.hardwareSourcePublicKey = 'legit-hw-pubkey-no-xpub';
+        server.joinWallet(copayerOpts, function(err, result) {
+          should.not.exist(result);
+          should.exist(err);
+          err.should.be.instanceof(ClientError);
+          // The rejected join must not have persisted a copayer. The join is rejected
+          // before WalletService.walletId is set, so an unauthenticated getWallet({})
+          // cannot address the wallet, and there is no copayerId to authenticate with;
+          // read persisted state at the storage level instead.
+          server.storage.fetchWallet(walletId, function(err, wallet) {
+            should.not.exist(err);
+            should.exist(wallet);
+            wallet.copayers.length.should.equal(0);
+            done();
+          });
+        });
+      });
+
+      // Table-driven rather than one near-identical 'it' per field: the point of each case is
+      // that this *particular* ancillary field must not stand in for xPubKey, so looping over
+      // the field name keeps that assertion identical across cases and makes it obvious if a
+      // future ancillary field (a third credential type) is added without a matching case here.
+      for (const ancillaryField of ['hardwareSourcePublicKey', 'clientDerivedPublicKey']) {
+        it(`should reject an xPubKey-less ${ancillaryField} join without persisting a copayer`, function(done) {
+          const copayerOpts: any = helpers.getSignedCopayerOpts({
+            walletId: walletId,
+            name: 'me',
+            requestPubKey: TestData.copayers[0].pubKey_1H_0,
+          });
+          should.not.exist(copayerOpts.xPubKey);
+          copayerOpts[ancillaryField] = 'legit-value-no-xpub';
+          server.joinWallet(copayerOpts, function(err, result) {
+            should.not.exist(result);
+            should.exist(err);
+            err.should.be.instanceof(ClientError);
+            // The join is rejected before WalletService.walletId is set, so an unauthenticated
+            // getWallet({}) cannot address the wallet; read persisted state at the storage level.
+            server.storage.fetchWallet(walletId, function(err, wallet) {
+              should.not.exist(err);
+              should.exist(wallet);
+              wallet.copayers.length.should.equal(0);
+              done();
+            });
+          });
+        });
+      }
+
+      it('should fail to join with a malformed xPubKey even when hardwareSourcePublicKey is present', function(done) {
+        const copayerOpts = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'me',
+          xPubKey: 'invalid',
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        copayerOpts.hardwareSourcePublicKey = 'legit-hw-pubkey';
+        server.joinWallet(copayerOpts, function(err, result) {
+          should.not.exist(result);
+          should.exist(err);
+          err.should.be.instanceof(ClientError);
+          // The rejected join must not have persisted a copayer; read persisted state
+          // at the storage level (the join may be rejected before WalletService.walletId
+          // is set, in which case getWallet({}) cannot address the wallet).
+          server.storage.fetchWallet(walletId, function(err, wallet) {
+            should.not.exist(err);
+            should.exist(wallet);
+            wallet.copayers.length.should.equal(0);
+            done();
+          });
+        });
+      });
+
+      it('should fail to join with a malformed xPubKey even when clientDerivedPublicKey is present', function(done) {
+        const copayerOpts = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'me',
+          xPubKey: 'invalid',
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        copayerOpts.clientDerivedPublicKey = 'legit-client-derived-pubkey';
+        server.joinWallet(copayerOpts, function(err, result) {
+          should.not.exist(result);
+          should.exist(err);
+          err.should.be.instanceof(ClientError);
+          // Same persisted-state guard as the hardwareSourcePublicKey case above.
+          server.storage.fetchWallet(walletId, function(err, wallet) {
+            should.not.exist(err);
+            should.exist(wallet);
+            wallet.copayers.length.should.equal(0);
+            done();
+          });
+        });
+      });
+
+      it('should reject a join when xPubKey, hardwareSourcePublicKey and clientDerivedPublicKey are all missing or empty', function(done) {
+        const copayerOpts: any = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'me',
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        should.not.exist(copayerOpts.xPubKey);
+        copayerOpts.hardwareSourcePublicKey = '';
+        copayerOpts.clientDerivedPublicKey = '';
+        server.joinWallet(copayerOpts, function(err, result) {
+          should.not.exist(result);
+          should.exist(err);
+          err.should.be.instanceof(ClientError);
+          // The rejected join must not have persisted a copayer. The join is rejected
+          // before WalletService.walletId is set, so an unauthenticated getWallet({})
+          // cannot address the wallet, and there is no copayerId to authenticate with;
+          // read persisted state at the storage level instead.
+          server.storage.fetchWallet(walletId, function(err, wallet) {
+            should.not.exist(err);
+            should.exist(wallet);
+            wallet.copayers.length.should.equal(0);
+            done();
+          });
+        });
+      });
+
+      it('should fail to join a full wallet with a valid signature and hardwareSourcePublicKey present', function(done) {
+        // walletId is m=1/n=2 (see beforeEach above); fill both slots with normal joins first
+        // so the third, hardware-flagged join hits WALLET_FULL rather than succeeding.
+        const firstCopayerOpts = helpers.getSignedCopayerOpts({
+          walletId: walletId,
+          name: 'copayer 1',
+          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        server.joinWallet(firstCopayerOpts, function(err) {
+          should.not.exist(err);
+          const secondCopayerOpts = helpers.getSignedCopayerOpts({
+            walletId: walletId,
+            name: 'copayer 2',
+            xPubKey: TestData.copayers[1].xPubKey_44H_0H_0H,
+            requestPubKey: TestData.copayers[1].pubKey_1H_0,
+          });
+          server.joinWallet(secondCopayerOpts, function(err) {
+            should.not.exist(err);
+            const thirdCopayerOpts = helpers.getSignedCopayerOpts({
+              walletId: walletId,
+              name: 'copayer 3',
+              xPubKey: TestData.copayers[2].xPubKey_44H_0H_0H,
+              requestPubKey: TestData.copayers[2].pubKey_1H_0,
+            });
+            thirdCopayerOpts.hardwareSourcePublicKey = 'attacker-or-legit-hw-pubkey';
+            server.joinWallet(thirdCopayerOpts, function(err, result) {
+              should.not.exist(result);
+              should.exist(err);
+              err.should.be.instanceof(ClientError);
+              err.code.should.equal('WALLET_FULL');
+              server.getWallet({}, function(err, wallet) {
+                should.not.exist(err);
+                wallet.copayers.length.should.equal(2);
+                done();
+              });
+            });
+          });
         });
       });
 
@@ -1374,6 +1810,184 @@ describe('Wallet service', function() {
             done();
           });
         });
+      });
+    });
+
+    // SECURITY: this guards against a copayer joining a TSS wallet without ever being checked
+    // against the key generation session's participant list.
+    describe('TSS wallets (non-participant bypass)', function() {
+      it('should reject a join from a copayer who is not a TSS keygen session participant, even with clientDerivedPublicKey supplied', async function() {
+        const server = new WalletService();
+
+        const legitXPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
+        const legitCopayerId = Model.Copayer.xPubToCopayerId('btc', legitXPubKey);
+
+        // A completed TSS key-gen session whose sole participant is the legit copayer above.
+        // NOTE: helpers.beforeEach()'s collection wipe-list doesn't include tss_keygen (it's
+        // marked // TODO in helpers.ts), so this collection isn't reset between test runs the
+        // way the rest of the suite's state is. Clear our fixture id explicitly so this test
+        // stays repeatable regardless of that pre-existing gap.
+        const session = TssKeyGenModel.create({
+          id: 'tss-non-participant-bypass-test-session',
+          message: { partyId: 0, broadcastMessages: [], p2pMessages: [], publicKey: 'dummy', round: 0 },
+          n: 1,
+          copayerId: legitCopayerId,
+          version: Defaults.TSS_KEYGEN_SCHEME_VERSION
+        });
+        session.sharedPublicKey = 'dummy-shared-public-key';
+        await server.storage.db.collection('tss_keygen').deleteMany({ id: session.id });
+        await server.storage.storeTssKeyGenSession({ doc: session });
+
+        // createWallet forces m=n=1 for any wallet created against a tssKeyId.
+        const walletId = await util.promisify(server.createWallet).call(server, {
+          name: 'tss wallet',
+          m: 1,
+          n: 1,
+          pubKey: TestData.keyPair.pub,
+          coin: 'btc',
+          tssKeyId: session.id,
+        });
+        should.exist(walletId);
+
+        // Attacker knows the wallet's join secret (so they CAN produce a valid
+        // copayerSignature - e.g. they were handed the invite link/secret for this wallet)
+        // but their copayerId is NOT in session.participants: they never actually took part
+        // in the TSS key generation. A valid copayerSignature alone must not be enough to
+        // join a TSS wallet; only listed DKG participants may.
+        const copayerOpts: any = helpers.getSignedCopayerOpts({
+          walletId,
+          name: 'attacker',
+          xPubKey: TestData.copayers[1].xPubKey_44H_0H_0H,
+          clientDerivedPublicKey: 'attacker-controlled-client-derived-pubkey',
+          requestPubKey: TestData.copayers[1].pubKey_1H_0,
+        });
+
+        const { err, result } = await new Promise<{ err: any; result: any }>(resolve => {
+          server.joinWallet(copayerOpts, (err, result) => resolve({ err, result }));
+        });
+
+        should.not.exist(result);
+        should.exist(err);
+        err.code.should.equal('TSS_NON_PARTICIPANT');
+
+        // The rejected join must not have persisted the attacker as a copayer despite
+        // supplying a valid copayerSignature - a regression that returns TSS_NON_PARTICIPANT
+        // but still adds the copayer would pass the assertions above alone.
+        const wallet = await util.promisify(server.getWallet).call(server, {});
+        wallet.copayers.length.should.equal(0);
+      });
+
+      it('should reject a TSS join with clientDerivedPublicKey present when xPubKey is absent, even if the ancillary-derived ID is a keygen session participant', async function() {
+        // xPubKey is the canonical copayer identity for every join, including TSS ones;
+        // the ancillary clientDerivedPublicKey field must not stand in for it. The
+        // session participant list below carries the ID derived from
+        // clientDerivedPublicKey, so this proves the join is rejected for the missing
+        // identity field itself rather than by the TSS participant check. The signature
+        // is created while xPubKey is genuinely absent - it covers
+        // [name, undefined, requestPubKey].join('|') === 'me||<requestPubKey>' - so it is
+        // valid for the request as sent and the rejection is attributable to the missing
+        // xPubKey, not to an invalidated signature.
+
+        // 20 Aug '26: Support for joining a wallet without xPubKey will fast-follow
+        const server = new WalletService();
+
+        const clientDerivedPublicKey = 'legit-client-derived-pubkey-no-xpub';
+        const ancillaryDerivedCopayerId = Model.Copayer.xPubToCopayerId('btc', clientDerivedPublicKey);
+
+        const session = TssKeyGenModel.create({
+          id: 'tss-no-xpubkey-rejected-test-session',
+          message: { partyId: 0, broadcastMessages: [], p2pMessages: [], publicKey: 'dummy', round: 0 },
+          n: 1,
+          copayerId: ancillaryDerivedCopayerId,
+          version: Defaults.TSS_KEYGEN_SCHEME_VERSION
+        });
+        session.sharedPublicKey = 'dummy-shared-public-key';
+        await server.storage.db.collection('tss_keygen').deleteMany({ id: session.id });
+        await server.storage.storeTssKeyGenSession({ doc: session });
+
+        const walletId = await util.promisify(server.createWallet).call(server, {
+          name: 'tss wallet',
+          m: 1,
+          n: 1,
+          pubKey: TestData.keyPair.pub,
+          coin: 'btc',
+          tssKeyId: session.id,
+        });
+        should.exist(walletId);
+
+        const copayerOpts: any = helpers.getSignedCopayerOpts({
+          walletId,
+          name: 'me',
+          clientDerivedPublicKey,
+          requestPubKey: TestData.copayers[0].pubKey_1H_0,
+        });
+        should.not.exist(copayerOpts.xPubKey);
+
+        const { err, result } = await new Promise<{ err: any; result: any }>(resolve => {
+          server.joinWallet(copayerOpts, (err, result) => resolve({ err, result }));
+        });
+
+        should.not.exist(result);
+        should.exist(err);
+        err.should.be.instanceof(ClientError);
+
+        // The rejected join must not have persisted a copayer. The join is rejected
+        // before WalletService.walletId is set, so an unauthenticated getWallet({})
+        // cannot address the wallet; read persisted state at the storage level instead.
+        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
+        should.exist(wallet);
+        wallet.copayers.length.should.equal(0);
+      });
+    });
+
+    describe('TSS wallets (concurrent join)', function() {
+      it('should keep a copayer that joins while the wallet is being registered', async function() {
+        const server = new WalletService();
+        const copayerIds = [0, 1].map(i => Model.Copayer.xPubToCopayerId('btc', TestData.copayers[i].xPubKey_44H_0H_0H));
+
+        const session = TssKeyGenModel.create({
+          id: 'tss-join-during-register-test-session',
+          message: { partyId: 0, broadcastMessages: [], p2pMessages: [], publicKey: 'dummy', round: 0 },
+          n: 2,
+          copayerId: copayerIds[0],
+          version: Defaults.TSS_KEYGEN_SCHEME_VERSION
+        });
+        session.participants[1] = copayerIds[1];
+        session.sharedPublicKey = 'dummy-shared-public-key';
+        await server.storage.db.collection('tss_keygen').deleteMany({ id: session.id });
+        await server.storage.storeTssKeyGenSession({ doc: session });
+
+        const walletId = await util.promisify(server.createWallet).call(server, {
+          name: 'tss wallet',
+          m: 1,
+          n: 1,
+          pubKey: TestData.keyPair.pub,
+          coin: 'btc',
+          tssKeyId: session.id,
+        });
+        const [creatorOpts, joinerOpts] = [0, 1].map(i => helpers.getSignedCopayerOpts({
+          walletId,
+          name: 'copayer ' + (i + 1),
+          xPubKey: TestData.copayers[i].xPubKey_44H_0H_0H,
+          requestPubKey: TestData.copayers[i].pubKey_1H_0,
+        }));
+        const { copayerId } = await util.promisify(server.joinWallet).call(server, creatorOpts);
+        const creatorServer = await helpers.getAuthServer(copayerId);
+        creatorServer.checkWalletSync = function(a, b, simple, cb) {
+          if (simple) return cb(null, false);
+          return cb(null, true);
+        };
+
+        blockchainExplorer.register = sinon.stub().callsFake((wallet, cb) => server.joinWallet(joinerOpts, cb));
+        await util.promisify(creatorServer.getStatus).call(creatorServer, { includeExtendedInfo: true });
+
+        blockchainExplorer.register.calledOnce.should.equal(true);
+        const registeredWallet = blockchainExplorer.register.firstCall.args[0];
+        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
+        wallet.copayers.length.should.equal(2);
+        wallet.beRegistered.should.equal(true);
+        wallet.beAuthPrivateKey2.should.equal(registeredWallet.beAuthPrivateKey2);
+        wallet.beAuthPublicKey2.should.equal(registeredWallet.beAuthPublicKey2);
       });
     });
   });
@@ -2299,6 +2913,29 @@ describe('Wallet service', function() {
       ({ server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth' }));
     });
 
+    it('should save and merge Arc token preferences without linking native USDC', async function() {
+      ({ server } = await helpers.createAndJoinWallet(1, 1, { coin: 'arc', network: 'livenet' }));
+      await util.promisify(server.savePreferences).call(server, { arcTokenAddresses: [TOKENS[0]], language: 'es' });
+      await util.promisify(server.savePreferences).call(server, {
+        arcTokenAddresses: [TOKENS[1], CWC.ethers.getAddress(TOKENS[0])],
+      });
+      let preferences = await util.promisify(server.getPreferences).call(server, {});
+      preferences.arcTokenAddresses.should.deep.equal(TOKENS);
+      preferences.language.should.equal('es');
+
+      try {
+        await util.promisify(server.savePreferences).call(server, {
+          arcTokenAddresses: [TOKENS[0], CWC.Constants.ARC.USDC_CONTRACT_ADDRESS], language: 'en',
+        });
+        should.fail('Expected native USDC token preference rejection');
+      } catch (err) {
+        err.message.toString().should.contain('arcTokenAddresses');
+      }
+      preferences = await util.promisify(server.getPreferences).call(server, {});
+      preferences.arcTokenAddresses.should.deep.equal(TOKENS);
+      preferences.language.should.equal('es');
+    });
+
     it('should save & retrieve preferences', function(done) {
       server.savePreferences({
         email: 'dummy@dummy.com',
@@ -2498,7 +3135,8 @@ describe('Wallet service', function() {
           unit: 'xxxxx',
         },
         expected: 'unit'
-      },];
+      }, ...['not-an-array', ['invalid']]
+        .map(arcTokenAddresses => ({ preferences: { arcTokenAddresses }, expected: 'arcTokenAddresses' }))];
 
       for (const item of invalid) {
         try {
@@ -2533,30 +3171,23 @@ describe('Wallet service', function() {
             should.exist(address);
             utxo.path.should.equal(address.path);
             utxo.publicKeys.should.deep.equal(address.publicKeys);
+            utxo.isChange.should.equal(false);
             done();
           });
         });
       });
     });
 
+    it('should identify UTXOs for change addresses', async function() {
+      const address = await util.promisify(server.createAddress).call(server, { isChange: true });
+      await helpers.stubUtxos(server, wallet, [1], { addresses: [address] });
 
-    it('should get UTXOs for wallet addresses', function(done) {
-      helpers.stubUtxos(server, wallet, [1, 2]).then(function() {
-        server.getUtxos({}, function(err, utxos) {
-          should.not.exist(err);
-          should.exist(utxos);
-          utxos.length.should.equal(2);
-          utxos.reduce((sum, u) => sum += u.satoshis, 0).should.equal(3 * 1e8);
-          server.getAddresses({ noChange: true }, function(err, addresses) {
-            const utxo = utxos[0];
-            const address = addresses.find(a => a.address === utxo.address);
-            should.exist(address);
-            utxo.path.should.equal(address.path);
-            utxo.publicKeys.should.deep.equal(address.publicKeys);
-            done();
-          });
-        });
-      });
+      const utxos = await util.promisify(server.getUtxos).call(server, {});
+      utxos.length.should.equal(1);
+      utxos[0].address.should.equal(address.address);
+      utxos[0].path.should.equal(address.path);
+      utxos[0].publicKeys.should.deep.equal(address.publicKeys);
+      utxos[0].isChange.should.equal(true);
     });
 
     it('should return empty UTXOs for specific addresses if network mismatch', function(done) {
@@ -2798,6 +3429,112 @@ describe('Wallet service', function() {
                 should.not.exist(err);
                 should.exist(txs[0].proposalSignaturePubKey);
                 should.exist(txs[0].proposalSignaturePubKeySig);
+                done();
+              });
+            });
+          });
+        });
+      });
+    });
+
+    describe('#add access with historical copayer state', function() {
+      beforeEach(async function() {
+        ({ server, wallet } = await helpers.createAndJoinWallet(1, 1));
+      });
+
+      function snapshotState(cb) {
+        server.storage.db.collection(Storage.collections.WALLETS).findOne(
+          { id: wallet.id },
+          (err, walletDoc) => {
+            if (err) return cb(err);
+            server.storage.db.collection(Storage.collections.COPAYERS_LOOKUP).findOne(
+              { copayerId: opts.copayerId },
+              (err2, lookupDoc) => {
+                if (err2) return cb(err2);
+                return cb(null, {
+                  wallet: JSON.parse(JSON.stringify(walletDoc)),
+                  lookup: JSON.parse(JSON.stringify(lookupDoc))
+                });
+              }
+            );
+          }
+        );
+      }
+
+      function mutateWalletDoc(mutation, cb) {
+        server.storage.db.collection(Storage.collections.WALLETS).findOne(
+          { id: wallet.id },
+          (err, walletDoc) => {
+            if (err) return cb(err);
+            mutation(walletDoc);
+            server.storage.db.collection(Storage.collections.WALLETS).replaceOne(
+              { id: wallet.id },
+              walletDoc,
+              cb
+            );
+          }
+        );
+      }
+
+      it('should return NOT_AUTHORIZED when the target copayer is missing from the wallet', function(done) {
+        mutateWalletDoc(doc => {
+          doc.copayers = doc.copayers.filter(c => c.id !== opts.copayerId);
+        }, (err) => {
+          should.not.exist(err);
+          snapshotState((err, before) => {
+            should.not.exist(err);
+            ws.addAccess(opts, (err, res) => {
+              err.should.be.instanceof(ClientError);
+              err.code.should.equal('NOT_AUTHORIZED');
+              should.not.exist(res);
+              snapshotState((err, after) => {
+                should.not.exist(err);
+                // The rejected attempt must not have persisted anything: no new access key, no other state change.
+                after.should.deep.equal(before);
+                done();
+              });
+            });
+          });
+        });
+      });
+
+      it('should return NOT_AUTHORIZED when the target copayer has no xPubKey', function(done) {
+        mutateWalletDoc(doc => {
+          delete doc.copayers[0].xPubKey;
+        }, (err) => {
+          should.not.exist(err);
+          snapshotState((err, before) => {
+            should.not.exist(err);
+            ws.addAccess(opts, (err, res) => {
+              err.should.be.instanceof(ClientError);
+              err.code.should.equal('NOT_AUTHORIZED');
+              should.not.exist(res);
+              snapshotState((err, after) => {
+                should.not.exist(err);
+                // The rejected attempt must not have persisted anything: no new access key, no other state change.
+                after.should.deep.equal(before);
+                done();
+              });
+            });
+          });
+        });
+      });
+
+      it('should return NOT_AUTHORIZED when the target copayer has a malformed xPubKey', function(done) {
+        mutateWalletDoc(doc => {
+          doc.copayers[0].xPubKey = 'invalid';
+        }, (err) => {
+          should.not.exist(err);
+          snapshotState((err, before) => {
+            should.not.exist(err);
+            ws.addAccess(opts, (err, res) => {
+              err.should.be.instanceof(ClientError);
+              err.code.should.equal('NOT_AUTHORIZED');
+              should.not.exist(res);
+              snapshotState((err, after) => {
+                should.not.exist(err);
+                // The rejected attempt must not have persisted anything: no new access key, no other state change.
+                after.should.deep.equal(before);
                 done();
               });
             });
@@ -3429,6 +4166,45 @@ describe('Wallet service', function() {
           });
         });
       });
+    });
+  });
+
+  describe('#createTx token allowance', function() {
+    let server: WalletService;
+    let wallet: Model.Wallet;
+
+    beforeEach(async function() {
+      ({ server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth' }));
+      await util.promisify(server.createAddress).call(server, {});
+    });
+
+    it('should reject a total that a number rounds down to the allowance', async function() {
+      const be = helpers.getBlockchainExplorer();
+      be.getBalance = sinon.stub().callsArgWith(1, null, { unconfirmed: 0, confirmed: '1' + '0'.repeat(20), balance: '1' + '0'.repeat(20) });
+      be.getTokenAllowance = sinon.stub().callsArgWith(1, null, '9007199254740992');
+
+      const opts = {
+        outputs: [
+          { toAddress: '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A', amount: '9007199254740992' },
+          { toAddress: '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A', amount: '1' }
+        ],
+        from: '0xE299d49C2cf9BfaFb7C6E861E80bb8c83f961622',
+        tokenAddress: '0x6B175474E89094C44Da98b954EedeAC495271d0F',
+        multiSendContractAddress: '0x30e5bfa1e83c9c6f0a4c4bd4a1f0e0d7d0c4d3a2',
+        feePerKb: 25000000000,
+        nonce: 5
+      };
+
+      let error;
+      try {
+        await util.promisify(server.createTx).call(server, opts);
+      } catch (e) {
+        error = e;
+      }
+
+      should.exist(error);
+      error.message.should.contain('Insufficient token allowance');
+      error.message.should.contain('Want: 9007199254740993');
     });
   });
 
@@ -4409,7 +5185,6 @@ describe('Wallet service', function() {
                   toAddress: addressStr,
                   amount: ts,
                 }],
-                gasPrice: 1,
                 feeLevel: level,
                 from: fromAddr,
               }, flags);
@@ -4422,6 +5197,85 @@ describe('Wallet service', function() {
               });
             });
           });
+
+          if (coin === 'btc') {
+            it('should fail with INSUFFICIENT_FUNDS when send max has no spendable funds', function(done) {
+              helpers.stubUtxos(server, wallet, ['500sat'], { coin }).then(function() {
+                const txOpts = Object.assign({
+                  outputs: [{
+                    toAddress: addressStr,
+                    amount: null,
+                  }],
+                  sendMax: true,
+                }, flags);
+                server.createTx(txOpts, function(err, txp) {
+                  should.exist(err);
+                  should.not.exist(txp);
+                  err.code.should.equal('INSUFFICIENT_FUNDS');
+                  done();
+                });
+              });
+            });
+
+            it('should fail with INSUFFICIENT_FUNDS when fee is set with empty inputs', function(done) {
+              helpers.stubUtxos(server, wallet, ['500sat'], { coin }).then(function() {
+                const txOpts = Object.assign({
+                  outputs: [{
+                    toAddress: addressStr,
+                    amount: 1000,
+                  }],
+                  inputs: [],
+                  fee: 0,
+                }, flags);
+                server.createTx(txOpts, function(err, txp) {
+                  should.exist(err);
+                  should.not.exist(txp);
+                  err.code.should.equal('INSUFFICIENT_FUNDS');
+                  done();
+                });
+              });
+            });
+
+            it('should keep the fee/inputs message when fee is set without inputs', function(done) {
+              helpers.stubUtxos(server, wallet, [1, 2], { coin }).then(function() {
+                const txOpts = Object.assign({
+                  outputs: [{
+                    toAddress: addressStr,
+                    amount: 1000,
+                  }],
+                  fee: 1000,
+                }, flags);
+                server.createTx(txOpts, function(err, txp) {
+                  should.exist(err);
+                  err.message.should.equal('fee can only be set when inputs are specified');
+                  done();
+                });
+              });
+            });
+
+            it('should use the specified feeLevel when calculating send max', function(done) {
+              helpers.stubUtxos(server, wallet, [1, 2], { coin }).then(function() {
+                const getSendMaxInfo = sinon.spy(server, 'getSendMaxInfo');
+                const txOpts = Object.assign({
+                  outputs: [{
+                    toAddress: addressStr,
+                    amount: null,
+                  }],
+                  feeLevel: level,
+                  sendMax: true,
+                }, flags);
+                server.createTx(txOpts, function(err, txp) {
+                  should.not.exist(err);
+                  should.exist(txp);
+                  getSendMaxInfo.calledOnce.should.equal(true);
+                  getSendMaxInfo.firstCall.args[0].feeLevel.should.equal(level);
+                  txp.feeLevel.should.equal(level);
+                  txp.feePerKb.should.equal(expected);
+                  done();
+                });
+              });
+            });
+          }
 
           it('should fail if the specified fee level does not exist', function(done) {
             helpers.stubUtxos(server, wallet, 2).then(function() {
@@ -5609,6 +6463,113 @@ describe('Wallet service', function() {
     });
   });
 
+  for (const [network, chainId] of [['livenet', 5042n], ['testnet', 5042002n]] as const) {
+    describe(`#createTX ARC ${network}`, () => {
+      let server: WalletService;
+      let from: string;
+      const destination = '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A';
+      const usdc = new CWC.ethers.Interface(ERC20Abi);
+      const contractOpts = (data: string) => makeOpts({
+        outputs: [{ toAddress: CWC.Constants.ARC.USDC_CONTRACT_ADDRESS, amount: 0, gasLimit: 100000, data }]
+      });
+      const makeOpts = (overrides = {}) => ({
+        outputs: [{ toAddress: destination, amount: 1e18, gasLimit: 21000 }],
+        nonce: 0, feeLevel: 'normal', ...overrides
+      });
+
+      beforeEach(async () => {
+        ({ server } = await helpers.createAndJoinWallet(1, 1, { coin: 'arc', network }));
+        from = (await util.promisify(server.createAddress).call(server, {})).address;
+        blockchainExplorer.getBalance = sinon.stub().callsArgWith(1, null, { balance: 2e18, confirmed: 2e18, unconfirmed: 0 });
+        helpers.stubFeeLevels({ 1: 25000000000, 2: 25000000000, 3: 25000000000, 4: 25000000000 }, true, 'arc');
+      });
+
+      for (const [txType, sendMax] of [[0, false], [2, false], [2, true]] as const) {
+        it(`should publish, sign and submit a type ${txType} native USDC ${sendMax ? 'send-max ' : ''}proposal`, async () => {
+          const maxGasFee = sendMax ? 31000000000 : 30000000000;
+          sinon.stub(server, 'estimateFee').resolves(maxGasFee).onFirstCall().resolves(30000000000);
+          sinon.stub(server, 'estimatePriorityFee').resolves(0);
+          const fee = (txType === 2 ? maxGasFee : 25000000000) * 21000;
+          const amount = sendMax ? 2e18 - fee : 1e18;
+          const txp = await util.promisify(server.createTx).call(server, makeOpts({ txType, sendMax,
+            outputs: [{ toAddress: destination, amount: sendMax ? null : amount, gasLimit: 21000 }] }));
+          txp.fee.should.equal(fee);
+          txp.amount.should.equal(amount);
+          await util.promisify(server.publishTx).call(server, helpers.getProposalSignatureOpts(txp, TestData.copayers[0].privKey_1H_0));
+          await util.promisify(server.signTx).call(server, { txProposalId: txp.id, signatures: helpers.clientSign(txp, TestData.copayers[0].xPrivKey_44H_0H_0H) });
+          const accepted = await util.promisify(server.getTx).call(server, { txProposalId: txp.id });
+          accepted.status.should.equal('accepted');
+          const [raw] = accepted.getRawTx();
+          const signed = CWC.ethers.Transaction.from(raw);
+          signed.chainId.should.equal(chainId);
+          signed.value.should.equal(BigInt(amount));
+          BigInt(txp.fee).should.equal((signed.maxFeePerGas ?? signed.gasPrice) * signed.gasLimit);
+          signed.isSigned().should.equal(true);
+          helpers.stubBroadcast(accepted.txid);
+          await util.promisify(server.broadcastTx).call(server, { txProposalId: txp.id });
+          blockchainExplorer.broadcast.firstCall.args[0].should.deep.equal([raw]);
+          (await util.promisify(server.getTx).call(server, { txProposalId: txp.id })).status.should.equal('broadcasted');
+        });
+      }
+
+      it('should reserve wallet-owned USDC contract debits and release them when removed', async () => {
+        for (const [method, args, debit, legacyData] of [
+          ['transfer', [destination, 1000000n], 1e18],
+          ['transferFrom', [from, destination, 1000000n], 1e18],
+          ['transferFrom', [destination, from, 1000000n], 0],
+          ['approve', [destination, 1000000n], 0],
+          ['approve', [destination, 1000000n], 1e18, usdc.encodeFunctionData('transfer', [destination, 1000000n])]
+        ] as Array<[string, any[], number, string?]>) {
+          const data = usdc.encodeFunctionData(method, args);
+          const txp = await util.promisify(server.createTx).call(server, { ...contractOpts(data), data: legacyData });
+          txp.amount.should.equal(0);
+          txp.outputs[0].amount.should.equal(0);
+          txp.outputs[0].data.should.equal(data);
+          CWC.ethers.Transaction.from(txp.getRawTx()[0]).data.should.equal(legacyData || data);
+          await util.promisify(server.publishTx).call(server, helpers.getProposalSignatureOpts(txp, TestData.copayers[0].privKey_1H_0));
+          const balance = await util.promisify(server.getBalance).call(server, {});
+          balance.lockedAmount.should.equal(debit + txp.fee);
+          balance.availableAmount.should.equal(2e18 - debit - txp.fee);
+          if (debit) {
+            try {
+              await util.promisify(server.createTx).call(server, makeOpts({ nonce: 1,
+                outputs: [{ toAddress: destination, amount: 1.5e18, gasLimit: 21000 }] }));
+              should.fail('Expected pending USDC funds to be unavailable');
+            } catch (err) {
+              err.code.should.equal('LOCKED_FUNDS');
+            }
+          }
+          await util.promisify(server.removePendingTx).call(server, { txProposalId: txp.id });
+          (await util.promisify(server.getBalance).call(server, {})).lockedAmount.should.equal(0);
+        }
+      });
+
+      it('should reject underpriced proposals, duplicate USDC token views and zero-address transfers', async () => {
+        try {
+          await util.promisify(server.getBalance).call(server, { tokenAddress: CWC.Constants.ARC.USDC_CONTRACT_ADDRESS });
+          throw new Error('Expected duplicate token balance rejection');
+        } catch (err) {
+          err.message.should.contain('omit tokenAddress');
+        }
+        for (const [opts, message] of [
+          [makeOpts({ feeLevel: undefined, feePerKb: 10000000000 }), 'at least 20 gwei'],
+          [makeOpts({ tokenAddress: CWC.Constants.ARC.USDC_CONTRACT_ADDRESS }), 'omit tokenAddress'],
+          [contractOpts(usdc.encodeFunctionData('transfer', [destination, 3000000n])), 'Insufficient funds'],
+          [contractOpts(usdc.encodeFunctionData('transfer', [destination, 2000000n])), 'Insufficient funds for fee'],
+          [contractOpts(usdc.getFunction('transfer').selector), 'Invalid Arc USDC contract call data'],
+          [makeOpts({ outputs: [{ toAddress: '0x0000000000000000000000000000000000000000', amount: 1e18 }] }), 'zero address']
+        ] as Array<[any, string]>) {
+          try {
+            await util.promisify(server.createTx).call(server, opts);
+            throw new Error('Expected proposal rejection');
+          } catch (err) {
+            err.message.should.contain(message);
+          }
+        }
+      });
+    });
+  }
+
   describe('#createTX ETH Only tests', () => {
     let server: WalletService;
     let wallet: Model.Wallet;
@@ -5619,36 +6580,36 @@ describe('Wallet service', function() {
       }));
     });
 
-    it('should allow to create a TX with fee and no inputs', function(done) {
-      helpers.stubFeeLevels({});
-      server.createAddress({}, from => {
-        helpers.stubUtxos(server, wallet, [1, 2]).then(function() {
-          const amount = 0.8 * 1e8;
-          const txOpts = {
-            outputs: [{
-              toAddress: '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A',
-              amount: amount,
-            }],
-            from,
-            message: 'some message',
-            customData: 'some custom data',
-            fee: 252000000000000,
-          };
-          server.createTx(txOpts, function(err, tx) {
-            should.not.exist(err);
-            should.exist(tx);
-            tx.outputs.should.deep.equal([{
-              toAddress: '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A',
-              gasLimit: 21000,
-              amount: amount,
-            }]);
-            tx.gasPrice.should.equal(12000000000);
-            tx.outputs[0].gasLimit.should.equal(21000);
-            (tx.gasPrice * tx.outputs[0].gasLimit).should.equal(txOpts.fee);
-            done();
-          });
-        });
-      });
+    it('should allow to create a TX with fee and no inputs', async function() {
+      const feeLevels = sinon.stub(server, 'getFeeLevels').callsArgWith(1, new Error('Unexpected fee estimation'));
+      await util.promisify(server.createAddress).call(server, {});
+      await helpers.stubUtxos(server, wallet, [1, 2]);
+      const amount = 0.8 * 1e8;
+
+      for (const fee of [252000000000000, '252000000000000']) {
+        const txOpts = {
+          outputs: [{
+            toAddress: '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A',
+            amount: amount,
+          }],
+          message: 'some message',
+          customData: 'some custom data',
+          fee,
+        };
+        const tx = await util.promisify(server.createTx).call(server, txOpts);
+        should.exist(tx);
+        tx.outputs.should.deep.equal([{
+          toAddress: '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A',
+          gasLimit: 21000,
+          amount: amount,
+        }]);
+        tx.fee.should.equal(Number(fee));
+        tx.gasPrice.should.equal(12000000000);
+        (tx.gasPrice * tx.outputs[0].gasLimit).should.equal(Number(fee));
+        const [raw] = tx.getRawTx();
+        CWC.ethers.Transaction.from(raw).gasPrice.should.equal(12000000000n);
+      }
+      feeLevels.called.should.be.false;
     });
 
     it('should allow to create a TX with multiple outputs and set the correct fee', function(done) {
@@ -5714,6 +6675,167 @@ describe('Wallet service', function() {
         });
       });
     });
+  });
+
+  describe('#createTX EVM gas overrides', function() {
+    let server: WalletService;
+    let wallet: Model.Wallet;
+    const destination = '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A';
+    const makeOpts = (overrides = {}) => ({
+      outputs: [{ toAddress: destination, amount: 1000000, gasLimit: 100000 }],
+      nonce: 1,
+      ...overrides
+    });
+
+    beforeEach(async function() {
+      ({ server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth' }));
+      await util.promisify(server.createAddress).call(server, {});
+      await helpers.stubUtxos(server, wallet, [1]);
+    });
+
+    for (const scenario of [
+      { name: 'type 0', fees: { gasPrice: 3000000000 }, tokenAddress: undefined },
+      { name: 'type 0 token', fees: { gasPrice: 3000000000 }, tokenAddress: TOKENS[0] },
+      { name: 'type 2 native', fees: { txType: 2, maxGasFee: 3000000000, priorityGasFee: 1000000000 }, tokenAddress: undefined },
+      { name: 'type 2 token', fees: { txType: 2, maxGasFee: 3000000000, priorityGasFee: 1000000000 }, tokenAddress: TOKENS[0] }
+    ]) {
+      it(`should preserve ${scenario.name} overrides through publication, signing and broadcast`, async function() {
+        const feeLevels = sinon.stub(server, 'getFeeLevels').callsArgWith(1, new Error('Unexpected fee estimation'));
+        const maxFee = sinon.stub(server, 'estimateFee').rejects(new Error('Unexpected fee estimation'));
+        const priorityFee = sinon.stub(server, 'estimatePriorityFee').rejects(new Error('Unexpected fee estimation'));
+        const txp = await util.promisify(server.createTx).call(server, makeOpts({
+          ...scenario.fees, tokenAddress: scenario.tokenAddress, feeLevel: 'economy'
+        }));
+        await util.promisify(server.publishTx).call(server,
+          helpers.getProposalSignatureOpts(txp, TestData.copayers[0].privKey_1H_0));
+        await util.promisify(server.signTx).call(server, {
+          txProposalId: txp.id,
+          signatures: helpers.clientSign(txp, TestData.copayers[0].xPrivKey_44H_0H_0H)
+        });
+        const accepted = await util.promisify(server.getTx).call(server, { txProposalId: txp.id });
+        accepted.status.should.equal('accepted');
+        const signedRaw = accepted.getRawTx();
+        helpers.stubBroadcast(accepted.txid);
+        await util.promisify(server.broadcastTx).call(server, { txProposalId: txp.id });
+        blockchainExplorer.broadcast.calledOnce.should.be.true;
+        blockchainExplorer.broadcast.firstCall.args[0].should.deep.equal(signedRaw);
+        const stored = await util.promisify(server.getTx).call(server, { txProposalId: txp.id });
+        stored.status.should.equal('broadcasted');
+        stored.txid.should.equal(accepted.txid);
+        should.not.exist(stored.feeLevel);
+        stored.fee.should.equal(300000000000000);
+        for (const [key, value] of Object.entries(scenario.fees)) {
+          stored[key].should.equal(value);
+        }
+        const [raw] = stored.getRawTx();
+        const tx = CWC.ethers.Transaction.from(raw);
+        tx.isSigned().should.be.true;
+        tx.type.should.equal(scenario.fees.txType || 0);
+        if (scenario.fees.txType === 2) {
+          tx.maxFeePerGas.should.equal(3000000000n);
+          tx.maxPriorityFeePerGas.should.equal(1000000000n);
+        } else {
+          tx.gasPrice.should.equal(3000000000n);
+        }
+        feeLevels.called.should.be.false;
+        maxFee.called.should.be.false;
+        priorityFee.called.should.be.false;
+      });
+    }
+
+    it('should preserve a zero priority fee estimated for ARB', async function() {
+      ({ server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'arb' }));
+      await util.promisify(server.createAddress).call(server, {});
+      sinon.replace(blockchainExplorer, 'getBalance',
+        sinon.stub().callsArgWith(1, null, { confirmed: 1e18, unconfirmed: 0, balance: 1e18 }));
+      helpers.stubFeeLevels({});
+      sinon.stub(server, 'estimateFee').resolves(3000000000);
+      sinon.stub(server, 'estimatePriorityFee').resolves(0);
+      const txp = await util.promisify(server.createTx).call(server, makeOpts({ txType: 2 }));
+      txp.priorityGasFee.should.equal(0);
+      const [raw] = txp.getRawTx();
+      CWC.ethers.Transaction.from(raw).maxPriorityFeePerGas.should.equal(0n);
+    });
+
+    it('should preserve automatic type 2 fee estimation without overrides', async function() {
+      helpers.stubFeeLevels({});
+      sinon.stub(server, 'estimateFee').resolves(4500000000);
+      sinon.stub(server, 'estimatePriorityFee').resolves(1000000000);
+      const txp = await util.promisify(server.createTx).call(server, makeOpts({ txType: 2 }));
+      txp.feeLevel.should.equal('normal');
+      txp.gasPrice.should.equal(4500000000);
+      txp.fee.should.equal(450000000000000);
+      txp.maxGasFee.should.equal(4500000000);
+      txp.priorityGasFee.should.equal(1000000000);
+      const [raw] = txp.getRawTx();
+      const tx = CWC.ethers.Transaction.from(raw);
+      tx.maxFeePerGas.should.equal(4500000000n);
+      tx.maxPriorityFeePerGas.should.equal(1000000000n);
+    });
+
+    it('should enforce the existing MATIC minimum for explicit priority fees', async function() {
+      ({ server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'matic' }));
+      await util.promisify(server.createAddress).call(server, {});
+      sinon.replace(blockchainExplorer, 'getBalance',
+        sinon.stub().callsArgWith(1, null, { confirmed: 1e18, unconfirmed: 0, balance: 1e18 }));
+      const fees = { txType: 2, maxGasFee: 40000000000, priorityGasFee: 30000000000 };
+      await assert.rejects(util.promisify(server.createTx).call(server,
+        makeOpts({ ...fees, priorityGasFee: fees.priorityGasFee - 1 })), {
+        message: 'priorityGasFee must be at least 30000000000 wei for matic'
+      });
+      const txp = await util.promisify(server.createTx).call(server, makeOpts(fees));
+      const [raw] = txp.getRawTx();
+      CWC.ethers.Transaction.from(raw).maxPriorityFeePerGas.should.equal(30000000000n);
+      txp.fee.should.equal(fees.maxGasFee * 100000);
+    });
+
+    it('should reject invalid or conflicting gas overrides', async function() {
+      const requests = [
+        ...[
+          { key: 'gasPrice', values: [0, 1.5, '1000', Number.MAX_SAFE_INTEGER + 1] },
+          { key: 'maxGasFee', values: [0] },
+          { key: 'priorityGasFee', values: [0] }
+        ].flatMap(({ key, values }) =>
+          values.map(value => ({
+            params: { [key]: value }, message: `${key} must be a positive safe integer in wei`
+          }))
+        ),
+        { params: { gasPrice: 1000, txType: 2 }, message: 'gasPrice requires a type 0 transaction' },
+        { params: { maxGasFee: 1000 }, message: 'maxGasFee and priorityGasFee require a type 2 transaction' },
+        { params: { priorityGasFee: 1000, txType: 0 }, message: 'maxGasFee and priorityGasFee require a type 2 transaction' },
+        { params: { maxGasFee: 1000, txType: 2 }, message: 'maxGasFee and priorityGasFee must be supplied together' },
+        { params: { priorityGasFee: 1000, txType: 2 }, message: 'maxGasFee and priorityGasFee must be supplied together' },
+        { params: { gasPrice: 1000, feePerKb: 1000 }, message: 'Gas fee overrides cannot be combined with feePerKb or fee' },
+        { params: { gasPrice: 1000, fee: 1000 }, message: 'Gas fee overrides cannot be combined with feePerKb or fee' },
+        { params: { gasPrice: 1000, sendMax: true }, message: 'Gas fee overrides are not supported with sendMax' },
+        { params: { txType: 2, maxGasFee: 1000, priorityGasFee: 2000 }, message: 'priorityGasFee must not exceed maxGasFee' }
+      ];
+      for (const { params, message } of requests) {
+        await assert.rejects(util.promisify(server.createTx).call(server, makeOpts(params)), { message });
+      }
+      await assert.rejects(util.promisify(server._validateAndSanitizeTxOpts).call(server,
+        { ...wallet, chain: 'btc' }, makeOpts({ gasPrice: 1000 })), {
+        message: 'Gas fee overrides are only supported for EVM chains'
+      });
+    });
+
+    for (const tokenAddress of [undefined, TOKENS[0]]) {
+      it(`should reserve the overridden fee for ${tokenAddress ? 'token' : 'native'} proposals`, async function() {
+        helpers.stubFeeLevels({});
+        // Enough for the default fee, but not the overridden fee.
+        await helpers.stubUtxos(server, wallet, [0.0002]);
+        const defaultTxp = await util.promisify(server.createTx).call(server, makeOpts({ tokenAddress }));
+        defaultTxp.fee.should.equal(100000000000000);
+        sinon.stub(server, 'estimateFee').resolves(3000000000);
+        sinon.stub(server, 'estimatePriorityFee').resolves(1000000000);
+        await assert.rejects(util.promisify(server.createTx).call(server, makeOpts({ txType: 2, tokenAddress })),
+          { code: tokenAddress ? 'INSUFFICIENT_ETH_FEE' : 'INSUFFICIENT_FUNDS_FOR_FEE' });
+        await assert.rejects(util.promisify(server.createTx).call(server, makeOpts({
+          txType: 2, maxGasFee: 3000000000, priorityGasFee: 1000000000, tokenAddress
+        })), { code: tokenAddress ? 'INSUFFICIENT_ETH_FEE' : 'INSUFFICIENT_FUNDS_FOR_FEE' });
+      });
+    }
+
   });
 
   describe('cashAddr backwards compat', function() {
@@ -7145,43 +8267,31 @@ describe('Wallet service', function() {
       },
     ];
 
-    function checkTx(txOpts, x, cb) {
-      function sign(copayerM, tx, cb) {
-        helpers.getAuthServer(wallet.copayers[copayerM].id).then(function(server) {
-          const signatures = helpers.clientSign(tx, TestData.copayers[copayerM].xPrivKey_44H_0H_0H);
-          server.signTx({
-            txProposalId: tx.id,
-            signatures: signatures,
-          }, function(err, txp) {
-            should.not.exist(err, err);
-
-            if (++copayerM == x.m) {
-              return cb(txp);
-            } else {
-              return sign(copayerM, tx, cb);
-            }
-          });
+    async function checkTx(txOpts, x): Promise<number> {
+      const tx = await helpers.createAndPublishTx(server, txOpts, TestData.copayers[0].privKey_1H_0);
+      let txp;
+      for (let copayerM = 0; copayerM < x.m; copayerM++) {
+        const authServer = await helpers.getAuthServer(wallet.copayers[copayerM].id);
+        const signatures = helpers.clientSign(tx, TestData.copayers[copayerM].xPrivKey_44H_0H_0H);
+        txp = await util.promisify(authServer.signTx).call(authServer, {
+          txProposalId: tx.id,
+          signatures: signatures,
         });
       }
+      should.exist(txp.raw);
+      txp.status.should.equal('accepted');
+      const t = ChainService.getBitcoreTx(txp);
 
-      helpers.createAndPublishTx(server, txOpts, TestData.copayers[0].privKey_1H_0).then(function(tx) {
-        sign(0, tx, (txp) => {
-          should.exist(txp.raw);
-          txp.status.should.equal('accepted');
-          const t = ChainService.getBitcoreTx(txp);
+      // Check size and fee rate
+      (txp.raw.length / 2).should.equal(t.size);
+      const feeRate = t.getFee() / (x.fromSegwit ? t.vsize : t.size) * 1000;
+      console.log(`Wire Size: ${t.size} vSize: ${t.vsize} (Segwit: ${x.fromSegwit}, SegwitVersion: ${x.segwitVersion || 0})  Fee:${t.getFee()} ActualRate:${Math.round(feeRate)} RequiredRate:${x.requiredFeeRate}`);
 
-          // Check size and fee rate
-          (txp.raw.length / 2).should.equal(t.size);
-          const feeRate = t.getFee() / (x.fromSegwit ? t.vsize : t.size) * 1000;
-          console.log(`Wire Size: ${t.size} vSize: ${t.vsize} (Segwit: ${x.fromSegwit}, SegwitVersion: ${x.segwitVersion || 0})  Fee:${t.getFee()} ActualRate:${Math.round(feeRate)} RequiredRate:${x.requiredFeeRate}`);
-
-          // size should be above (or equal) the required FeeRate
-          feeRate.should.not.be.below(x.requiredFeeRate);
-          feeRate.should.be.below(x.requiredFeeRate * 1.5); // no more that 50% extra
-          return cb(feeRate);
-        });
-      });
-    };
+      // size should be above (or equal) the required FeeRate
+      feeRate.should.not.be.below(x.requiredFeeRate);
+      feeRate.should.be.below(x.requiredFeeRate * 1.5); // no more that 50% extra
+      return feeRate;
+    }
 
     for (let i = 0; i < cases.length; i++) {
       const x = cases[i];
@@ -7213,7 +8323,7 @@ describe('Wallet service', function() {
           Object.assign(txOpts, { feePerKb: x.requiredFeeRate });
         }
 
-        const fee1 = await new Promise<number>(r => checkTx(txOpts, x, r));
+        const fee1 = await checkTx(txOpts, x);
         should.exist(fee1);
 
         // CASE 8
@@ -7224,7 +8334,7 @@ describe('Wallet service', function() {
           ({ server, wallet } = await helpers.createAndJoinWallet(x.m, x.n, { useNativeSegwit: x.fromSegwit }));
           await helpers.stubUtxos(server, wallet, x.utxos);
           txOpts.payProUrl = null;
-          const fee2 = await new Promise<number>(r => checkTx(txOpts, x, r));
+          const fee2 = await checkTx(txOpts, x);
           console.log(`## Fee PayPro: ${fee1} vs ${fee2}`);
           fee1.should.be.above(fee2);
         }
@@ -7232,6 +8342,30 @@ describe('Wallet service', function() {
     }
   });
 
+
+  describe('#getSendMaxInfo DOGE', function() {
+    let server: WalletService;
+    let wallet: Model.Wallet;
+
+    beforeEach(async function() {
+      ({ server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'doge' }));
+    });
+
+    it('should only return inputs that fit within the maximum transaction size', async function() {
+      sinon.stub(Defaults, 'MAX_TX_SIZE_IN_KB_DOGE').value(2);
+      await helpers.stubUtxos(server, wallet, new Array(20).fill(1), { coin: 'doge' });
+
+      const info = await util.promisify(server.getSendMaxInfo).call(server, {
+        feePerKb: 10000,
+        returnInputs: true,
+      });
+
+      info.size.should.be.below(2000);
+      info.inputs.length.should.be.below(20);
+      info.utxosAboveMaxSize.should.be.above(0);
+      info.inputs.reduce((sum, input) => sum + input.satoshis, 0).should.equal(info.amount + info.fee);
+    });
+  });
 
   describe('Check requiredFeeRate  DOGE', function() {
     let server: WalletService;
@@ -7289,49 +8423,37 @@ describe('Wallet service', function() {
       },
     ];
 
-    function checkTx(txOpts, x, cb) {
-      function sign(copayerM, tx, cb) {
-        helpers.getAuthServer(wallet.copayers[copayerM].id).then(function(server) {
-          const signatures = helpers.clientSign(tx, TestData.copayers[copayerM].xPrivKey_44H_0H_0H);
-          server.signTx({
-            txProposalId: tx.id,
-            signatures: signatures,
-          }, function(err, txp) {
-            should.not.exist(err, err);
-
-            if (++copayerM == x.m) {
-              return cb(txp);
-            } else {
-              return sign(copayerM, tx, cb);
-            }
-          });
+    async function checkTx(txOpts, x): Promise<number> {
+      const tx = await helpers.createAndPublishTx(server, txOpts, TestData.copayers[0].privKey_1H_0);
+      let txp;
+      for (let copayerM = 0; copayerM < x.m; copayerM++) {
+        const authServer = await helpers.getAuthServer(wallet.copayers[copayerM].id);
+        const signatures = helpers.clientSign(tx, TestData.copayers[copayerM].xPrivKey_44H_0H_0H);
+        txp = await util.promisify(authServer.signTx).call(authServer, {
+          txProposalId: tx.id,
+          signatures: signatures,
         });
       }
+      should.exist(txp.raw);
+      txp.status.should.equal('accepted');
 
-      helpers.createAndPublishTx(server, txOpts, TestData.copayers[0].privKey_1H_0).then(function(tx) {
-        sign(0, tx, (txp) => {
-          should.exist(txp.raw);
-          txp.status.should.equal('accepted');
+      const t = ChainService.getBitcoreTx(txp);
+      const vSize = x.vSize || t._estimateSize(); // use given vSize if available
+      // Check size and fee rate
+      const actualSize = txp.raw.length / 2;
+      const actualFeeRate = t.getFee() / (x.fromSegwit ? vSize : actualSize) * 1000;
+      console.log(`Wire Size:${actualSize} vSize: ${vSize} (Segwit: ${x.fromSegwit})  Fee: ${t.getFee()} ActualRate:${Math.round(actualFeeRate)} RequiredRate:${x.requiredFeeRate}`);
 
-          const t = ChainService.getBitcoreTx(txp);
-          const vSize = x.vSize || t._estimateSize(); // use given vSize if available
-          // Check size and fee rate
-          const actualSize = txp.raw.length / 2;
-          const actualFeeRate = t.getFee() / (x.fromSegwit ? vSize : actualSize) * 1000;
-          console.log(`Wire Size:${actualSize} vSize: ${vSize} (Segwit: ${x.fromSegwit})  Fee: ${t.getFee()} ActualRate:${Math.round(actualFeeRate)} RequiredRate:${x.requiredFeeRate}`);
+      // Fee should be more than min relay fee
+      t.getFee().should.be.gte(CWC.BitcoreLibDoge.Transaction.DUST_AMOUNT);
 
-          // Fee should be more than min relay fee
-          t.getFee().should.be.gte(CWC.BitcoreLibDoge.Transaction.DUST_AMOUNT);
-
-          if (t.getFee() > CWC.BitcoreLibDoge.Transaction.DUST_AMOUNT) {
-            // size should be above (or equal) the required FeeRate
-            actualFeeRate.should.not.be.below(x.requiredFeeRate);
-            actualFeeRate.should.be.below(x.requiredFeeRate * 1.5); // no more that 50% extra
-          }
-          return cb(actualFeeRate);
-        });
-      });
-    };
+      if (t.getFee() > CWC.BitcoreLibDoge.Transaction.DUST_AMOUNT) {
+        // size should be above (or equal) the required FeeRate
+        actualFeeRate.should.not.be.below(x.requiredFeeRate);
+        actualFeeRate.should.be.below(x.requiredFeeRate * 1.5); // no more that 50% extra
+      }
+      return actualFeeRate;
+    }
 
     for (let i = 0; i < cases.length; i++) {
       const x = cases[i];
@@ -7363,7 +8485,7 @@ describe('Wallet service', function() {
           Object.assign(txOpts, { feePerKb: x.requiredFeeRate });
         }
 
-        const fee1 = await new Promise<number>(r => checkTx(txOpts, x, r));
+        const fee1 = await checkTx(txOpts, x);
         should.exist(fee1);
 
         // CASE 8
@@ -7374,7 +8496,7 @@ describe('Wallet service', function() {
           ({ server, wallet } = await helpers.createAndJoinWallet(x.m, x.n, { useNativeSegwit: x.fromSegwit }));
           await helpers.stubUtxos(server, wallet, x.utxos);
           txOpts.payProUrl = null;
-          const fee2 = await new Promise<number>(r => checkTx(txOpts, x, r));
+          const fee2 = await checkTx(txOpts, x);
           console.log(`## Fee PayPro: ${fee1} vs ${fee2}`);
           fee1.should.be.above(fee2);
         }
@@ -7838,6 +8960,66 @@ describe('Wallet service', function() {
       txp.nonce.should.equal('5');
     });
 
+    describe('republishing a txp with mutable tx data', function() {
+      let txp, publishOpts;
+
+      beforeEach(async function() {
+        txp = await util.promisify(server.createTx).call(server, {
+          outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
+          feePerKb: 123e2,
+          from: fromAddr,
+          deferNonce: true
+        });
+        publishOpts = helpers.getProposalSignatureOpts(txp, TestData.copayers[0].privKey_1H_0);
+        await util.promisify(server.publishTx).call(server, publishOpts);
+      });
+
+      const setStatus = async status => {
+        const stored = await util.promisify(server.storage.fetchTx).call(server.storage, wallet.id, txp.id);
+        stored.status = status;
+        await util.promisify(server.storage.storeTx).call(server.storage, wallet.id, stored);
+      };
+
+      const republishError = async () => {
+        try {
+          await util.promisify(server.publishTx).call(server, publishOpts);
+        } catch (err) {
+          return err;
+        }
+      };
+
+      it('should republish a pending txp', async function() {
+        should.not.exist(await republishError());
+        const stored = await util.promisify(server.storage.fetchTx).call(server.storage, wallet.id, txp.id);
+        stored.status.should.equal('pending');
+      });
+
+      it('should not republish a broadcasted txp back to pending', async function() {
+        await setStatus('broadcasted');
+        const err = await republishError();
+        should.exist(err);
+        err.code.should.equal('TX_ALREADY_BROADCASTED');
+        const stored = await util.promisify(server.storage.fetchTx).call(server.storage, wallet.id, txp.id);
+        stored.status.should.equal('broadcasted');
+      });
+
+      it('should not republish an accepted txp back to pending', async function() {
+        await setStatus('accepted');
+        const err = await republishError();
+        should.exist(err);
+        err.code.should.equal('TX_NOT_PENDING');
+        const stored = await util.promisify(server.storage.fetchTx).call(server.storage, wallet.id, txp.id);
+        stored.status.should.equal('accepted');
+      });
+
+      it('should not republish a rejected txp back to pending', async function() {
+        await setStatus('rejected');
+        const err = await republishError();
+        should.exist(err);
+        err.code.should.equal('TX_NOT_PENDING');
+      });
+    });
+
     it('should publish a deferred-nonce txp and save prePublishRaw', async function() {
       const txOpts = {
         outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
@@ -8115,6 +9297,144 @@ describe('Wallet service', function() {
       assignedNonces.should.deep.equal([10, 11, 12]);
     });
 
+    async function prepareSignAndBroadcast(txp) {
+      const withNonce = await util.promisify(server.prepareTx).call(server, { txProposalId: txp.id });
+      const fetched = await util.promisify(server.getTx).call(server, { txProposalId: txp.id });
+      const signatures = helpers.clientSign(fetched, TestData.copayers[0].xPrivKey_44H_0H_0H);
+      const signed = await util.promisify(server.signTx).call(server, { txProposalId: txp.id, signatures });
+      helpers.stubBroadcast(signed.txid);
+      const broadcasted = await util.promisify(server.broadcastTx).call(server, { txProposalId: txp.id });
+      broadcasted.status.should.equal('broadcasted');
+      return withNonce;
+    }
+
+    it('should not reuse the nonce of a broadcasted-but-unmined txp', async function() {
+      // Chain count stays at 10 for the whole test: txp1 is broadcast but never mined
+      blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '10');
+
+      const txp1 = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: ETH_ADDR, amount: 1000 }],
+        feePerKb: 123e2,
+        from: fromAddr,
+        deferNonce: true
+      }, TestData.copayers[0].privKey_1H_0);
+      const prepared1 = await prepareSignAndBroadcast(txp1);
+      prepared1.nonce.should.equal(10);
+
+      const txp2 = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: ETH_ADDR, amount: 2000 }],
+        feePerKb: 123e2,
+        from: fromAddr,
+        deferNonce: true
+      }, TestData.copayers[0].privKey_1H_0);
+      const prepared2 = await util.promisify(server.prepareTx).call(server, { txProposalId: txp2.id });
+      prepared2.nonce.should.equal(11);
+    });
+
+    it('should assign sequential nonces when each txp is broadcast before the next is prepared', async function() {
+      // Bulk payout flow: full prepare -> sign -> broadcast per txp, no block mined in between
+      blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '10');
+
+      const assignedNonces = [];
+      for (let i = 0; i < 3; i++) {
+        const txp = await helpers.createAndPublishTx(server, {
+          outputs: [{ toAddress: ETH_ADDR, amount: 1000 * (i + 1) }],
+          feePerKb: 123e2,
+          from: fromAddr,
+          deferNonce: true
+        }, TestData.copayers[0].privKey_1H_0);
+        const prepared = await prepareSignAndBroadcast(txp);
+        assignedNonces.push(prepared.nonce);
+      }
+
+      assignedNonces.should.deep.equal([10, 11, 12]);
+    });
+
+    it('should not skip nonces of broadcasted txps already counted by the chain', async function() {
+      blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '10');
+
+      const txp1 = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: ETH_ADDR, amount: 1000 }],
+        feePerKb: 123e2,
+        from: fromAddr,
+        deferNonce: true
+      }, TestData.copayers[0].privKey_1H_0);
+      const prepared1 = await prepareSignAndBroadcast(txp1);
+      prepared1.nonce.should.equal(10);
+
+      // txp1 mines: chain count advances past its nonce
+      blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '11');
+
+      const txp2 = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: ETH_ADDR, amount: 2000 }],
+        feePerKb: 123e2,
+        from: fromAddr,
+        deferNonce: true
+      }, TestData.copayers[0].privKey_1H_0);
+      const prepared2 = await util.promisify(server.prepareTx).call(server, { txProposalId: txp2.id });
+      prepared2.nonce.should.equal(11);
+    });
+
+    it('should reject signing a deferred txp whose nonce collides with a broadcasted-but-unmined txp', async function() {
+      blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '10');
+
+      const txp1 = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: ETH_ADDR, amount: 1000 }],
+        feePerKb: 123e2,
+        from: fromAddr,
+        deferNonce: true
+      }, TestData.copayers[0].privKey_1H_0);
+      const prepared1 = await prepareSignAndBroadcast(txp1);
+      prepared1.nonce.should.equal(10);
+
+      const txp2 = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: ETH_ADDR, amount: 2000 }],
+        feePerKb: 123e2,
+        from: fromAddr,
+        deferNonce: true
+      }, TestData.copayers[0].privKey_1H_0);
+      const prepared2 = await util.promisify(server.prepareTx).call(server, { txProposalId: txp2.id });
+      prepared2.nonce.should.equal(11);
+
+      // Client signs with a stale nonce override that duplicates txp1's in-flight nonce
+      const fetched = await util.promisify(server.getTx).call(server, { txProposalId: txp2.id });
+      const signatures = helpers.clientSign(fetched, TestData.copayers[0].xPrivKey_44H_0H_0H);
+      try {
+        await util.promisify(server.signTx).call(server, { txProposalId: txp2.id, signatures, nonce: 10 });
+        throw new Error('should have thrown');
+      } catch (err) {
+        err.should.be.instanceof(ClientError);
+        err.code.should.equal('TX_NONCE_CONFLICT');
+      }
+    });
+
+    it('should allow signing a non-deferred txp that reuses an in-flight nonce (speed-up/replacement)', async function() {
+      blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '10');
+
+      const txp1 = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: ETH_ADDR, amount: 1000 }],
+        feePerKb: 123e2,
+        from: fromAddr
+      }, TestData.copayers[0].privKey_1H_0);
+      txp1.nonce.should.equal('10');
+      const sigs1 = helpers.clientSign(txp1, TestData.copayers[0].xPrivKey_44H_0H_0H);
+      const signed1 = await util.promisify(server.signTx).call(server, { txProposalId: txp1.id, signatures: sigs1 });
+      helpers.stubBroadcast(signed1.txid);
+      await util.promisify(server.broadcastTx).call(server, { txProposalId: txp1.id });
+
+      // Replacement txp deliberately reuses nonce 10 (e.g. app speedupEth flow)
+      const txp2 = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: ETH_ADDR, amount: 1000 }],
+        feePerKb: 246e2,
+        from: fromAddr
+      }, TestData.copayers[0].privKey_1H_0);
+      txp2.nonce.should.equal('10');
+
+      const sigs2 = helpers.clientSign(txp2, TestData.copayers[0].xPrivKey_44H_0H_0H);
+      const signed2 = await util.promisify(server.signTx).call(server, { txProposalId: txp2.id, signatures: sigs2 });
+      signed2.status.should.equal('accepted');
+    });
+
     it('should return txp with nonce set (extensibility baseline)', async function() {
       const txp = await helpers.createAndPublishTx(server, {
         outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
@@ -8131,6 +9451,85 @@ describe('Wallet service', function() {
       result.nonce.should.be.a('number');
       result.nonce.should.equal(5);
       // future: result.gasPrice, result.maxFee would also be set here
+    });
+
+    describe('prePublishRaw binding (isPrePublishRawBound)', function() {
+      const ATTACKER_ADDR = '0x1111111111111111111111111111111111111111';
+
+      it('accepts prePublishRaw when only the mutable field (nonce) changed', async function() {
+        blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '42');
+        const created = await helpers.createAndPublishTx(server, {
+          outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
+          feePerKb: 123e2, from: fromAddr, deferNonce: true
+        }, TestData.copayers[0].privKey_1H_0);
+
+        // Server assigns the JIT nonce -> the stored tx now differs from prePublishRaw only in the nonce.
+        await util.promisify(server.prepareTx).call(server, { txProposalId: created.id });
+        const withNonce = await util.promisify(server.getTx).call(server, { txProposalId: created.id });
+        should.exist(withNonce.prePublishRaw);
+        withNonce.nonce.should.equal(42);
+
+        ChainService.isPrePublishRawBound(withNonce).should.equal(true);
+      });
+
+      it('rejects prePublishRaw when the destination was tampered', async function() {
+        const created = await helpers.createAndPublishTx(server, {
+          outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
+          feePerKb: 123e2, from: fromAddr, deferNonce: true
+        }, TestData.copayers[0].privKey_1H_0);
+
+        const txp = await util.promisify(server.getTx).call(server, { txProposalId: created.id });
+        should.exist(txp.prePublishRaw);
+        ChainService.isPrePublishRawBound(txp).should.equal(true); // bound before tampering
+        txp.outputs[0].toAddress = ATTACKER_ADDR; // swap payee, keep prePublishRaw + proposalSignature
+        ChainService.isPrePublishRawBound(txp).should.equal(false);
+      });
+
+      it('rejects a prePublishRaw that holds no usable raw tx', async function() {
+        const created = await helpers.createAndPublishTx(server, {
+          outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
+          feePerKb: 123e2, from: fromAddr, deferNonce: true
+        }, TestData.copayers[0].privKey_1H_0);
+
+        const txp = await util.promisify(server.getTx).call(server, { txProposalId: created.id });
+        const warn = sinon.spy(logger, 'warn');
+        try {
+          // an empty list is truthy, so it has to be refused up front rather than handed to the tx
+          // provider, which would fail the same check by throwing
+          for (const prePublishRaw of [[], [''], ['', '']]) {
+            txp.prePublishRaw = prePublishRaw;
+            ChainService.isPrePublishRawBound(txp).should.equal(false);
+          }
+          warn.called.should.equal(false);
+        } finally {
+          warn.restore();
+        }
+      });
+
+      it('rejects the publishTx fallback when the stored proposal was tampered', async function() {
+        blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '7');
+        const created = await util.promisify(server.createTx).call(server, {
+          outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
+          feePerKb: 123e2, from: fromAddr, deferNonce: true
+        });
+        const publishOpts = helpers.getProposalSignatureOpts(created, TestData.copayers[0].privKey_1H_0);
+        await util.promisify(server.publishTx).call(server, publishOpts);
+
+        // Assign the nonce so a re-publish must fall back to prePublishRaw...
+        await util.promisify(server.prepareTx).call(server, { txProposalId: created.id });
+        // ...then tamper the stored destination and replay the original (still-valid) proposalSignature.
+        const stored = await util.promisify(server.storage.fetchTx).call(server.storage, wallet.id, created.id);
+        should.exist(stored.prePublishRaw);
+        stored.outputs[0].toAddress = ATTACKER_ADDR;
+        await util.promisify(server.storage.storeTx).call(server.storage, wallet.id, stored);
+
+        let err;
+        try {
+          await util.promisify(server.publishTx).call(server, publishOpts);
+        } catch (e) { err = e; }
+        should.exist(err);
+        err.message.should.contain('Invalid proposal signature');
+      });
     });
   });
 
@@ -8222,6 +9621,20 @@ describe('Wallet service', function() {
         signatures
       });
       signed.status.should.equal('accepted');
+    });
+
+    it('rejects prePublishRaw binding when an XRP destination was tampered', async function() {
+      const ATTACKER_XRP = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+      const created = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: XRP_ADDR, amount: 8000 }],
+        feePerKb: 123e2, from: fromAddr, deferNonce: true
+      }, TestData.copayers[0].privKey_1H_0);
+
+      const txp = await util.promisify(server.getTx).call(server, { txProposalId: created.id });
+      should.exist(txp.prePublishRaw);
+      ChainService.isPrePublishRawBound(txp).should.equal(true); // untampered baseline
+      txp.outputs[0].toAddress = ATTACKER_XRP;
+      ChainService.isPrePublishRawBound(txp).should.equal(false);
     });
   });
 
@@ -8843,8 +10256,236 @@ describe('Wallet service', function() {
     });
     
     it.skip('should get accepted/rejected transaction proposal', function(done) { });
-    
+
     it.skip('should get broadcasted transaction proposal', function(done) { });
+  });
+
+  describe('#getTxByHash', function() {
+    let serverA: WalletService;
+    let walletA: Model.Wallet;
+    let serverB: WalletService;
+    let txp;
+
+    beforeEach(async function() {
+      ({ server: serverA, wallet: walletA } = await helpers.createAndJoinWallet(1, 1));
+      await helpers.stubUtxos(serverA, walletA, 1);
+      const txOpts = {
+        outputs: [{
+          toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',
+          amount: 0.5e8
+        }],
+        feePerKb: 100e2,
+        message: 'some message',
+      };
+      txp = await helpers.createAndPublishTx(serverA, txOpts, TestData.copayers[0].privKey_1H_0);
+      should.exist(txp);
+
+      const signatures = helpers.clientSign(txp, TestData.copayers[0].xPrivKey_44H_0H_0H);
+      txp = await util.promisify(serverA.signTx).call(serverA, {
+        txProposalId: txp.id,
+        signatures,
+      });
+      should.exist(txp.txid);
+
+      ({ server: serverB } = await helpers.createAndJoinWallet(1, 1, { offset: 1 }));
+    });
+
+    it('should not disclose another wallet\'s transaction proposal by hash', function(done) {
+      serverB.getTxByHash({
+        txid: txp.txid
+      }, function(err, res) {
+        should.exist(err);
+        should.not.exist(res);
+        err.should.be.instanceof(ClientError);
+        err.code.should.equal('TX_NOT_FOUND');
+        err.message.should.equal('Transaction proposal not found');
+        // Belt-and-suspenders: confirm the error itself carries none of
+        // wallet A's data (no walletId/creatorId/raw leaking via the error).
+        JSON.stringify(err).should.not.include(walletA.id);
+        done();
+      });
+    });
+
+    it('should get own transaction proposal by hash, unchanged from before the fix', function(done) {
+      serverA.editTxNote({
+        txid: txp.txid,
+        body: 'a note from wallet A'
+      }, function(err) {
+        should.not.exist(err);
+        serverA.getTxByHash({
+          txid: txp.txid
+        }, function(err, res) {
+          should.not.exist(err);
+          should.exist(res);
+          res.id.should.equal(txp.id);
+          res.walletId.should.equal(walletA.id);
+          res.txid.should.equal(txp.txid);
+          should.exist(res.raw);
+          should.exist(res.note);
+          res.note.body.should.equal('a note from wallet A');
+          done();
+        });
+      });
+    });
+
+    it('should return the identical not-found error for a foreign txid and an unknown txid', function(done) {
+      serverB.getTxByHash({
+        txid: txp.txid
+      }, function(errForeign, resForeign) {
+        should.exist(errForeign);
+        should.not.exist(resForeign);
+        serverB.getTxByHash({
+          txid: helpers.randomTXID()
+        }, function(errUnknown, resUnknown) {
+          should.exist(errUnknown);
+          should.not.exist(resUnknown);
+          errForeign.code.should.equal(errUnknown.code);
+          errForeign.message.should.equal(errUnknown.message);
+          errForeign.code.should.equal('TX_NOT_FOUND');
+          done();
+        });
+      });
+    });
+
+    it('should return a bad-request error when txid is missing', function(done) {
+      serverA.getTxByHash({}, function(err, res) {
+        should.exist(err);
+        should.not.exist(res);
+        err.should.be.instanceof(ClientError);
+        err.code.should.equal('BADREQUEST');
+        err.message.should.equal('Required argument: txid missing.');
+        done();
+      });
+    });
+  });
+
+  describe('GET /v1/txproposalsbyhash/:id/ (HTTP route)', function() {
+    // Exercises the real Express route (registerTransactionRoutes ->
+    // getServerWithAuth -> WalletService.getInstanceWithAuth), not just the
+    // service method, so route wiring, request-auth plumbing, and HTTP
+    // status/body serialization are covered, not only the underlying
+    // service logic already tested above. Only the cryptographic signature
+    // check is stubbed to return true
+    const testHost = 'http://127.0.0.1';
+    let testPort: number;
+    let httpServer;
+    let verifyStub;
+    let walletA: Model.Wallet;
+    let walletB: Model.Wallet;
+    let txp;
+
+    beforeEach(async function() {
+      httpServer = undefined;
+      verifyStub = undefined;
+
+      let serverA: WalletService;
+      let serverB: WalletService;
+      ({ server: serverA, wallet: walletA } = await helpers.createAndJoinWallet(1, 1));
+      await helpers.stubUtxos(serverA, walletA, 1);
+      const txOpts = {
+        outputs: [{
+          toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',
+          amount: 0.5e8
+        }],
+        feePerKb: 100e2,
+        message: 'some message',
+      };
+      txp = await helpers.createAndPublishTx(serverA, txOpts, TestData.copayers[0].privKey_1H_0);
+      const signatures = helpers.clientSign(txp, TestData.copayers[0].xPrivKey_44H_0H_0H);
+      txp = await util.promisify(serverA.signTx).call(serverA, {
+        txProposalId: txp.id,
+        signatures,
+      });
+      should.exist(txp.txid);
+
+      ({ server: serverB, wallet: walletB } = await helpers.createAndJoinWallet(1, 1, { offset: 1 }));
+
+      verifyStub = sinon.stub(WalletService.prototype, '_verifySignature').returns(true);
+
+      const app = new ExpressApp();
+      httpServer = new http.Server(app.app);
+      await util.promisify(app.start).call(app, {
+        storage: helpers.getStorage(),
+        blockchainExplorer: helpers.getBlockchainExplorer(),
+        request: sinon.stub(),
+        disableLogs: true,
+        basePath: config.basePath
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        httpServer.once('error', reject);
+        httpServer.listen(0, '127.0.0.1', () => {
+          httpServer.off('error', reject);
+          const address = httpServer.address();
+          if (!address || typeof address === 'string') {
+            return reject(new Error('HTTP test server did not bind to a TCP port'));
+          }
+          testPort = address.port;
+          resolve();
+        });
+      });
+    });
+
+    afterEach(function(done) {
+      if (verifyStub) {
+        verifyStub.restore();
+        verifyStub = undefined;
+      }
+      if (!httpServer?.listening) {
+        httpServer = undefined;
+        return done();
+      }
+      httpServer.close(err => {
+        httpServer = undefined;
+        done(err);
+      });
+    });
+
+    function getByHash(copayerId, txid, cb) {
+      request({
+        method: 'GET',
+        url: testHost + ':' + testPort + config.basePath + '/v1/txproposalsbyhash/' + txid + '/',
+        headers: {
+          'x-identity': copayerId,
+          'x-signature': 'stubbed'
+        },
+        json: true
+      }, (err, res, body) => cb(err, res, body));
+    }
+
+    it('foreign wallet gets HTTP 400 TX_NOT_FOUND with no owner data in the body', function(done) {
+      getByHash(walletB.copayers[0].id, txp.txid, (err, res, body) => {
+        should.not.exist(err);
+        res.statusCode.should.equal(400);
+        body.code.should.equal('TX_NOT_FOUND');
+        JSON.stringify(body).should.not.include(walletA.id);
+        done();
+      });
+    });
+
+    it('owner wallet gets HTTP 200 with the full proposal, unchanged', function(done) {
+      getByHash(walletA.copayers[0].id, txp.txid, (err, res, body) => {
+        should.not.exist(err);
+        res.statusCode.should.equal(200);
+        body.walletId.should.equal(walletA.id);
+        body.txid.should.equal(txp.txid);
+        should.exist(body.raw);
+        done();
+      });
+    });
+
+    it('foreign and unknown txids produce an identical HTTP 400 TX_NOT_FOUND body', function(done) {
+      getByHash(walletB.copayers[0].id, txp.txid, (err, resForeign, bodyForeign) => {
+        should.not.exist(err);
+        getByHash(walletB.copayers[0].id, helpers.randomTXID(), (err, resUnknown, bodyUnknown) => {
+          should.not.exist(err);
+          resForeign.statusCode.should.equal(resUnknown.statusCode);
+          bodyForeign.code.should.equal(bodyUnknown.code);
+          bodyForeign.code.should.equal('TX_NOT_FOUND');
+          done();
+        });
+      });
+    });
   });
 
   describe('#getTxs', function() {
@@ -10527,10 +12168,6 @@ describe('Wallet service', function() {
             simplex: {
               disabled: false,
               removed: false
-            },
-            wyre: {
-              disabled: false,
-              removed: false
             }
           },
           sellCrypto: {
@@ -10618,10 +12255,6 @@ describe('Wallet service', function() {
               removed: false
             },
             transak: {
-              disabled: false,
-              removed: false
-            },
-            wyre: {
               disabled: false,
               removed: false
             }

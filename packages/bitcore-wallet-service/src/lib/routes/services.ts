@@ -1,6 +1,9 @@
+import cors from 'cors';
 import express from 'express';
 import rp from 'request-promise-native';
+import config from '../../config';
 import { Common } from '../common';
+import { ClientError } from '../errors/clienterror';
 import type * as Types from '../../types/expressapp';
 import type { WalletService } from '../server';
 
@@ -11,6 +14,7 @@ interface RouteContext {
   getServerWithAuth: Types.GetServerWithAuthFn;
   setPublicCache: (res: express.Response, seconds: number) => void;
   returnError: Types.ReturnErrorFn;
+  transakOtpLimiter: express.Handler;
 }
 
 type RouteHandler = (server: WalletService) => Promise<any> | any;
@@ -63,7 +67,21 @@ function respondWithAuthServer(req, res, context: RouteContext, handler: RouteHa
 }
 
 export function registerServiceRoutes(router: express.Router, context: RouteContext) {
-  const { getServerWithAuth, setPublicCache, returnError } = context;
+  const { setPublicCache, transakOtpLimiter } = context;
+
+  const transakCorsOptions = {
+    origin: (origin, cb) => {
+      if (!origin) {
+        return cb(null, true);
+      }
+      const transakWhiteList = config.transak?.whitelist ?? [];
+      if (transakWhiteList.indexOf(origin) !== -1) {
+        cb(null, true);
+      } else {
+        cb(new Error('Not allowed by CORS'));
+      }
+    }
+  };
 
   router.get('/latest-version', async (req, res) => {
     setPublicCache(res, 10 * ONE_MINUTE);
@@ -109,13 +127,18 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
   });
 
   router.get('/v1/fiatrates/:code/', (req, res) => {
+    const { coin } = req.query;
+    if (coin !== undefined && typeof coin !== 'string') {
+      return context.returnError(new ClientError('Invalid coin'), res, req);
+    }
+
     setPublicCache(res, 5 * ONE_MINUTE);
     respondWithPublicServer(req, res, context, server =>
       callbackResult(resolve => {
         server.getFiatRate(
           {
             code: req.params['code'],
-            coin: req.query.coin || 'btc',
+            coin: coin || 'btc',
             ts: req.query.ts ? +req.query.ts : null
           },
           resolve
@@ -216,7 +239,7 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
   });
 
   router.post('/v1/service/banxa/getOrder', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
+    respondWithAuthServer(req, res, context, server => {
       return server.externalServices.banxa.banxaGetOrder(req);
     });
   });
@@ -258,7 +281,7 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
   });
 
   router.post('/v1/service/moonpay/transactionDetails', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
+    respondWithAuthServer(req, res, context, server => {
       return server.externalServices.moonpay.moonpayGetTransactionDetails(req);
     });
   });
@@ -276,7 +299,7 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
   });
 
   router.post('/v1/service/moonpay/accountDetails', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
+    respondWithAuthServer(req, res, context, server => {
       return server.externalServices.moonpay.moonpayGetAccountDetails(req);
     });
   });
@@ -348,7 +371,7 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
   });
 
   router.post('/v1/service/sardine/ordersDetails', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
+    respondWithAuthServer(req, res, context, server => {
       return server.externalServices.sardine.sardineGetOrdersDetails(req);
     });
   });
@@ -383,16 +406,45 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
     });
   });
 
-  router.get('/v1/service/simplex/events', (req, res) => {
-    getServerWithAuth(req, res, server => {
-      Promise.resolve()
-        .then(() => server.externalServices.simplex.simplexGetEvents({ env: req.query.env }))
-        .then(response => {
-          res.json(response);
-        })
-        .catch(err => {
-          returnError(err ?? 'unknown', res, req);
-        });
+  router.post('/v1/service/moonpaySwap/chainList', (req, res) => {
+    respondWithPublicServer(req, res, context, server => {
+      return server.externalServices.moonpaySwap.moonpaySwapGetChainList(req);
+    });
+  });
+
+  router.post('/v1/service/moonpaySwap/tokenList', (req, res) => {
+    respondWithPublicServer(req, res, context, server => {
+      return server.externalServices.moonpaySwap.moonpaySwapGetTokenList(req);
+    });
+  });
+
+  router.post('/v1/service/moonpaySwap/getPaths', (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.moonpaySwap.moonpaySwapGetPaths(req);
+    });
+  });
+
+  router.post('/v1/service/moonpaySwap/getQuote', (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.moonpaySwap.moonpaySwapGetQuote(req);
+    });
+  });
+
+  router.post('/v1/service/moonpaySwap/getAction', (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
+    });
+  });
+
+  router.post('/v1/service/moonpaySwap/getStatus', (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.moonpaySwap.moonpaySwapGetStatus(req, server.walletId);
+    });
+  });
+
+  router.post('/v1/service/moonpaySwap/registerTxs', (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.moonpaySwap.moonpaySwapRegisterTxs(req, server.walletId);
     });
   });
 
@@ -415,56 +467,134 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
   });
 
   router.post('/v1/service/thorswap/getSwapTx', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
+    respondWithAuthServer(req, res, context, server => {
       return server.externalServices.thorswap.thorswapGetSwapTx(req);
     });
   });
 
-  router.post('/v1/service/transak/getAccessToken', (req, res) => {
+  router.post('/v1/service/transak/getAccessToken', cors(transakCorsOptions), (req, res) => {
     respondWithAuthServer(req, res, context, server => {
       return server.externalServices.transak.transakGetAccessToken(req);
     });
   });
 
-  router.post('/v1/service/transak/cryptoCurrencies', (req, res) => {
+  router.post('/v1/service/transak/cryptoCurrencies', cors(transakCorsOptions), (req, res) => {
     respondWithPublicServer(req, res, context, server => {
       return server.externalServices.transak.transakGetCryptoCurrencies(req);
     });
   });
 
-  router.post('/v1/service/transak/fiatCurrencies', (req, res) => {
+  router.post('/v1/service/transak/fiatCurrencies', cors(transakCorsOptions), (req, res) => {
     respondWithPublicServer(req, res, context, server => {
       return server.externalServices.transak.transakGetFiatCurrencies(req);
     });
   });
 
-  router.post('/v1/service/transak/quote', (req, res) => {
+  router.post('/v1/service/transak/quote', cors(transakCorsOptions), (req, res) => {
     respondWithAuthServer(req, res, context, server => {
       return server.externalServices.transak.transakGetQuote(req);
     });
   });
 
-  router.post('/v1/service/transak/signedPaymentUrl', (req, res) => {
+  router.post('/v1/service/transak/signedPaymentUrl', cors(transakCorsOptions), (req, res) => {
     respondWithAuthServer(req, res, context, server => {
       return server.externalServices.transak.transakGetSignedPaymentUrl(req);
     });
   });
 
-  router.post('/v1/service/transak/orderDetails', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
-      return server.externalServices.transak.transakGetOrderDetails(req);
+  router.post('/v1/service/transak/orderDetails', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakGetOrderDetails(req, server.walletId);
     });
   });
 
-  router.post('/v1/service/wyre/walletOrderQuotation', (req, res) => {
+  router.post('/v1/service/transak/headless/sendOtp', cors(transakCorsOptions), transakOtpLimiter, (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.externalServices.wyre.wyreWalletOrderQuotation(req);
+      return server.externalServices.transak.transakHeadlessSendOtp(req);
     });
   });
 
-  router.post('/v1/service/wyre/walletOrderReservation', (req, res) => {
+  router.post('/v1/service/transak/headless/verifyOtp', cors(transakCorsOptions), transakOtpLimiter, (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.externalServices.wyre.wyreWalletOrderReservation(req);
+      return server.externalServices.transak.transakHeadlessVerifyOtp(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/refreshToken', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessRefreshToken(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/logout', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessLogout(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/userDetails', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessGetUserDetails(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/quote', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessGetQuote(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/kycRequirement', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessGetKycRequirement(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/userLimits', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessGetUserLimits(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/activeOrders', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessGetActiveOrders(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/cancelOrder', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessCancelOrder(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/savedCards', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessGetSavedCards(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/transactionSession', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessCreateTransactionSession(req, server.walletId);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/kycSession', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessCreateKycSession(req);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/order', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessCreateOrder(req, server.walletId);
+    });
+  });
+
+  router.post('/v1/service/transak/headless/orderDetails', cors(transakCorsOptions), (req, res) => {
+    respondWithAuthServer(req, res, context, server => {
+      return server.externalServices.transak.transakHeadlessGetOrderDetails(req);
     });
   });
 
@@ -493,13 +623,13 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
   });
 
   router.post('/v1/service/changelly/getTransactions', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
+    respondWithAuthServer(req, res, context, server => {
       return server.externalServices.changelly.changellyGetTransactions(req);
     });
   });
 
   router.post('/v1/service/changelly/getStatus', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
+    respondWithAuthServer(req, res, context, server => {
       return server.externalServices.changelly.changellyGetStatus(req);
     });
   });

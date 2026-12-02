@@ -75,7 +75,7 @@ export interface IWallet {
   getTokenByName(args: { token: string }): Promise<ITokenObj>;
   getTokenFromChain(args: { address: string }): Promise<ITokenObj>;
   getNativeCurrency(fallback?: boolean): Promise<ITokenObj | null>;
-  getPasswordWithRetry(): Promise<string>;
+  getWalletPassword(): Promise<string>;
   signTxp(args: { txp: Txp }): Promise<Array<string>>;
   signAndBroadcastTxp(args: { txp: Txp }): Promise<Txp>;
   signMessage(args: {
@@ -85,6 +85,7 @@ export interface IWallet {
   }): Promise<CWCTypes.Message.ISignedMessage>;
   getXPrivKey(password?: string): Promise<string>;
   getXPubKey(): string;
+  getScheme(): { m: number; n: number };
   isMultiSig(): boolean;
   isTss(): boolean;
   getMinSigners(): number;
@@ -96,6 +97,8 @@ export interface IWallet {
   isTokenChain(): boolean;
   isReadOnly(): boolean;
   getAccountFlags(): Promise<xrpl.AccountInfoAccountFlags>;
+  updatePassword(currentPassword: string, newPassword: string): Promise<void>;
+  createSiblingWallet(args: { walletName: string; chain: string; network: Network }): Promise<IWallet>;
 }
 
 export interface ITokenObj {

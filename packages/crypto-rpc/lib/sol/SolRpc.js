@@ -3,13 +3,18 @@ import { SolKit, SolanaProgram } from '@bitpay-labs/crypto-wallet-core';
 import { pipe } from '@solana/functional';
 import bs58 from 'bs58';
 import { SOL_ERROR_MESSAGES } from './error_messages.js';
-import { parseInstructions } from './transaction-parser.js';
+import { createSolanaHttpTransport } from './http-transport.js';
+import { addressesByLookupTableAddress } from './lookup-tables.js';
+import { parseInstructions, parseJsonParsedInstructions } from './transaction-parser.js';
 
 const {
   ComputeBudget: SolComputeBudget,
   System: SolSystem,
   Token: SolToken
 } = SolanaProgram;
+
+const transactionDecoder = SolKit.getTransactionDecoder();
+const compiledTransactionMessageDecoder = SolKit.getCompiledTransactionMessageDecoder();
 
 export class SolRpc {
   /**
@@ -19,10 +24,15 @@ export class SolRpc {
    * @param {string} config.protocol - The network protocol (e.g., 'http', 'https', 'wss'). - remove on review agreement
    * @param {string} config.host - The host URL or IP address.
    * @param {number} [config.port] - The port number
+   * @param {Function} [config.fetch] - fetch implementation for HTTP RPC requests (defaults to node-fetch)
+   * @param {number} [config.timeout] - HTTP RPC request timeout in ms (defaults to 300000, 0 disables)
    * @param {number} [config.wsPort] - The WS port number
+   * @param {boolean|string} [config.includeInnerInstructions] - Default for getTransaction's includeInnerInstructions.
+   *   Only true or 'true' enable it; anything else (including 'false' or unset) is false.
    */
   constructor(config) {
     this.config = config;
+    this.includeInnerInstructions = [true, 'true'].includes(config.includeInnerInstructions);
     let { rpcPort } = this.config;
     const { protocol, host, port, wsPort: rpcSubscriptionsPort } = this.config;
     rpcPort = rpcPort || port;
@@ -39,7 +49,11 @@ export class SolRpc {
   }
 
   initRpcConnection() {
-    return SolKit.createSolanaRpc(this.rpcUrl);
+    // node-fetch instead of native fetch: Node 24's fetch leaks sockets under sustained RPC load
+    return SolKit.createSolanaRpcFromTransport(createSolanaHttpTransport(this.rpcUrl, {
+      fetch: this.config.fetch,
+      timeout: this.config.timeout
+    }));
   }
 
   initRpcSubscriptions() {
@@ -456,8 +470,10 @@ export class SolRpc {
    * 
    * @param {Object} params - Parameters for retrieving the transaction.
    * @param {string} params.txid - The transaction ID of the transaction to retrieve.
+   * @param {boolean} [params.includeInnerInstructions] - Also return innerInstructions, which costs a second (jsonParsed)
+   *   fetch for a tx that has any. Defaults to the client's includeInnerInstructions config, which defaults to false.
    */
-  async getTransaction({ txid }) {
+  async getTransaction({ txid, includeInnerInstructions = this.includeInnerInstructions }) {
     if (!txid || !this.isBase58(txid)) {
       return null;
     }
@@ -470,15 +486,34 @@ export class SolRpc {
     const serializedTransaction = transaction[0];
     const base64Encoder = SolKit.getBase64Encoder();
     const transactionBytes = base64Encoder.encode(serializedTransaction);
-    const decodeRawTransactionParams = { rawTx: transactionBytes };
 
-    const { lookupTablesUsed, ...parsedTransaction } = await this.decodeRawTransaction(decodeRawTransactionParams);
+    // The response has the tx's slot and the accounts it loaded from lookup tables, so decoding doesn't fetch them again
+    const {
+      decoded: { lookupTablesUsed, ...parsedTransaction },
+      accountsLoaded
+    } = await this.#decodeTransaction({ rawTx: transactionBytes, slot, loadedAddresses: meta?.loadedAddresses });
     parsedTransaction.blockTime = Number(blockTime);
     parsedTransaction.slot = Number(slot);
 
-    if (lookupTablesUsed) {
-      const parsedTx = await this.rpc.getTransaction(SolKit.signature(txid), { ...this._versionedConfig, encoding: 'jsonParsed' }).send();
+    // Only the jsonParsed encoding parses inner instructions (instructions run by another program), and it's also where
+    // a lookup-table tx's accounts come from when loadedAddresses couldn't be used, so fetch it at most once for both.
+    // Inner instructions are opt-in so callers that don't read them (bitcore-node) don't pay for the second fetch.
+    const hasInnerInstructions = Array.isArray(meta?.innerInstructions) && meta.innerInstructions.length > 0;
+    const needsInnerInstructions = includeInnerInstructions && hasInnerInstructions;
+    const needsLookupTableAccounts = lookupTablesUsed && !accountsLoaded;
+    const parsedTx = (needsInnerInstructions || needsLookupTableAccounts)
+      ? await this.rpc.getTransaction(SolKit.signature(txid), { ...this._versionedConfig, encoding: 'jsonParsed' }).send()
+      : null;
+    if (needsInnerInstructions && parsedTx?.meta?.innerInstructions?.length !== meta.innerInstructions.length) {
+      // The jsonParsed response is missing or disagrees with the base64 one on inner instructions. Returning what it
+      // has would read as fewer or no inner instructions and hide transfers made through another program
+      throw new Error(SOL_ERROR_MESSAGES.INNER_INSTRUCTIONS_UNAVAILABLE);
+    }
+    if (includeInnerInstructions) {
+      parsedTransaction.innerInstructions = this.#parseInnerInstructions(parsedTx?.meta?.innerInstructions);
+    }
 
+    if (needsLookupTableAccounts) {
       return {
         ...parsedTransaction,
         meta: parsedTx.meta,
@@ -489,6 +524,45 @@ export class SolRpc {
     return {
       ...parsedTransaction,
       meta
+    };
+  }
+
+  #parseInnerInstructions(jsonParsedInnerInstructions) {
+    const parsedInnerInstructions = {};
+    if (!Array.isArray(jsonParsedInnerInstructions) || jsonParsedInnerInstructions.length === 0) {
+      return parsedInnerInstructions;
+    }
+
+    for (const innerInstructionGroup of jsonParsedInnerInstructions) {
+      const parsedInstructionGroup = parseJsonParsedInstructions(innerInstructionGroup.instructions ?? []);
+      for (const [instructionKey, values] of Object.entries(parsedInstructionGroup)) {
+        if (!parsedInnerInstructions[instructionKey]) {
+          parsedInnerInstructions[instructionKey] = [];
+        }
+
+        for (const value of values) {
+          parsedInnerInstructions[instructionKey].push(this.#addInnerInstructionContext({
+            value,
+            topLevelInstructionIndex: innerInstructionGroup.index
+          }));
+        }
+      }
+    }
+
+    return parsedInnerInstructions;
+  }
+
+  #addInnerInstructionContext({ value, topLevelInstructionIndex }) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return {
+        topLevelInstructionIndex,
+        ...value
+      };
+    }
+
+    return {
+      topLevelInstructionIndex,
+      value
     };
   }
 
@@ -598,20 +672,37 @@ export class SolRpc {
    * // NOTE! decodeRawTransaction does not include transaction meta - it is available in getTransaction though, which wraps this method
    */
   async decodeRawTransaction({ rawTx }) {
+    const { decoded } = await this.#decodeTransaction({ rawTx });
+    return decoded;
+  }
+
+  /**
+   * @param {Object} params
+   * @param {Uint8Array|string} params.rawTx
+   * @param {bigint} [params.slot] - The tx's slot, if known
+   * @param {{ writable: string[], readonly: string[] }} [params.loadedAddresses] - The accounts the tx loaded from lookup tables, from its meta
+   * @returns {Promise<{ decoded: Object, accountsLoaded: boolean }>} accountsLoaded is true when the lookup-table accounts came from loadedAddresses
+   */
+  async #decodeTransaction({ rawTx, slot, loadedAddresses }) {
     if (typeof rawTx === 'string') {
       rawTx = Buffer.from(rawTx, 'base64');
     }
 
-    const transactionDecoder = SolKit.getTransactionDecoder();
     const decodedTransaction = transactionDecoder.decode(rawTx);
-
-    const compiledTransactionMessageDecoder = SolKit.getCompiledTransactionMessageDecoder();
     const compiledTransactionMessage = compiledTransactionMessageDecoder.decode(decodedTransaction.messageBytes);
     const decompileTransactionMessageConfig = {};
 
     let decompiledTransactionMessage;
+    let accountKeys = compiledTransactionMessage.staticAccounts;
     const lookupTablesUsed = 'addressTableLookups' in compiledTransactionMessage && compiledTransactionMessage.addressTableLookups !== undefined;
-    if (lookupTablesUsed) {
+    const loadedTables = lookupTablesUsed && loadedAddresses
+      ? addressesByLookupTableAddress(compiledTransactionMessage.addressTableLookups, loadedAddresses)
+      : null;
+    if (loadedTables) {
+      decompileTransactionMessageConfig.addressesByLookupTableAddress = loadedTables;
+      decompiledTransactionMessage = SolKit.decompileTransactionMessage(compiledTransactionMessage, decompileTransactionMessageConfig);
+      accountKeys = [...accountKeys, ...loadedAddresses.writable, ...loadedAddresses.readonly];
+    } else if (lookupTablesUsed) {
       try {
         decompiledTransactionMessage = await SolKit.decompileTransactionMessageFetchingLookupTables(compiledTransactionMessage, this.rpc);
       } catch (err) {
@@ -642,7 +733,7 @@ export class SolRpc {
 
     let status, confirmations;
     try {
-      const { status: retrievedStatus, confirmations: retrievedConfirmations } = await this.#getStatusAndConfirmations({ txid });
+      const { status: retrievedStatus, confirmations: retrievedConfirmations } = await this.#getStatusAndConfirmations({ txid, slot });
       status = retrievedStatus;
       confirmations = retrievedConfirmations;
     } catch {
@@ -663,7 +754,10 @@ export class SolRpc {
       output.lifetimeConstraint = { ...lifetimeConstraint };
     }
 
-    return { ...output, accountKeys: compiledTransactionMessage.staticAccounts, lookupTablesUsed };
+    return {
+      decoded: { ...output, accountKeys, lookupTablesUsed },
+      accountsLoaded: !!loadedTables
+    };
   }
 
   /**
@@ -747,16 +841,17 @@ export class SolRpc {
    * 
    * @param {Object} params - The parameters for the function.
    * @param {string} params.txid - The transaction ID to get confirmations for.
+   * @param {bigint} [params.slot] - The tx's slot, if known; used when the status has none
    */
-  async #getStatusAndConfirmations({ txid }) {
+  async #getStatusAndConfirmations({ txid, slot }) {
     if (!this.isBase58(txid)) {
       throw new Error('Invalid txid');
     }
 
-    const status = await this.#getSignatureStatusWithRetry({ txid });
+    const status = await this.#getSignatureStatus({ txid });
     let confirmations = Number(status.confirmations);
     if (!confirmations) {
-      confirmations = await this.getConfirmations({ txid }) || 0;
+      confirmations = await this.#getConfirmationsFromTip({ txid, slot: status.slot ?? slot }) || 0;
     }
 
     return {
@@ -777,14 +872,24 @@ export class SolRpc {
       throw new Error('Invalid txid');
     }
 
-    const status = await this.#getSignatureStatusWithRetry({ txid });
+    const status = await this.#getSignatureStatus({ txid });
     if (status?.confirmations) {
       return Number(status.confirmations);
     }
+    return this.#getConfirmationsFromTip({ txid, slot: status?.slot });
+  }
 
+  /**
+   * Counts confirmations as the confirmed tip minus the tx's slot, fetching the tx when its slot isn't known.
+   * @param {Object} params
+   * @param {string} params.txid
+   * @param {bigint} [params.slot]
+   * @returns {Promise<number|null>} null if the tx isn't found
+   */
+  async #getConfirmationsFromTip({ txid, slot }) {
     const latestSlot = await this.rpc.getSlot({ commitment: 'confirmed' }).send();
-    if (status?.slot) {
-      return Number(latestSlot - status.slot);
+    if (slot) {
+      return Number(latestSlot - slot);
     }
 
     const tx = await this.rpc.getTransaction(SolKit.signature(txid), this._versionedConfig).send();
@@ -903,25 +1008,17 @@ export class SolRpc {
   }
 
   /**
-   * 
+   * The validator checks its recent status cache first and searches the ledger only for a tx that isn't there.
    * @param {string} args.txid 
-   * @returns 
+   * @returns {Promise<Object|null>} null if the tx isn't found
    */
-  async #getSignatureStatusWithRetry({ txid }) {
+  async #getSignatureStatus({ txid }) {
     if (!this.isBase58(txid)) {
       throw new Error('Invalid txid');
     }
 
-    const { value } = await this.rpc.getSignatureStatuses([SolKit.signature(txid)]).send();
-    let statuses = value;
-    if (value.length === 0 || !value[0]) {
-      const { value } = await this.rpc.getSignatureStatuses([SolKit.signature(txid)], { searchTransactionHistory: true }).send();
-      if (value.length === 0 || !value[0]) {
-        return null;
-      }
-      statuses = value;
-    }
-    return statuses[0];
+    const { value } = await this.rpc.getSignatureStatuses([SolKit.signature(txid)], { searchTransactionHistory: true }).send();
+    return value[0] || null;
   }
 
   /**
@@ -963,28 +1060,29 @@ export class SolRpc {
    * @returns 
    */
   async getAccountInfo({ address, maxDepth }) {
-    try {
-      const accountInfoResponse = await this.rpc.getAccountInfo(address).send();
+    // Only account metadata is read from this response; dataSlice: { length: 0 } tells the RPC to omit
+    // the account data payload itself. Without it, base64 (unlike base58) has no size limit, so a large
+    // account's entire data would be sent over the wire on every call for no reason.
+    const accountInfoResponse = await this.rpc
+      .getAccountInfo(address, { encoding: 'base64', dataSlice: { offset: 0, length: 0 } })
+      .send();
 
-      const lamports = accountInfoResponse.value ? Number(accountInfoResponse.value.lamports) : 0;
-      let effectiveMaxDepth;
-      if (maxDepth === -1) {
-        effectiveMaxDepth = Infinity;
-      } else if (typeof maxDepth === 'number' && maxDepth >= 1) {
-        effectiveMaxDepth = maxDepth;
-      } else {
-        effectiveMaxDepth = 0;
-      }
-      const atas = await this.getTokenAccountsByOwner({ address, skipExistenceCheck: true, maxDepth: effectiveMaxDepth });
-      return { lamports, atas };
-    } catch (err) {
-      const errMsg = err.message.toLowerCase();
-      if (SolKit.isSolanaError(err) && errMsg.includes('json-rpc') && errMsg.includes('should be less than 128 bytes')) {
-        // This message can occur when getAccountInfo is called with an SPL address instead of a SOL address
-        throw new Error(SOL_ERROR_MESSAGES.ATA_ADD_SENT_INSTEAD_OF_SOL_ADD);
-      }
-      throw err;
+    const lamports = accountInfoResponse.value ? Number(accountInfoResponse.value.lamports) : 0;
+    let effectiveMaxDepth;
+    if (maxDepth === -1) {
+      effectiveMaxDepth = Infinity;
+    } else if (typeof maxDepth === 'number' && maxDepth >= 1) {
+      effectiveMaxDepth = maxDepth;
+    } else {
+      effectiveMaxDepth = 0;
     }
+    const atas = await this.getTokenAccountsByOwner({ address, skipExistenceCheck: true, maxDepth: effectiveMaxDepth });
+    return { 
+      lamports,
+      atas,
+      owner: accountInfoResponse.value?.owner,
+      space: accountInfoResponse.value ? Number(accountInfoResponse.value.space) : undefined
+    };
   }
 
   /**
@@ -998,7 +1096,9 @@ export class SolRpc {
   async getTokenAccountsByOwner({ address, skipExistenceCheck = false, maxDepth = 0 }) {
     // Only explicit skipExistenceCheck: true should bypass
     if (skipExistenceCheck !== true) {
-      const accountInfoResponse = await this.rpc.getAccountInfo(address).send();
+      // This is only an existence check - dataSlice: { length: 0 } keeps the account data payload out
+      // of the response, same reasoning as the getAccountInfo call above.
+      const accountInfoResponse = await this.rpc.getAccountInfo(address, { encoding: 'base64', dataSlice: { offset: 0, length: 0 } }).send();
       if (!accountInfoResponse.value) {
         throw new Error(SOL_ERROR_MESSAGES.SOL_ACCT_NOT_FOUND);
       }

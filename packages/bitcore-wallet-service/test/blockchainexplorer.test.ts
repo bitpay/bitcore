@@ -39,6 +39,41 @@ describe('BlockChain explorer', function() {
       exp2.should.respondTo('initSocket');
       exp2.should.respondTo('register');
       exp2.should.respondTo('addAddresses');
+
+      for (const [network, apiNetwork] of [['livenet', 'mainnet'], ['testnet', 'testnet']]) {
+        const opts = { coin: 'arc', network };
+        BlockChainExplorer(opts).baseUrl.should.equal(`https://api-eth.bitcore.io/api/ARC/${apiNetwork}`);
+        BlockChainExplorer({ ...opts, url: 'http://localhost:3000' })
+          .baseUrl.should.equal(`http://localhost:3000/api/ARC/${apiNetwork}`);
+      }
+    });
+    it('should use the default url for the chain and network', function() {
+      BlockChainExplorer({ chain: 'eth', network: 'sepolia' }).baseUrl.should.equal('https://api-eth.bitcore.io/api/ETH/sepolia');
+      BlockChainExplorer({ chain: 'BTC', network: 'livenet' }).baseUrl.should.equal('https://api.bitcore.io/api/BTC/mainnet');
+    });
+    it('should prefer opts.url over the default url', function() {
+      BlockChainExplorer({ chain: 'eth', network: 'sepolia', url: 'http://localhost:3000' })
+        .baseUrl.should.equal('http://localhost:3000/api/ETH/sepolia');
+    });
+    it('should fail on a network with no default url', function() {
+      (() => BlockChainExplorer({ chain: 'eth', network: 'nonet' })).should.throw('No url found for provider: v8:eth:nonet');
+      (() => BlockChainExplorer({ chain: 'nochain', network: 'livenet' })).should.throw('No url found for provider: v8:nochain:livenet');
+    });
+    it('should fail on a provider it does not support even with a url', function() {
+      (() => BlockChainExplorer({ provider: 'dummy', chain: 'btc', network: 'livenet', url: 'http://localhost:3000' }))
+        .should.throw('Provider not supported: dummy');
+    });
+    it('should not take a url from names inherited from Object.prototype', function() {
+      for (const network of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+        (() => BlockChainExplorer({ chain: 'eth', network })).should.throw(`No url found for provider: v8:eth:${network}`);
+      }
+      (() => BlockChainExplorer({ chain: '__proto__', network: 'toString' })).should.throw('No url found for provider: v8:__proto__:toString');
+      (() => BlockChainExplorer({ provider: '__proto__', chain: 'constructor', network: 'name' })).should.throw('No url found for provider: __proto__:constructor:name');
+    });
+    it('should default the bch address format to cashaddr on the given opts', function() {
+      const opts: any = { chain: 'bch', network: 'livenet' };
+      BlockChainExplorer(opts);
+      opts.addressFormat.should.equal('cashaddr');
     });
     it('should fail on unsupported provider', function() {
       try {

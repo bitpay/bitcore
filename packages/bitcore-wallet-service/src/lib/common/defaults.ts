@@ -19,6 +19,9 @@ export const Defaults = {
   // TODO: should allow different gap sizes for external/internal chains
   SCAN_ADDRESS_GAP: 30,
 
+  // Lookback window (in seconds) for scanning broadcasted txps during nonce assignment
+  BROADCASTED_NONCE_SCAN_WINDOW: 24 * 3600,
+
   FEE_LEVELS: {
     btc: [
       {
@@ -191,6 +194,34 @@ export const Defaults = {
         defaultValue: 2000000000
       }
     ],
+    // Fallbacks must meet Arc's testnet gas-price floor. Live estimates still take precedence.
+    arc: [
+      {
+        name: 'urgent',
+        nbBlocks: 1,
+        defaultValue: 20000000000
+      },
+      {
+        name: 'priority',
+        nbBlocks: 2,
+        defaultValue: 20000000000
+      },
+      {
+        name: 'normal',
+        nbBlocks: 3,
+        defaultValue: 20000000000
+      },
+      {
+        name: 'economy',
+        nbBlocks: 4,
+        defaultValue: 20000000000
+      },
+      {
+        name: 'superEconomy',
+        nbBlocks: 4,
+        defaultValue: 20000000000
+      }
+    ],
     xrp: [
       {
         name: 'normal',
@@ -319,6 +350,12 @@ export const Defaults = {
 
       max: 10, // start blocking after 200 request
       message: 'Too many request'
+    },
+    transakOtp: {
+      windowMs: 10 * 60 * 1000,
+      delayMs: 0,
+      max: 10,
+      message: 'Too many Transak verification requests, please try again later'
     }
 
     // otherPosts: {
@@ -359,6 +396,7 @@ export const Defaults = {
     arb: 1000000000000, // 50 Gwei,
     base: 1000000000000, // 50 Gwei,
     op: 1000000000000, // 50 Gwei,
+    arc: 1000000000000,
     xrp: 1000000000000,
     doge: 100000000 * 100,
     ltc: 10000 * 1000, // 10k sat/b
@@ -373,6 +411,7 @@ export const Defaults = {
     arb: 0,
     base: 0,
     op: 0,
+    arc: 0,
     xrp: 0,
     doge: 0,
     ltc: 0,
@@ -387,6 +426,7 @@ export const Defaults = {
     arb: 1 * 1e18, // 1 eth
     base: 1 * 1e18, // 1 eth
     op: 1 * 1e18, // 1 eth
+    arc: 1 * 1e18, // 1 USDC
     xrp: 1 * 1e6, // 1 xrp
     doge: 400 * 1e8,
     ltc: 0.05 * 1e8
@@ -411,6 +451,12 @@ export const Defaults = {
 
   SOL_BASE_FEE: 5000,
 
+  // SOL prioritization fee: CWC raises any priority fee to at least this many micro-lamports per compute unit
+  SOL_MIN_PRIORITY_FEE: 1000,
+  // Compute unit limit the runtime reserves per instruction when no limit is set, and the per-tx maximum
+  SOL_COMPUTE_UNITS_PER_INSTRUCTION: 200000,
+  SOL_MAX_COMPUTE_UNITS: 1400000,
+
   // Time to get the latest push notification subscriptions. In ms.
   PUSH_NOTIFICATION_SUBS_TIME: 10 * 60 * 1000, // 10 min.
 
@@ -431,6 +477,15 @@ export const Defaults = {
     { code: 'NZD', name: 'New Zealand Dollar' }
   ],
 
-  TSS_KEYGEN_SCHEME_VERSION: 1,
-  TSS_SIGGEN_SCHEME_VERSION: 1,
+  // In general, the major version represents server upgrades or major security upgrades, and the minor version represents client upgrades.
+  // Example1: If the server has an API response overhaul, that's a breaking change for older clients - it should increment the major version.
+  //           This will result in an UPGRADE_NEEDED error for older clients.
+  // Example2: If the client upgrades the encryption scheme, older clients will still be compatible with the server and
+  //           other older clients - it should increment the minor version. Mismatching client versions will still break the process, but
+  //           the difference from a major version bump is that matching older clients will still work.
+  TSS_KEYGEN_SCHEME_VERSION: 1.1,
+  TSS_SIGGEN_SCHEME_VERSION: 1.1,
+
+  TSS_KEYGEN_TIME_LIMIT: 20, // minutes
+  TSS_SIGGEN_TIME_LIMIT: 60 * 24, // minutes - 1 day (TODO tighten this up after testing)
 } as const;

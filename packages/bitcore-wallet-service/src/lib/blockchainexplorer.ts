@@ -48,6 +48,10 @@ const PROVIDERS = {
       livenet: 'https://api-eth.bitcore.io',
       sepolia: 'https://api-eth.bitcore.io'
     },
+    arc: {
+      livenet: 'https://api-eth.bitcore.io',
+      testnet: 'https://api-eth.bitcore.io'
+    },
     sol: {
       livenet: 'https://api-sol.bitcore.io',
       testnet: 'https://api-sol.bitcore.io',
@@ -62,7 +66,7 @@ export function BlockChainExplorer(opts): V8 {
   const provider = opts.provider || 'v8';
   const chain = opts.chain?.toLowerCase() || Utils.getChain(opts.coin); // getChain -> backwards compatibility
   const network = opts.network || 'livenet';
-  const url = opts.url || PROVIDERS[provider]?.[chain]?.[network];
+  const url = opts.url || Utils.getOwn(Utils.getOwn(Utils.getOwn(PROVIDERS, provider), chain), network);
 
   $.checkState(url, `No url found for provider: ${provider}:${chain}:${network}`);
 

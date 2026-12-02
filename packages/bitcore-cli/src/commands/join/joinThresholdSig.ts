@@ -1,8 +1,8 @@
 import os from 'os';
 import url from 'url';
-import { Key, TssKey } from '@bitpay-labs/bitcore-wallet-client';
+import { Errors, Key, TssKey } from '@bitpay-labs/bitcore-wallet-client';
 import * as prompt from '@clack/prompts';
-import { UserCancelled } from '../../errors';
+import { ProcessCancelled, UserCancelled } from '../../errors';
 import { getCopayerName, getNetwork, getPassword, promptKeyshareBackup } from '../../prompts';
 import { Utils } from '../../utils';
 import { exportWallet } from '../export';
@@ -16,7 +16,7 @@ export async function joinThresholdSigWallet(
   
   const network = await getNetwork();
   const copayerName = await getCopayerName();
-  const password = await getPassword('Lock your wallet with a password:', { hidden: false });
+  const password = await getPassword('Lock your wallet with a password:', { hidden: false, confirm: true });
 
   let key;
   if (mnemonic) {
@@ -34,13 +34,27 @@ export async function joinThresholdSigWallet(
   });
   
   const authPubKey = tss.getAuthPublicKey();
-  const done = await prompt.select({
-    message: `Give the following public key to the session leader:${os.EOL}${Utils.colorText(authPubKey, 'blue')}`,
-    options: [{ label: 'Done', value: true, hint: 'Hit Enter/Return to continue' }]
-  });
-  if (prompt.isCancel(done)) {
-    throw new UserCancelled();
-  }
+  let pubKeyAction: 'copy' | 'done' | symbol;
+  do {
+    pubKeyAction = await prompt.select({
+      message: pubKeyAction === 'copy' ? 'Copied!' : `Give the following public key to the session leader:${os.EOL}${Utils.colorText(authPubKey, 'blue')}`,
+      initialValue: pubKeyAction === 'copy' ? 'done' : 'copy',
+      options: [
+        { label: 'Done', value: 'done', hint: 'Hit Enter/Return to continue' },
+        { label: 'Copy to clipboard ⎘', value: 'copy' }
+      ]
+    });
+    if (prompt.isCancel(pubKeyAction)) {
+      throw new UserCancelled();
+    }
+    if (pubKeyAction === 'copy') {
+      try {
+        Utils.copyToClipboard(authPubKey);
+      } catch (error) {
+        prompt.log.error(`Error copying to clipboard: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  } while (pubKeyAction === 'copy');
 
   const joinCode = await prompt.text({
     message: 'Enter the join code from the session leader:',
@@ -74,9 +88,12 @@ export async function joinThresholdSigWallet(
   await tss.joinKey({ code: joinCode });
 
   const spinner = prompt.spinner({ indicator: 'timer' });
-  spinner.start('Waiting for all parties to join...');
+  spinner.start('Waiting for your fearless leader to register your participation...');
 
-  await new Promise<void>((resolve, reject) => {
+  await new Promise<void>((resolve, _reject) => {
+    let rejected = false;
+    const reject = (err) => { if (!rejected) { rejected = true; _reject(err); } };
+
     process.on('SIGINT', () => {
       tss.unsubscribe();
       spinner.stop('Cancelled by user');
@@ -84,10 +101,13 @@ export async function joinThresholdSigWallet(
     });
     tss.subscribe({ copayerName });
     tss.on('roundsubmitted', (round) => spinner.message(`Round ${round} submitted`));
-    tss.on('error', prompt.log.error);
-    tss.on('wallet', async (_wallet) => {
-      // TOOD: what to do with this?
-      // console.log('Joined wallet at BWS:', wallet);
+    tss.on('error', e => {
+      if (e instanceof Errors.TSS_SESSION_EXPIRED) {
+        tss.unsubscribe({ clearEvents: true });
+        spinner.cancel(e.message);
+        return reject(new ProcessCancelled());
+      }
+      prompt.log.error('Unexpected error during TSS wallet creation: ' + (e.stack || e));
     });
     tss.on('complete', async () => {
       try {
@@ -104,16 +124,15 @@ export async function joinThresholdSigWallet(
 
         verbose && prompt.log.step(`Wallet file saved to: ${Utils.colorText(wallet.filename, 'blue')}`);
 
-        // const pubKey = CWC.BitcoreLib.HDPublicKey(key.getXPubKey()).publicKey;
-        // const address = CWC.Deriver.getAddress(chain, network, pubKey);
-        // console.log('Address:', address);
-
         resolve();
       } catch (err) {
         reject(err);
       }
     });
   });
+
+  // Clean up sensitive data from memory after wallet creation is complete
+  tss.cleanup();
 
 
   // Keyshare backup
@@ -123,7 +142,8 @@ export async function joinThresholdSigWallet(
   }
 
   return {
-    // TSS wallets cannot be restored from a mnemonic alone, so we return null here. All the wallet recovery information is in the keyshare backup file.
+    // TSS wallets cannot be restored from a mnemonic alone, so we return null here.
+    // All the wallet recovery information is in the keyshare backup file.
     mnemonic: null
   };
 }

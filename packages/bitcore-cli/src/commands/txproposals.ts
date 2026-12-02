@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import * as prompt from '@clack/prompts';
+import { Command } from 'commander';
 import { ITokenObj } from '../../types/wallet';
 import { UserCancelled } from '../errors';
 import { getFileName } from '../prompts';
@@ -16,47 +17,40 @@ enum ViewAction {
   EXPORT = 'e'
 }
 
-export function command(args: CommonArgs) {
-  const { wallet, program } = args;
-  program
+export function command() {
+  return new Command('txproposals')
     .description('View or perform actions on transaction proposals for a wallet')
-    .usage('<walletName> --command txproposals [options]')
     .optionsGroup('Tx Proposals Options')
     .option('--action <action>', `Action to perform on transaction proposals: ${Object.entries(ViewAction).map(([k, v]) => `${k.toLowerCase().replace(v, `(${v})`)}`).join(' | ')}`)
     .option('--proposalId <proposalId>', 'ID of the transaction proposal to act upon')
     .option('--page <page>', 'Page number to view (only 1 proposal is displayed per page)')
     .option('--raw', 'Print raw transaction proposal objects instead of formatted output')
-    .option('--file <filename>', `Specify the file to save the tx proposal to when using \`--action export\` (default: ~/${wallet.name}_txproposal_<proposalId>.json)`)
-    .parse(process.argv);
-
-  const opts = program.opts();
-  if (opts.help) {
-    program.help();
-  }
-
-  if (opts.proposalId && opts.page) {
-    throw new Error('--page option does not make sense with --proposalId.');
-  }
-  if (opts.action) {
-    if (!opts.proposalId) {
-      throw new Error('--proposalId option must be provided when using --action.');
-    }
-    // Map the input to the corresponding ViewAction value
-    if (ViewAction[opts.action.toUpperCase()]) {
-      opts.action = ViewAction[opts.action.toUpperCase()] as ViewAction;
-    } else if (Object.values(ViewAction).includes(opts.action.toLowerCase())) {
-      opts.action = opts.action.toLowerCase() as ViewAction;
-    } else {
-      throw new Error(`Invalid action: ${opts.action}`);
-    }
-  }
-  if (opts.file) {
-    opts.export = opts.file;
-    if (ViewAction.EXPORT !== opts.action) {
-      throw new Error('--file option can only be used with `--action export`.');
-    }
-  }
-  return opts;
+    .option('--file <filename>', 'Specify the file to save the tx proposal to when using `--action export` (default: ~/<walletName>_txproposal_<proposalId>.json)')
+    .hook('preAction', (thisCommand) => {
+      const opts = thisCommand.opts();
+      if (opts.proposalId && opts.page) {
+        throw new Error('--page option does not make sense with --proposalId.');
+      }
+      if (opts.action) {
+        if (!opts.proposalId) {
+          throw new Error('--proposalId option must be provided when using --action.');
+        }
+        // Map the input to the corresponding ViewAction value
+        if (ViewAction[opts.action.toUpperCase()]) {
+          opts.action = ViewAction[opts.action.toUpperCase()] as ViewAction;
+        } else if (Object.values(ViewAction).includes(opts.action.toLowerCase())) {
+          opts.action = opts.action.toLowerCase() as ViewAction;
+        } else {
+          throw new Error(`Invalid action: ${opts.action}`);
+        }
+      }
+      if (opts.file) {
+        opts.export = opts.file;
+        if (ViewAction.EXPORT !== opts.action) {
+          throw new Error('--file option can only be used with `--action export`.');
+        }
+      }
+    });
 }
 
 
@@ -70,17 +64,16 @@ export async function getTxProposals(
   }>
 ) {
   const { wallet, opts } = args;
-  if (opts.command) {
-    Object.assign(opts, command(args));
-  }
   
   const myCopayerId = wallet.client.credentials.copayerId;
 
   const txps = opts.command && opts.proposalId
     ? [await wallet.client.getTx(opts.proposalId)]
-    : await wallet.client.getTxProposals({
+    : (await wallet.client.getTxProposals({
       forAirGapped: false, // TODO
-    });
+    }))
+      // Sort ascending by lowest nonce first, then by createdOn timestamp if nonce is not present
+      .sort((a, b) => (a.nonce != null || b.nonce != null) ? ((a.nonce || 0) - (b.nonce || 0)) : (a.createdOn - b.createdOn));
 
   let lastPage = 1;
   let printRaw = opts.raw ?? false;
@@ -91,8 +84,10 @@ export async function getTxProposals(
     txp = txps[i];
 
     if (!txp) {
-      prompt.log.info('No more proposals');
-      return { result: [], hasNextPage: false, hasPrevPage: page > 1 };
+      !printRaw && prompt.log.info('No more proposals');
+      return opts.command
+        ? {} // Don't wait for user input in CLI mode
+        : { result: [], hasNextPage: false, hasPrevPage: page > 1 };
     }
 
     const hasNextPage = page < txps.length;
@@ -160,7 +155,7 @@ export async function getTxProposals(
       prompt.log.success(`Exported to ${outputFile}`);
 
     } else if (printRaw) {
-      prompt.log.info(`ID: ${txp.id}` + os.EOL + JSON.stringify(txp, null, 2));
+      console.log(JSON.stringify(txp, null, 2));
     
     } else {
       const lines = [];
@@ -187,9 +182,9 @@ export async function getTxProposals(
         : Utils.renderAmount(currency, BigInt(txp.amount) + BigInt(txp.fee))
       }`);
       txp.gasPrice && lines.push(`Gas Price: ${Utils.displayFeeRate(chain, txp.gasPrice)}`);
-      txp.gasLimit && lines.push(`Gas Limit: ${txp.gasLimit}`);
+      txp.gasLimit && lines.push(`Gas Limit: ${BigInt(txp.gasLimit)}`);
       txp.feePerKb && lines.push(`Fee Rate: ${Utils.displayFeeRate(chain, txp.feePerKb)}`);
-      txp.nonce != null && lines.push(`Nonce: ${txp.nonce}`);
+      txp.nonce != null && lines.push(`Nonce: ${BigInt(txp.nonce)}`);
       lines.push(`Status: ${txp.status}`);
       lines.push(`Creator: ${txp.creatorName}`);
       lines.push(`Created: ${Utils.formatDate(txp.createdOn * 1000)}`);
@@ -198,7 +193,7 @@ export async function getTxProposals(
       lines.push('---------------------------');
       lines.push('Recipients:');
       lines.push(...txp.outputs.map(o => {
-        return ` → ${Utils.maxLength(o.toAddress)}${o.tag ? `:${o.tag}` : ''}: ${Utils.renderAmount(currency, o.amount)}${o.message ? ` (${o.message})` : ''}`;
+        return ` → ${Utils.maxLength(o.toAddress)}${o.tag ? `:${o.tag}` : ''}: ${Utils.renderAmount(currency, o.amount, tokenObj)}${o.message ? ` (${o.message})` : ''}`;
       }));
       txp.changeAddress && lines.push(` ↲ ${Utils.maxLength(txp.changeAddress.address)} (change - ${txp.changeAddress.path})`);
       lines.push('---------------------------');
@@ -223,24 +218,35 @@ export async function getTxProposals(
       return {}; // Don't wait for user input in CLI mode
     }
 
-    const extraChoices = []
-      .concat(
-        txp.status !== 'broadcasted' && !txp.actions.find(a => a.copayerId === myCopayerId) && txp.status !== 'deleted' ? [
+    const extraChoices: Array<{ label: string; value: string; hint?: string }> = [];
+    
+    if (txp.status !== 'broadcasted' && txp.status !== 'deleted') {
+      if (!txp.actions?.find(a => a.copayerId === myCopayerId)) {
+        extraChoices.push(
           { label: 'Accept', value: ViewAction.ACCEPT, hint: 'Accept and sign this proposal' },
           { label: 'Reject', value: ViewAction.REJECT, hint: 'Reject this proposal' },
-        ] : []
-      ).concat(
-        txp.status !== 'broadcasted' && txp.actions.filter(a => a.type === 'accept').length >= txp.requiredSignatures && txp.status !== 'deleted' ? [
+        );
+      }
+      
+      if (txp.actions?.filter(a => a.type === 'accept').length >= txp.requiredSignatures) {
+        extraChoices.push(
           { label: 'Broadcast', value: ViewAction.BROADCAST, hint: 'Broadcast this proposal' }
-        ] : []
-      ).concat(
-        txp.status !== 'broadcasted' && txp.status !== 'rejected' && txp.status !== 'deleted' ? [
+        );
+      }
+
+      if (txp.status !== 'rejected') {
+        extraChoices.push(
           { label: 'Delete', value: ViewAction.DELETE, hint: 'Delete this proposal' }
-        ] : []
-      ).concat([
-        printRaw ? { label: 'Print Pretty', value: ViewAction.TOGGLE_RAW, hint: 'Print formatted proposal' } : { label: 'Print Raw Object', value: ViewAction.TOGGLE_RAW, hint: 'Print raw proposal object' },
-        { label: 'Export', value: ViewAction.EXPORT, hint: 'Save to a file' },
-      ]);
+        );
+      }
+    }
+
+    extraChoices.push(
+      printRaw ?
+        { label: 'Print Pretty', value: ViewAction.TOGGLE_RAW, hint: 'Print formatted proposal' } :
+        { label: 'Print Raw Object', value: ViewAction.TOGGLE_RAW, hint: 'Print raw proposal object' },
+      { label: 'Export', value: ViewAction.EXPORT, hint: 'Save to a file' }
+    );
 
     return { result: txps, extraChoices, hasNextPage, hasPrevPage };
   }, {

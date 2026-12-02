@@ -136,9 +136,10 @@ function createCoinGeckoRequestStub(handlers: {
 describe('CoinGecko integration', function() {
   this.timeout(5000);
   const sandbox = sinon.createSandbox();
-  let server;
+  let server: WalletService;
   let wallet;
   let fakeRequest;
+  let loggerError: sinon.SinonStub;
 
   const cg = () => server.externalServices.coinGecko;
   const getMarketStats = (query: any, code = 'USD') => cg().coinGeckoGetMarketStats({ params: { code }, query });
@@ -146,8 +147,25 @@ describe('CoinGecko integration', function() {
   const getTokens = (req: any = {}) => cg().coinGeckoGetTokens(req);
 
   function forceGlobalCacheMisses() {
-    sandbox.stub(cg().storage, 'checkAndUseGlobalCache').callsFake((_key, _duration, cb) => cb(null, null, null));
+    const cacheStub = sandbox.stub(cg().storage, 'checkAndUseGlobalCache').callsFake((_key, _duration, cb) => cb(null, null, null));
     sandbox.stub(cg().storage, 'storeGlobalCache').callsFake((_key, _values, cb) => cb(null));
+    return cacheStub;
+  }
+
+  /** Wraps the active fakeRequest so every outgoing market_chart URL is recorded, in order. */
+  function captureMarketChartUrls(): string[] {
+    const urls: string[] = [];
+    const baseGet = fakeRequest.get;
+    fakeRequest.get = (url, opts, cb) => {
+      if (matchCoinIdFromMarketChartUrl(url)) urls.push(url);
+      return baseGet(url, opts, cb);
+    };
+    return urls;
+  }
+
+  function daysAndInterval(url: string): { days: string | null; interval: string | null } {
+    const u = toURL(url);
+    return { days: u.searchParams.get('days'), interval: u.searchParams.get('interval') };
   }
 
   before(async () => {
@@ -172,6 +190,7 @@ describe('CoinGecko integration', function() {
       clientVersion: 'bwc-2.0.0',
       walletId: '123'
     });
+    loggerError = sandbox.stub(logger, 'error');
   });
 
   after(async () => {
@@ -204,6 +223,37 @@ describe('CoinGecko integration', function() {
     it('should get coinGecko list of tokens data', async () => {
       const data = await getTokens({});
       should.exist(data);
+    });
+
+    it('should use the Arc platform for token lists and contract lookups', async () => {
+      const cacheStub = forceGlobalCacheMisses();
+      const tokenAddress = '0x3600000000000000000000000000000000000000';
+      const otherToken = { chainId: 5042, address: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        name: 'Arc Test Token', symbol: 'TEST', decimals: 6, logoURI: '' };
+      const tokenList = [{ chainId: 5042, address: tokenAddress, symbol: 'USDC', decimals: 6 }, otherToken];
+      fakeRequest = createCoinGeckoRequestStub({
+        onTokenList: platformId => {
+          platformId.should.equal('arc');
+          return { tokens: tokenList };
+        },
+        onCoinContract: (platformId, address) => {
+          platformId.should.equal('arc');
+          address.should.equal(tokenAddress);
+          return { id: 'usd-coin', symbol: 'usdc', asset_platform_id: 'arc' };
+        },
+        onMarketChart: id => {
+          id.should.equal('usd-coin');
+          return { prices: [[1, 1]] };
+        }
+      });
+      cg().request = fakeRequest;
+
+      const tokens = await getTokens({ params: { chain: 'arc' } });
+      tokens.should.deep.equal([otherToken]);
+      cacheStub.onSecondCall().callsFake((_key, _duration, cb) => cb(null, tokenList, null));
+      (await getTokens({ params: { chain: 'arc' } })).should.deep.equal([otherToken]);
+      const rates = await getFiatRates({ coin: 'USDC', chain: 'arc', tokenAddress });
+      rates.should.deep.equal([{ ts: 1, rate: 1 }]);
     });
 
     it('should map chain aliases to the correct token list platform', async () => {
@@ -295,6 +345,15 @@ describe('CoinGecko integration', function() {
       data.should.have.length(1);
       data[0].about.should.equal('About BTC');
       data[0].low52w.should.equal(90);
+    });
+
+    it('should resolve native Arc market stats and fiat rates to USDC', async () => {
+      const getSpy = sandbox.spy(fakeRequest, 'get');
+      await getMarketStats({ coin: 'arc' });
+      parseRequestedIdsFromMarketsUrl(getSpy.firstCall.args[0]).should.deep.equal(['usd-coin']);
+
+      await getFiatRates({ coin: 'arc' });
+      matchCoinIdFromMarketChartUrl(getSpy.lastCall.args[0]).should.equal('usd-coin');
     });
 
     it('should reject non-default coin symbols without tokenAddress', async () => {
@@ -470,6 +529,8 @@ describe('CoinGecko integration', function() {
         await getMarketStats({ coin: 'USDC.e', chain: 'arb', tokenAddress });
         should.fail('should have thrown');
       } catch (err) {
+        loggerError.callCount.should.equal(1);
+        loggerError.args[0][0].should.contain('CoinGecko request failed');
         err.message.should.equal('Unsupported tokenAddress');
       }
     });
@@ -809,7 +870,7 @@ describe('CoinGecko integration', function() {
       should.exist(data);
       Object.keys(data)
         .sort()
-        .should.deep.equal(['bch', 'btc', 'doge', 'eth', 'ltc', 'pol', 'sol', 'xrp']);
+        .should.deep.equal(['arc', 'bch', 'btc', 'doge', 'eth', 'ltc', 'pol', 'sol', 'xrp']);
     });
 
     it('should reject overly long coin symbols', async () => {
@@ -840,9 +901,9 @@ describe('CoinGecko integration', function() {
 
       should.exist(data);
       checkCacheStub.callCount.should.equal(1);
-      checkCacheStub.getCall(0).args[0].should.equal('cgFiatRates:bitcoin:usd:100000');
+      checkCacheStub.getCall(0).args[0].should.equal('cgFiatRates:bitcoin:usd:max');
       storeCacheStub.callCount.should.equal(1);
-      storeCacheStub.getCall(0).args[0].should.equal('cgFiatRates:bitcoin:usd:100000');
+      storeCacheStub.getCall(0).args[0].should.equal('cgFiatRates:bitcoin:usd:max');
     });
 
     it('should bypass DB cache for token fiatrates requests', async () => {
@@ -881,12 +942,20 @@ describe('CoinGecko integration', function() {
     });
 
     it('should return error on invalid days', async () => {
-      try {
-        await getFiatRates({ coin: 'BTC', days: 0 });
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Invalid days');
+      const getSpy = sandbox.spy();
+      cg().request = { get: getSpy };
+
+      for (const days of [0, 100000, 'max', 'MAX']) {
+        try {
+          await getFiatRates({ coin: 'BTC', days });
+          should.fail(`should have thrown for days=${JSON.stringify(days)}`);
+        } catch (err) {
+          err.message.should.equal('Invalid days');
+          err.statusCode.should.equal(400);
+        }
       }
+
+      getSpy.callCount.should.equal(0);
     });
 
     it('should return rates for default coins if missing coin', async () => {
@@ -894,7 +963,7 @@ describe('CoinGecko integration', function() {
       should.exist(data);
       Object.keys(data)
         .sort()
-        .should.deep.equal(['bch', 'btc', 'doge', 'eth', 'ltc', 'pol', 'sol', 'xrp']);
+        .should.deep.equal(['arc', 'bch', 'btc', 'doge', 'eth', 'ltc', 'pol', 'sol', 'xrp']);
 
       data.btc.should.deep.equal([
         { ts: 1, rate: 100 },
@@ -907,7 +976,11 @@ describe('CoinGecko integration', function() {
     });
 
     it('should omit a failed default coin and log a warning', async () => {
-      const warnSpy = sandbox.spy(logger, 'warn');
+      // winston's LeveledLogMethod is overloaded, and TypeScript resolves a bare
+      // reference to an overloaded method (as sandbox.spy needs here) to its last
+      // overload -- `(infoObject: object)` -- even though the real call below uses
+      // the (message, meta) overload, so narrow the view to what's really used.
+      const warnSpy = sandbox.spy(logger as unknown as { warn: (message: string, meta?: any) => any }, 'warn');
 
       // Force global-cache misses so every default coin fetches via HTTP.
       forceGlobalCacheMisses();
@@ -934,6 +1007,46 @@ describe('CoinGecko integration', function() {
         .map(c => c.args)
         .filter(args => args?.[0]?.toString().includes('CoinGecko fiat rates fetch failed') && args?.[1]?.coin === 'bch');
       bchWarns.length.should.be.greaterThan(0);
+    });
+
+    describe('all-time window', () => {
+      it('should request days=max when days is omitted', async () => {
+        forceGlobalCacheMisses();
+        const urls = captureMarketChartUrls();
+
+        const data = await getFiatRates({ coin: 'BTC' });
+
+        data.should.deep.equal([
+          { ts: 1, rate: 100 },
+          { ts: 2, rate: 110 }
+        ]);
+        urls.should.have.length(1);
+        daysAndInterval(urls[0]).should.deep.equal({ days: 'max', interval: 'daily' });
+      });
+    });
+
+    describe('numeric day windows', () => {
+      it('should keep every allowed numeric window accepted and unchanged', async () => {
+        forceGlobalCacheMisses();
+        const urls = captureMarketChartUrls();
+
+        for (const days of [1, 7, 30, 90, 365, 1825]) {
+          const data = await getFiatRates({ coin: 'BTC', days });
+          data.should.deep.equal([
+            { ts: 1, rate: 100 },
+            { ts: 2, rate: 110 }
+          ]);
+        }
+
+        urls.map(daysAndInterval).should.deep.equal([
+          { days: '1', interval: null },
+          { days: '7', interval: null },
+          { days: '30', interval: null },
+          { days: '90', interval: 'daily' },
+          { days: '365', interval: 'daily' },
+          { days: '1825', interval: 'daily' }
+        ]);
+      });
     });
   });
 });
