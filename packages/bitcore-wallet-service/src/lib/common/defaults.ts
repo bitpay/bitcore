@@ -5,6 +5,8 @@ export const Defaults = {
 
   MAX_KEYS: 100,
 
+  MAX_TX_CONFIRMATION_SUBS_PER_REQUEST: 100,
+
   // Time after which a tx proposal can be erased by any copayer. in seconds
   DELETE_LOCKTIME: 600,
 

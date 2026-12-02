@@ -219,17 +219,18 @@ describe('Push notifications', function() {
     });
 
     it('should notify copayers when tx is confirmed if they are subscribed', function(done) {
+      const txid = 'a'.repeat(64);
       server.createAddress({}, function(err, address) {
         should.not.exist(err);
 
         server.txConfirmationSubscribe({
-          txid: '123'
+          txid
         }, function(err) {
           should.not.exist(err);
 
           // Simulate tx confirmation notification
           server._notify('TxConfirmation', {
-            txid: '123',
+            txid,
           }, function(err) {
             setTimeout(function() {
               const calls = requestStub.getCalls();
