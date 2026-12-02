@@ -1168,6 +1168,11 @@ describe('Push notifications', function() {
               should.not.exist(args[1].body.messages.android_push.send_to_sync);
               should.not.exist(args[1].body.messages.apple_push['content-available']);
 
+              args[0].body.messages.apple_push.custom_uri.should.not.contain('title=');
+              args[0].body.messages.apple_push.custom_uri.should.not.contain('body=');
+              args[1].body.messages.apple_push.custom_uri.should.contain('&title=New payment received');
+              args[1].body.messages.apple_push.custom_uri.should.contain('&body=');
+
               done();
             });
           });
@@ -1195,6 +1200,44 @@ describe('Push notifications', function() {
       should.not.exist(args[0].body.messages.android_push.title);
       should.exist(args[0].body.messages.android_push.send_to_sync);
       should.exist(args[0].body.messages.apple_push['content-available']);
+    });
+
+    it('should take chain and network from the wallet when the notification does not carry them', async function() {
+      await util.promisify(server._notify).call(server, 'TxProposalAcceptedBy', {
+        txProposalId: 'txp1',
+        creatorId: wallet.copayers[0].id,
+        amount: 5000
+      });
+      await Utils.sleep(100);
+      const args = requestStub.getCalls().map(c => c.args[0]);
+      args.length.should.equal(1);
+      const { extra, custom_uri } = args[0].body.messages.apple_push;
+      extra.notification_type.should.equal('TxProposalAcceptedBy');
+      extra.chain.should.equal(wallet.chain);
+      extra.coin.should.equal(wallet.chain);
+      extra.network.should.equal(wallet.network);
+      args[0].body.messages.android_push.extra.chain.should.equal(wallet.chain);
+      args[0].body.messages.android_push.extra.network.should.equal(wallet.network);
+      custom_uri.should.contain(`chain=${wallet.chain}&network=${wallet.network}`);
+      custom_uri.should.not.contain('chain=undefined');
+      custom_uri.should.not.contain('network=null');
+      custom_uri.should.not.contain('title=');
+      custom_uri.should.not.contain('body=');
+      custom_uri.should.not.contain('undefined');
+    });
+
+    it('should keep chain and network from the notification data when present', async function() {
+      await util.promisify(server._notify).call(server, 'IncomingTxConfirmed', {
+        txid: '0x02',
+        chain: 'eth',
+        network: 'livenet',
+        amount: 5000
+      });
+      await Utils.sleep(100);
+      const args = requestStub.getCalls().map(c => c.args[0]);
+      args.length.should.equal(1);
+      args[0].body.messages.apple_push.extra.chain.should.equal('eth');
+      args[0].body.messages.apple_push.extra.network.should.equal('livenet');
     });
   });
 
