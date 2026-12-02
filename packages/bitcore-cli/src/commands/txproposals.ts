@@ -184,7 +184,7 @@ export async function getTxProposals(
       if (wallet.isEvm()) {
         txp.gasLimit && lines.push(`Gas Limit: ${BigInt(txp.gasLimit)}`);
         txp.gasPrice && lines.push(`Gas Price: ${Utils.displayFeeRate(chain, txp.gasPrice)}`);
-        txp.priorityGasFee && lines.push(`Priority Fee: ${Utils.displayFeeRate(chain, txp.priorityGasFee)}`);
+        txp.priorityGasFee && lines.push(`Max Priority Fee: ${Utils.displayFeeRate(chain, txp.priorityGasFee)}`);
         lines.push(`Type: ${txp.txType || 0}`);
         lines.push(`Nonce: ${txp.nonce != null ? BigInt(txp.nonce): '(next available)'}`);
       } else {

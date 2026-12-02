@@ -18,13 +18,24 @@ export interface ITransactionArgs {
   note?: string;
   dryRun?: boolean;
   flags?: string;
-  /** Transaction type (e.g. 'AccountSet' for XRP). Not to be set explicitly by the user */
+  /** XRP/EVM Transaction type. E.g.: 'AccountSet' for XRP (not to be explicitly set by the user), 0 or 2 for EVM */
   txType?: string;
+  priorityFeeRate?: number;
   /** XRP destination tag */
   destinationTag?: string;
 };
 
+const FEE_LEVELS = ['urgent', 'priority', 'normal', 'economy', 'superEconomy'];
+
 export function command() {
+  const checkFeeInput = (errString:string) => (value: string) => {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+    throw new Error(errString);
+  };
+
   return new Command('transaction')
     .description('Create and send a transaction')
     .optionsGroup('Transaction Options')
@@ -35,21 +46,15 @@ export function command() {
       }
       throw new Error('Missing or invalid amount (--amount) specified');
     })
-    .option('--feeLevel <level>', 'Fee level to use (e.g. low, normal, high). The levels are computed using fees from recent blocks', 'normal')
-    .option('--feeRate <rate>', 'Custom fee rate in sats/b, gwei, drops, etc.', (rate) => {
-      const parsed = Number(rate);
-      if (isNaN(parsed) || parsed < 0) {
-        throw new Error('Invalid fee rate specified.');
+    .option('--feeLevel <level>', `Fee level to use. Options: ${FEE_LEVELS.join(', ')}. The levels are computed using fees from recent blocks`, (level) => {
+      if (FEE_LEVELS.includes(level)) {
+        return level;
       }
-      return parsed;
+      throw new Error('Invalid fee level specified.');
     })
-    .option('--fee <fee>', 'Exact fee to use in base units (sats, wei, drops, etc.)', (fee) => {
-      const parsed = Number(fee);
-      if (isNaN(parsed) || parsed < 0) {
-        throw new Error('Invalid fee specified.');
-      }
-      return parsed;
-    })
+    .option('--feeRate <rate>', 'Custom fee rate in sats/b, gwei, drops, etc.', checkFeeInput('Invalid fee rate specified.'))
+    .option('--fee <fee>', 'Exact fee to use in base units (sats, wei, drops, etc.)', checkFeeInput('Invalid fee specified.'))
+    .option('--priorityFeeRate <rate>', '(EVM only) Custom priority fee rate in gwei.', checkFeeInput('Invalid priority fee rate specified.'))
     .option('--nonce <nonce>', 'Nonce for the transaction (optional)', parseInt)
     .option('--token <token>', 'Token to send (e.g. USDC). This is a convenient way to specify the token without needing the contract address, but only works for well-known, common tokens. Use --tokenAddress for more obscure tokens.')
     .option('--tokenAddress <address>', 'Token contract address to send (takes precedence over --token)')
@@ -61,6 +66,7 @@ export function command() {
       }
       return tag; // keep it a string
     })
+    .option('--txType <type>', '(EVM only) Transaction type. Options: 0 (legacy) or 2 (EIP-1559)', '2')
     .option('--dry-run', 'Only create the transaction proposal without broadcasting')
     .hook('preAction', (thisCommand) => {
       const opts = thisCommand.opts();
@@ -209,7 +215,7 @@ export async function createTransaction(
   }
 
   let customFeeRate: string | symbol = opts.feeRate;
-  if (feeLevel === 'custom') {
+  if (feeLevel === 'custom' && customFeeRate == null) {
     const [defaultFeeRate, feeUnits] = Utils.displayFeeRate(chain, defaultLevel.feePerKb).split(' ');
     customFeeRate = await prompt.text({
       message: `Enter a custom fee rate in ${feeUnits}:`,
@@ -243,6 +249,8 @@ export async function createTransaction(
     tokenAddress: tokenObj?.contractAddress,
     flags: opts.flags,
     txType: opts.txType ?? (wallet.isEvm() ? 2 : undefined),
+    maxGasFee: opts.txType == '2' && customFeeRate != null ? Number(customFeeRate) : undefined,
+    priorityGasFee: opts.priorityFeeRate != null ? Number(opts.priorityFeeRate) : undefined,
     destinationTag: opts.destinationTag
   };
 
@@ -259,20 +267,23 @@ export async function createTransaction(
   if (opts.destinationTag) { // Display txp.destinationTag below in case user entered but there's a discrepancy
     lines.push(`DestTag: ${txp.destinationTag}`);
   }
+  if (wallet.isEvm()) {
+    txp.gasLimit && lines.push(`Gas Limit: ${BigInt(txp.gasLimit)}`);
+    txp.gasPrice && lines.push(`Gas Price: ${Utils.displayFeeRate(chain, txp.gasPrice)}`);
+    txp.priorityGasFee && lines.push(`Max Priority Fee: ${Utils.displayFeeRate(chain, txp.priorityGasFee)}`);
+    lines.push(`Type: ${txp.txType || 0}`);
+    lines.push(`Nonce: ${txp.nonce != null ? BigInt(txp.nonce): '(next available)'}`);
+  } else if (opts.txType != null) { // XRP
+    lines.push(`Type: ${txp.txType}`);
+  }
   lines.push(`Amount: ${Utils.renderAmount(currency, txp.amount, tokenObj)}`);
   lines.push(`Fee: ${Utils.renderAmount(chain, txp.fee)} (${Utils.displayFeeRate(chain, calculatedFeePerKb)})`);
   lines.push(`Total: ${tokenObj 
     ? Utils.renderAmount(currency, txp.amount, tokenObj) + ` + ${Utils.renderAmount(chain, txp.fee)}`
     : Utils.renderAmount(currency, BigInt(txp.amount) + BigInt(txp.fee))
   }`);
-  if (txp.nonce != null) {
-    lines.push(`Nonce: ${BigInt(txp.nonce)}`);
-  }
   if (note) {
     lines.push(`Note: ${txp.message}`);
-  }
-  if (opts.txType) {
-    lines.push(`Type: ${opts.txType}`);
   }
   if (opts.flags) {
     lines.push(`Flags: ${opts.flags}`);

@@ -4439,6 +4439,9 @@ export interface Txp {
   feeLevel: string;
   feePerKb: number | string;
   gasLimit?: number;
+  gasPrice?: number;
+  priorityGasFee?: number;
+  txType?: number | string;
   from?: string;
   hasUnconfirmedInputs?: boolean;
   id: string;
