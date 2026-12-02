@@ -35,6 +35,8 @@ multilevel/db/*
 
 .idea
 
+scripts/local/
+
 # VIM ignore
 [._]*.s[a-w][a-z]
 [._]s[a-w][a-z]
