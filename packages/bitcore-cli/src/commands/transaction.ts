@@ -242,7 +242,7 @@ export async function createTransaction(
     sendMax,
     tokenAddress: tokenObj?.contractAddress,
     flags: opts.flags,
-    txType: opts.txType,
+    txType: opts.txType ?? (wallet.isEvm() ? 2 : undefined),
     destinationTag: opts.destinationTag
   };
 
