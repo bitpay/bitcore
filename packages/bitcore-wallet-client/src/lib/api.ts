@@ -741,7 +741,13 @@ export class API extends EventEmitter {
   }
 
   _getCurrentSignatures(txp) {
-    const acceptedActions = (txp.actions || []).filter(a => a.type === 'accept');
+    // BWS records one accept per TSS participant, all with the same xpub and signatures
+    const uniqueXpubs = new Set();
+    const acceptedActions = (txp.actions || []).filter(a => {
+      if (a.type !== 'accept' || uniqueXpubs.has(a.xpub)) return false;
+      uniqueXpubs.add(a.xpub);
+      return true;
+    });
 
     return acceptedActions.map(x => ({
       signatures: x.signatures,
