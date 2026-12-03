@@ -1136,7 +1136,13 @@ export class WalletService implements IWalletService {
   }
 
   _addKeyToCopayer(wallet: Wallet, copayer: Copayer, opts, cb) {
-    wallet.addCopayerRequestKey(copayer.id, opts.requestPubKey, opts.signature, opts.restrictions, opts.name);
+    try {
+      wallet.addCopayerRequestKey(copayer.id, opts.requestPubKey, opts.signature, opts.restrictions, opts.name);
+    } catch (err) {
+      logger.error('Error adding copayer request key:', err);
+      return cb(new Error('Internal server error'));
+    }
+
     this.storage.storeWalletAndUpdateCopayersLookup(wallet, err => {
       if (err) return cb(err);
 
@@ -1179,6 +1185,7 @@ export class WalletService implements IWalletService {
         }
 
         if (copayer.requestPubKeys.length > Defaults.MAX_KEYS) return cb(Errors.TOO_MANY_KEYS);
+        if (!wallet.isComplete()) return cb(Errors.WALLET_NOT_COMPLETE);
 
         this._addKeyToCopayer(wallet, copayer, opts, cb);
       });
