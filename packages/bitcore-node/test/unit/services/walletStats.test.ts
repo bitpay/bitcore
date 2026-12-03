@@ -5,7 +5,7 @@ import * as sinon from 'sinon';
 import logger from '../../../src/logger';
 import { WalletStatsStorage } from '../../../src/models/walletStats';
 import { WalletStatsWalletStorage } from '../../../src/models/walletStatsWallet';
-import { WalletStatsService } from '../../../src/services/walletStats';
+import { LOCK_TTL_MS, WalletStatsService } from '../../../src/services/walletStats';
 
 describe('WalletStats Service', function() {
   const sandbox = sinon.createSandbox();
@@ -551,9 +551,18 @@ describe('WalletStats Service', function() {
       const updateOne = over.updateOne ?? sandbox.stub().resolves();
       const bulkWrite = over.bulkWrite ?? sandbox.stub().resolves();
       const deleteMany = over.deleteMany ?? sandbox.stub().resolves();
+      const lock = {
+        acquire: over.acquire ?? sandbox.stub().resolves(true),
+        renew: over.renew ?? sandbox.stub().resolves(true),
+        release: sandbox.stub().resolves()
+      };
       const deps: any = {
         walletStatsModel: {
-          collection: { find: () => cursor(over.watermarkRows ?? []), updateOne },
+          collection: {
+            find: () => cursor(over.watermarkRows ?? []),
+            findOne: over.snapshotFindOne ?? sandbox.stub().resolves(null),
+            updateOne
+          },
           newSnapshot: (p: any) => WalletStatsStorage.newSnapshot(p) // pure; no DB
         },
         walletStatsWalletModel: {
@@ -565,6 +574,7 @@ describe('WalletStats Service', function() {
           },
           activityWindow: (d: any, asOf: any) => WalletStatsWalletStorage.activityWindow(d, asOf) // pure; no DB
         },
+        walletStatsLockModel: lock,
         walletModel: { collection: { find: () => cursor(over.wallets ?? []) } },
         walletAddressModel: {
           collection: { find: () => cursor(over.addresses ?? [{ address: '0xabc' }]), findOne: sandbox.stub().resolves(null) }
@@ -580,8 +590,136 @@ describe('WalletStats Service', function() {
         checkTokenActivity: sandbox.stub().resolves(null),
         checkNativeActivity: sandbox.stub().resolves(null)
       };
-      return { deps, updateOne, bulkWrite, deleteMany };
+      return { deps, updateOne, bulkWrite, deleteMany, lock };
     };
+
+    describe('snapshot lock', () => {
+      const utxoRun = (over: any = {}) => {
+        const oid = new ObjectID();
+        const made = makeDeps({ chain: 'BTC', wallets: [{ _id: oid }], ...over });
+        const svc = new WalletStatsService(made.deps);
+        const balances = sandbox.stub(svc, 'collectUtxoBalances').resolves(new Map([[oid.toHexString(), 5000n]]));
+        sandbox.stub(svc, 'collectUtxoActivity').resolves(new Map());
+        sandbox.stub(svc, 'detectDups').resolves(new Set());
+        return { ...made, svc, balances };
+      };
+
+      it('takes the lock for the date before collecting and releases it after', async () => {
+        const { svc, lock, updateOne } = utxoRun();
+        await svc.tick();
+        const acquired = lock.acquire.firstCall.args[0];
+        expect(acquired).to.include({ chain: 'BTC', network: 'mainnet', date: '2026-08-03', ttlMs: LOCK_TTL_MS });
+        expect(lock.release.calledOnce).to.equal(true);
+        expect(lock.release.firstCall.args[0].owner).to.equal(acquired.owner);
+        expect(lock.release.calledAfter(updateOne)).to.equal(true);
+      });
+
+      it('skips the date without collecting when another worker holds the lock', async () => {
+        const { svc, balances, updateOne, bulkWrite, lock } = utxoRun({ acquire: sandbox.stub().resolves(false) });
+        await svc.tick();
+        expect(balances.called).to.equal(false);
+        expect(updateOne.called).to.equal(false);
+        expect(bulkWrite.called).to.equal(false);
+        expect(lock.release.called).to.equal(false);
+      });
+
+      it('does nothing when another worker published the date before the lock was taken', async () => {
+        const { svc, balances, updateOne, lock } = utxoRun({ snapshotFindOne: sandbox.stub().resolves({ date: '2026-08-03' }) });
+        await svc.tick();
+        expect(balances.called).to.equal(false);
+        expect(updateOne.called).to.equal(false);
+        expect(lock.release.calledOnce).to.equal(true);
+      });
+
+      it('writes nothing when the lock was lost before saving', async () => {
+        const { svc, updateOne, bulkWrite, deleteMany, lock } = utxoRun({ renew: sandbox.stub().resolves(false) });
+        sandbox.stub(logger, 'warn');
+        await svc.tick();
+        expect(lock.renew.called).to.equal(true);
+        expect(bulkWrite.called).to.equal(false);
+        expect(deleteMany.called).to.equal(false);
+        expect(updateOne.called).to.equal(false);
+      });
+
+      it('stops saving as soon as the lock is lost between writes', async () => {
+        const renew = sandbox.stub();
+        renew.onFirstCall().resolves(true); // before the facts
+        renew.onSecondCall().resolves(false); // before deleting other runs' facts
+        const { svc, updateOne, bulkWrite, deleteMany } = utxoRun({ renew });
+        sandbox.stub(logger, 'warn');
+        await svc.tick();
+        expect(bulkWrite.calledOnce).to.equal(true);
+        expect(deleteMany.called).to.equal(false);
+        expect(updateOne.called).to.equal(false);
+      });
+
+      it('treats the lock as lost when renewals keep failing until the lease is nearly up', async () => {
+        // A renew that errors (slow or failing database) is not proof either way, but
+        // past most of the lease another worker may already hold the lock.
+        let now = NOW.getTime();
+        const w1 = new ObjectID();
+        const w2 = new ObjectID();
+        const { deps, updateOne, bulkWrite } = makeDeps({
+          chain: 'ETH', wallets: [{ _id: w1 }, { _id: w2 }], renew: sandbox.stub().rejects(new Error('timeout'))
+        });
+        deps.nowFn = () => now;
+        const svc = new WalletStatsService(deps);
+        sandbox.stub(svc, 'detectDups').resolves(new Set());
+        sandbox.stub(logger, 'warn');
+        const collect = sandbox.stub(svc, 'collectEvmWalletFact').callsFake(async () => {
+          now += LOCK_TTL_MS; // no successful renew in a whole lease
+          return { balance: '1', nonce: '1' } as any;
+        });
+        await svc.tick();
+        expect(collect.calledOnce).to.equal(true);
+        expect(bulkWrite.called).to.equal(false);
+        expect(updateOne.called).to.equal(false);
+      });
+
+      it('releases the lock when collection throws', async () => {
+        const { svc, balances, lock } = utxoRun();
+        balances.rejects(new Error('db down'));
+        sandbox.stub(logger, 'error');
+        await svc.tick();
+        expect(lock.release.calledOnce).to.equal(true);
+      });
+
+      it('renews on a timer during a long collection and stops renewing once released', async () => {
+        const clock = sandbox.useFakeTimers({ now: NOW, toFake: ['setInterval', 'clearInterval'] });
+        const { svc, balances, lock } = utxoRun();
+        balances.callsFake(async () => {
+          clock.tick(LOCK_TTL_MS); // three heartbeats while one long query runs
+          return new Map();
+        });
+        await svc.tick();
+        const renewsDuringRun = lock.renew.callCount;
+        expect(renewsDuringRun).to.equal(6); // 3 heartbeats + one before each of the 3 writes
+        clock.tick(LOCK_TTL_MS);
+        expect(lock.renew.callCount).to.equal(renewsDuringRun);
+      });
+
+      it('abandons an EVM run once a heartbeat finds the lock taken', async () => {
+        const clock = sandbox.useFakeTimers({ now: NOW, toFake: ['setInterval', 'clearInterval'] });
+        const w1 = new ObjectID();
+        const w2 = new ObjectID();
+        const { deps, updateOne, bulkWrite, lock } = makeDeps({
+          chain: 'ETH', wallets: [{ _id: w1 }, { _id: w2 }], renew: sandbox.stub().resolves(false)
+        });
+        const svc = new WalletStatsService(deps);
+        sandbox.stub(svc, 'detectDups').resolves(new Set());
+        sandbox.stub(logger, 'warn');
+        const collect = sandbox.stub(svc, 'collectEvmWalletFact').callsFake(async () => {
+          clock.tick(LOCK_TTL_MS / 3);
+          await Promise.resolve(); // let the heartbeat's renew settle
+          return { balance: '1', nonce: '1' } as any;
+        });
+        await svc.tick();
+        expect(lock.renew.called).to.equal(true);
+        expect(collect.calledOnce).to.equal(true); // stopped before the second wallet
+        expect(bulkWrite.called).to.equal(false);
+        expect(updateOne.called).to.equal(false);
+      });
+    });
 
     it('does nothing when this week is already snapshotted', async () => {
       const { deps, updateOne, bulkWrite } = makeDeps({ watermarkRows: [{ date: '2026-08-03' }] });

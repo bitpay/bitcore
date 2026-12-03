@@ -7,6 +7,7 @@ import { CoinModel, CoinStorage } from '../models/coin';
 import { WalletModel, WalletStorage } from '../models/wallet';
 import { WalletAddressModel, WalletAddressStorage } from '../models/walletAddress';
 import { IWalletStats, WalletStatsModel, WalletStatsStorage } from '../models/walletStats';
+import { WalletStatsLockModel, WalletStatsLockStorage } from '../models/walletStatsLock';
 import { IWalletStatsWallet, WalletStatsWalletModel, WalletStatsWalletStorage } from '../models/walletStatsWallet';
 import { ChainStateProvider } from '../providers/chain-state';
 import { ChainNetwork } from '../types/ChainNetwork';
@@ -41,6 +42,10 @@ export const SPAM_SAFE_PROBE_LIMIT = 25;
 // full page to find the last transaction the wallet itself sent.
 export const NATIVE_PROBE_LIMIT = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Lease on a snapshot date's lock, renewed every third of it while collecting. Long
+// enough that a crashed run's lock expires within the hour, and that clock skew of
+// some minutes between workers and the database does not free a live lock.
+export const LOCK_TTL_MS = 30 * ONE_MIN;
 
 export class WalletStatsService {
   stopping = false;
@@ -48,6 +53,7 @@ export class WalletStatsService {
   interval;
   walletStatsModel: WalletStatsModel;
   walletStatsWalletModel: WalletStatsWalletModel;
+  walletStatsLockModel: WalletStatsLockModel;
   coinModel: CoinModel;
   blockModel: BitcoinBlock;
   walletAddressModel: WalletAddressModel;
@@ -65,6 +71,7 @@ export class WalletStatsService {
   constructor({
     walletStatsModel = WalletStatsStorage,
     walletStatsWalletModel = WalletStatsWalletStorage,
+    walletStatsLockModel = WalletStatsLockStorage,
     coinModel = CoinStorage,
     blockModel = BitcoinBlockStorage,
     walletAddressModel = WalletAddressStorage,
@@ -78,6 +85,7 @@ export class WalletStatsService {
   }: {
     walletStatsModel?: WalletStatsModel;
     walletStatsWalletModel?: WalletStatsWalletModel;
+    walletStatsLockModel?: WalletStatsLockModel;
     coinModel?: CoinModel;
     blockModel?: BitcoinBlock;
     walletAddressModel?: WalletAddressModel;
@@ -91,6 +99,7 @@ export class WalletStatsService {
   } = {}) {
     this.walletStatsModel = walletStatsModel;
     this.walletStatsWalletModel = walletStatsWalletModel;
+    this.walletStatsLockModel = walletStatsLockModel;
     this.coinModel = coinModel;
     this.blockModel = blockModel;
     this.walletAddressModel = walletAddressModel;
@@ -608,6 +617,64 @@ export class WalletStatsService {
     if (!date) {
       return; // this week's snapshot already exists (or the schedule time hasn't passed)
     }
+    // Two collectors sharing a database must not write the same date at once: each
+    // run deletes the facts other runs left, so they would delete each other's rows.
+    const lock = { chain, network, date, owner: new ObjectID().toHexString() };
+    if (!(await this.walletStatsLockModel.acquire({ ...lock, now: new Date(this.nowFn()), ttlMs: LOCK_TTL_MS }))) {
+      logger.debug(`Wallet Stats: ${key} ${date} is being collected by another worker; skipping`);
+      return;
+    }
+    // Renewed on a timer rather than from the collection loop: a UTXO balance query
+    // is one long call with no loop to renew from.
+    // A renew that fails outright proves nothing either way, so the lock is also
+    // treated as lost once the last good renew is close to expiring.
+    let lost = false;
+    let renewedAt = this.nowFn();
+    const renew = async () => {
+      const at = this.nowFn();
+      const kept = await this.walletStatsLockModel.renew({ ...lock, now: new Date(at), ttlMs: LOCK_TTL_MS });
+      if (kept) {
+        renewedAt = at;
+      }
+      lost = lost || !kept;
+      return kept;
+    };
+    const heartbeat = setInterval(() => {
+      renew().catch(err => logger.warn(`Wallet Stats: could not renew the ${key} ${date} lock: ${err.message || err}`));
+    }, LOCK_TTL_MS / 3);
+    heartbeat.unref?.();
+    // force renews now, so the write that follows starts with a fresh lease
+    const keepLock = async (force = false) => {
+      if (lost || this.nowFn() - renewedAt > LOCK_TTL_MS * 0.75) {
+        return false;
+      }
+      return !force || (await renew().catch(() => false));
+    };
+    try {
+      await this.collectAndSave({ chain, network, date, watermark, now, keepLock });
+    } finally {
+      clearInterval(heartbeat);
+      await this.walletStatsLockModel.release(lock).catch(err =>
+        logger.warn(`Wallet Stats: could not release the ${key} ${date} lock: ${err.message || err}`)
+      );
+    }
+  }
+
+  private async collectAndSave(params: {
+    chain: string;
+    network: string;
+    date: string;
+    watermark: string | null;
+    now: Date;
+    keepLock: (force?: boolean) => Promise<boolean>;
+  }) {
+    const { chain, network, date, watermark, now, keepLock } = params;
+    const key = `${chain}:${network}`;
+    // The watermark was read before the lock. Another worker may have published this
+    // date in between.
+    if (await this.walletStatsModel.collection.findOne({ chain, network, date })) {
+      return;
+    }
     const asOf = new Date(`${date}T00:00:00Z`);
     const gaps = watermark ? this.missedSnapshotDates(now, watermark).filter(d => d !== date) : [];
 
@@ -617,7 +684,7 @@ export class WalletStatsService {
 
     const collected = Utils.isUtxoChain(chain)
       ? await this.collectUtxo({ chain, network, date, asOf, wallets })
-      : await this.collectEvm({ chain, network, date, asOf, wallets, watermark });
+      : await this.collectEvm({ chain, network, date, asOf, wallets, watermark, keepLock });
 
     if (!collected) {
       return; // a stop was requested mid-collection; skip the snapshot for this partial run
@@ -638,7 +705,10 @@ export class WalletStatsService {
     this.retryAfter.delete(key);
     snapshot.meta.gaps = gaps;
     snapshot.meta.completedAt = new Date(this.nowFn());
-    await this.persist({ chain, network, snapshot, walletFacts });
+    const saved = await this.persist({ chain, network, snapshot, walletFacts, keepLock: () => keepLock(true) });
+    if (!saved) {
+      logger.warn(`Wallet Stats: ${key} ${date} lost its lock to another worker; not saved`);
+    }
   }
 
   private async collectUtxo(params: {
@@ -664,8 +734,9 @@ export class WalletStatsService {
     asOf: Date;
     wallets: Array<{ _id: ObjectID }>;
     watermark: string | null;
+    keepLock?: () => Promise<boolean>;
   }): Promise<{ snapshot: IWalletStats; walletFacts: IWalletStatsWallet[] } | null> {
-    const { chain, network, date, asOf, wallets, watermark } = params;
+    const { chain, network, date, asOf, wallets, watermark, keepLock } = params;
     const csp: any = this.cspProvider.get({ chain, network });
 
     // Prior facts read by snapshotDate EQUALITY on the unique
@@ -762,6 +833,10 @@ export class WalletStatsService {
       if (every > 0 && processed % every === 0) {
         await this.waitFn(sleepMs);
       }
+      if (keepLock && !(await keepLock())) {
+        logger.warn(`Wallet Stats: ${chain}:${network} ${date} lost its lock to another worker; abandoning this run`);
+        return null;
+      }
     }
 
     const { snapshot, walletFacts } = this.buildSnapshot({ chain, network, date, wallets: collectedWallets, balances, activity, dups, nonces });
@@ -769,9 +844,23 @@ export class WalletStatsService {
     return { snapshot, walletFacts };
   }
 
-  async persist(params: { chain: string; network: string; snapshot: IWalletStats; walletFacts: IWalletStatsWallet[] }) {
+  // Returns false, having stopped part way, if keepLock reports the lock lost. It is
+  // checked before every write: deleting other runs' facts is only safe while no
+  // other run can be writing this date. Facts left behind by a stopped save carry
+  // this run's ID, so whichever run publishes the date removes them.
+  async persist(params: {
+    chain: string;
+    network: string;
+    snapshot: IWalletStats;
+    walletFacts: IWalletStatsWallet[];
+    keepLock?: () => Promise<boolean>;
+  }): Promise<boolean> {
     const { chain, network, snapshot, walletFacts } = params;
+    const keepLock = params.keepLock ?? (async () => true);
     const { runId } = snapshot.meta;
+    if (!(await keepLock())) {
+      return false;
+    }
     if (walletFacts.length) {
       await this.walletStatsWalletModel.collection.bulkWrite(
         walletFacts.map(fact => ({
@@ -784,6 +873,9 @@ export class WalletStatsService {
         { ordered: false }
       );
     }
+    if (!(await keepLock())) {
+      return false;
+    }
     // A failed earlier attempt at this date may have left facts for wallets this run
     // did not collect. The snapshot does not count them, so the API must not either.
     await this.walletStatsWalletModel.collection.deleteMany({
@@ -792,6 +884,9 @@ export class WalletStatsService {
       snapshotDate: snapshot.date,
       runId: { $ne: runId }
     });
+    if (!(await keepLock())) {
+      return false;
+    }
     // Snapshot upserted last and keyed on its unique {chain,network,date}, so a
     // re-run overwrites cleanly rather than duplicating.
     await this.walletStatsModel.collection.updateOne(
@@ -799,6 +894,7 @@ export class WalletStatsService {
       { $set: snapshot },
       { upsert: true }
     );
+    return true;
   }
 
   // Default token-activity probe: the newest non-spam ERC-20 transfer since `since` across
