@@ -3476,6 +3476,39 @@ describe('Wallet service', function() {
         );
       }
 
+      it('should reject an access update until the wallet is complete', async function() {
+        const mutate = util.promisify(mutateWalletDoc);
+        const snapshot = util.promisify(snapshotState);
+        const addAccess = util.promisify(ws.addAccess).bind(ws);
+
+        // Keep a valid copayer record and vary only the stored completion status.
+        await mutate(doc => { doc.status = 'pending'; });
+        const before = await snapshot();
+
+        await assert.rejects(addAccess({ ...opts, signature: 'xx' }), { code: 'NOT_AUTHORIZED' });
+        await assert.rejects(addAccess(opts), { code: 'WALLET_NOT_COMPLETE' });
+        (await snapshot()).should.deep.equal(before);
+
+        await mutate(doc => { doc.status = 'complete'; });
+        await addAccess(opts);
+        const updatedWallet = await util.promisify(ws.storage.fetchWallet).call(ws.storage, wallet.id);
+        const updatedLookup = await ws.storage.fetchCopayerLookup(opts.copayerId);
+        updatedWallet.getCopayer(opts.copayerId).requestPubKeys[0].key.should.equal(opts.requestPubKey);
+        updatedLookup.requestPubKeys[0].key.should.equal(opts.requestPubKey);
+      });
+
+      it('should handle an unexpected key update error before persisting', function() {
+        sinon.stub(wallet, 'addCopayerRequestKey').throws(new Error('Unexpected model error'));
+        const store = sinon.spy(ws.storage, 'storeWalletAndUpdateCopayersLookup');
+        const completed = sinon.spy();
+
+        ws._addKeyToCopayer(wallet, wallet.copayers[0], opts, completed);
+
+        completed.calledOnce.should.equal(true);
+        completed.firstCall.args[0].message.should.equal('Internal server error');
+        store.called.should.equal(false);
+      });
+
       it('should return NOT_AUTHORIZED when the target copayer is missing from the wallet', function(done) {
         mutateWalletDoc(doc => {
           doc.copayers = doc.copayers.filter(c => c.id !== opts.copayerId);
