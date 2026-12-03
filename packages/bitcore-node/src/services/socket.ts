@@ -11,6 +11,26 @@ import { Auth, VerificationPayload } from '../utils/auth';
 import { Config, ConfigService } from './config';
 import { Event, EventService } from './event';
 
+const publicKeyHex = /^(?:0[23][0-9a-f]{64}|04[0-9a-f]{128})$/i;
+
+function walletRoomKey(pubKey: string): string {
+  // Wallet registration preserves the original spelling. Fold hex case so both spellings
+  // reach the same room, while legacy identifiers keep their original room names.
+  return typeof pubKey === 'string' && publicKeyHex.test(pubKey) ? pubKey.toLowerCase() : pubKey;
+}
+
+function personalWalletRooms(wallets: { pubKey: string }[]): Map<string, string> {
+  const rooms = new Map<string, string>();
+  for (const { pubKey } of wallets) {
+    const roomKey = walletRoomKey(pubKey);
+    // Keep a single stored spelling. If aliases share a room, use its lowercase
+    // key as the event label regardless of which record Mongo returned first.
+    if (!rooms.has(roomKey)) rooms.set(roomKey, pubKey);
+    else if (rooms.get(roomKey) !== pubKey) rooms.set(roomKey, roomKey);
+  }
+  return rooms;
+}
+
 function SanitizeWallet(x: { wallets?: ObjectID[] }) {
   const sanitized: any = Object.assign({}, x, { wallets: new Array<ObjectID>() });
   if (sanitized.wallets && sanitized.wallets.length > 0) {
@@ -64,19 +84,23 @@ export class SocketService {
       this.io = new SocketIO.Server(server);
       this.io.sockets.on('connection', socket => {
         socket.on('room', (room: string, payload: VerificationPayload) => {
+          if (typeof room !== 'string') {
+            socket.emit('failure', { message: 'Invalid room' });
+            return;
+          }
           const chainNetwork = room.slice(0, room.lastIndexOf('/') + 1);
           const roomName = room.slice(room.lastIndexOf('/') + 1);
           switch (roomName) {
             case 'wallets':
-              if (bwsKeys.includes(payload.pubKey) && this.validateRequest(payload)) {
+              if (payload && bwsKeys.includes(payload.pubKey) && this.validateRequest(payload)) {
                 socket.join(room);
               } else {
                 socket.emit('failure', { message: 'Authentication failed' });
               }
               break;
             case 'wallet':
-              if (this.validateRequest(payload)) {
-                socket.join(chainNetwork + payload.pubKey);
+              if (typeof payload?.pubKey === 'string' && this.validateRequest(payload)) {
+                socket.join(chainNetwork + walletRoomKey(payload.pubKey));
               } else {
                 socket.emit('failure', { message: 'Authentication failed' });
               }
@@ -112,11 +136,12 @@ export class SocketService {
           if (tx.wallets && tx.wallets.length) {
             const objectIds = tx.wallets.map(w => new ObjectID(w));
             const wallets = await WalletStorage.collection.find({ _id: { $in: objectIds } }).toArray();
+            // BWS receives one event per stored record; personal subscribers receive one per room.
             for (const wallet of wallets) {
               this.io.sockets.in(`/${chain}/${network}/wallets`).emit('tx', { pubKey: wallet.pubKey, tx });
-              this.io.sockets
-                .in(`/${chain}/${network}/${wallet.pubKey}`)
-                .emit('tx', { pubKey: wallet.pubKey, tx: sanitizedTx });
+            }
+            for (const [roomKey, pubKey] of personalWalletRooms(wallets)) {
+              this.io.sockets.in(`/${chain}/${network}/${roomKey}`).emit('tx', { pubKey, tx: sanitizedTx });
             }
           }
         }
@@ -143,11 +168,12 @@ export class SocketService {
           if (coin.wallets && coin.wallets.length) {
             const objectIds = coin.wallets.map(w => new ObjectID(w));
             const wallets = await WalletStorage.collection.find({ _id: { $in: objectIds } }).toArray();
+            // BWS receives one event per stored record; personal subscribers receive one per room.
             for (const wallet of wallets) {
               this.io.sockets.in(`/${chain}/${network}/wallets`).emit('coin', { pubKey: wallet.pubKey, coin });
-              this.io.sockets
-                .in(`/${chain}/${network}/${wallet.pubKey}`)
-                .emit('coin', { pubKey: wallet.pubKey, coin: sanitizedCoin });
+            }
+            for (const [roomKey, pubKey] of personalWalletRooms(wallets)) {
+              this.io.sockets.in(`/${chain}/${network}/${roomKey}`).emit('coin', { pubKey, coin: sanitizedCoin });
             }
           }
         }
