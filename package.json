@@ -42,7 +42,7 @@
   ],
   "scripts": {
     "postinstall": "npm run compile",
-    "compile": "npm run compile -w @bitpay-labs/bitcore-logging -w @bitpay-labs/crypto-wallet-core -w @bitpay-labs/bitcore-contracts -w @bitpay-labs/bitcore-wallet-service -w @bitpay-labs/bitcore-wallet-client -w @bitpay-labs/bitcore-client -w @bitpay-labs/bitcore-cli -w @bitpay-labs/bitcore-node",
+    "compile": "npm run compile -w @bitpay-labs/bitcore-logging -w @bitpay-labs/crypto-wallet-core -w @bitpay-labs/crypto-rpc -w @bitpay-labs/bitcore-contracts -w @bitpay-labs/bitcore-wallet-service -w @bitpay-labs/bitcore-wallet-client -w @bitpay-labs/bitcore-client -w @bitpay-labs/bitcore-cli -w @bitpay-labs/bitcore-node",
     "build": "docker build -t bitcore-node . ",
     "build:docker": "npm run build:docker -w @bitpay-labs/bitcore-node -w @bitpay-labs/bitcore-wallet-service",
     "watch": "npm run watch -w @bitpay-labs/bitcore-client --",
