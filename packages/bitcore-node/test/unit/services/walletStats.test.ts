@@ -5,7 +5,7 @@ import * as sinon from 'sinon';
 import logger from '../../../src/logger';
 import { WalletStatsStorage } from '../../../src/models/walletStats';
 import { WalletStatsWalletStorage } from '../../../src/models/walletStatsWallet';
-import { LOCK_TTL_MS, WalletStatsService } from '../../../src/services/walletStats';
+import { LOCK_TTL_MS, NATIVE_PROBE_MAX_PAGES, WalletStatsService } from '../../../src/services/walletStats';
 
 describe('WalletStats Service', function() {
   const sandbox = sinon.createSandbox();
@@ -1038,6 +1038,12 @@ describe('WalletStats Service', function() {
       expect(await call(makeSvc('key'))).to.deep.equal(new Date('2026-07-30T00:00:00Z'));
     });
 
+    it('reads one page only', async () => {
+      const get = sandbox.stub(axios, 'get').resolves({ data: { result: [{ block_timestamp: '2026-07-31T00:00:00Z', possible_spam: true }], cursor: 'more' } });
+      await call(makeSvc('key'));
+      expect(get.callCount).to.equal(1);
+    });
+
     it('asks for more than one row so a spam row cannot crowd out a real one', async () => {
       const get = sandbox.stub(axios, 'get').resolves({ data: { result: [] } });
       await call(makeSvc('key'));
@@ -1119,6 +1125,46 @@ describe('WalletStats Service', function() {
       expect(get.firstCall.args[0]).to.equal('https://deep-index.moralis.io/api/v2.2/0xAbC');
       expect(get.firstCall.args[1].params).to.include({ order: 'DESC', from_date: '2025-08-03T00:00:00.000Z' });
       expect(get.firstCall.args[1].params.limit).to.be.greaterThan(25);
+    });
+
+    it('follows the cursor past a page of incoming transactions to the last send', async () => {
+      const incoming = Array.from({ length: 100 }, () => ({ block_timestamp: '2026-07-31T00:00:00Z', from_address: '0xdust' }));
+      const get = sandbox.stub(axios, 'get');
+      get.onCall(0).resolves({ data: { result: incoming, cursor: 'page2' } });
+      get.onCall(1).resolves({ data: { result: [{ block_timestamp: '2026-03-01T00:00:00Z', from_address: '0xabc' }], cursor: 'page3' } });
+      expect(await call(makeSvc('key'))).to.deep.equal(new Date('2026-03-01T00:00:00Z'));
+      expect(get.callCount).to.equal(2); // stops at the first page with a send
+      expect(get.secondCall.args[1].params.cursor).to.equal('page2');
+    });
+
+    it('reads to the end of the lookback before deciding the address never sent', async () => {
+      const get = sandbox.stub(axios, 'get');
+      get.onCall(0).resolves({ data: { result: [{ block_timestamp: '2026-07-31T00:00:00Z', from_address: '0xdust' }], cursor: 'p2' } });
+      get.onCall(1).resolves({ data: { result: [{ block_timestamp: '2026-01-31T00:00:00Z', from_address: '0xdust' }], cursor: null } });
+      expect(await call(makeSvc('key'))).to.equal(null);
+      expect(get.callCount).to.equal(2);
+    });
+
+    it('errors the wallet rather than calling it inactive when the page cap cuts history short', async () => {
+      const get = sandbox.stub(axios, 'get').resolves({
+        data: { result: [{ block_timestamp: '2026-07-31T00:00:00Z', from_address: '0xdust' }], cursor: 'more' }
+      });
+      let caught: any;
+      // A second, readable address must not hide the first one's unread history.
+      await call(makeSvc('key'), ['0xabc', '0xdef']).catch((err: any) => (caught = err));
+      expect(caught?.message).to.include('page cap');
+      expect(get.callCount).to.equal(NATIVE_PROBE_MAX_PAGES);
+    });
+
+    it('retries a rate-limited page instead of dropping the pages already read', async () => {
+      const get = sandbox.stub(axios, 'get');
+      get.onCall(0).resolves({ data: { result: [{ block_timestamp: '2026-07-31T00:00:00Z', from_address: '0xdust' }], cursor: 'p2' } });
+      get.onCall(1).rejects(Object.assign(new Error('Request failed with status code 429'), { response: { status: 429 } }));
+      get.onCall(2).resolves({ data: { result: [{ block_timestamp: '2026-02-01T00:00:00Z', from_address: '0xabc' }] } });
+      const svc: any = makeSvc('key');
+      svc.waitFn = async () => {};
+      expect(await call(svc)).to.deep.equal(new Date('2026-02-01T00:00:00Z'));
+      expect(get.thirdCall.args[1].params.cursor).to.equal('p2');
     });
 
     it('returns null when the address only received', async () => {

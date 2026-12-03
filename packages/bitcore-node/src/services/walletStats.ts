@@ -38,9 +38,11 @@ export interface MoralisTransfer {
 // provider honours the flag on this endpoint. That second filter is why the probe
 // can no longer ask for a single row: one spam transfer would fill the only slot.
 export const SPAM_SAFE_PROBE_LIMIT = 25;
-// Incoming dust fills the newest rows of a busy address, so the native lookup reads a
-// full page to find the last transaction the wallet itself sent.
+// Incoming dust fills the newest rows of a busy address, so the native lookup reads
+// full pages, following the cursor until it finds a transaction the address sent or
+// the lookback runs out. The page cap only guards against a cursor that never ends.
 export const NATIVE_PROBE_LIMIT = 100;
+export const NATIVE_PROBE_MAX_PAGES = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Lease on a snapshot date's lock, renewed every third of it while collecting. Long
 // enough that a crashed run's lock expires within the hour, and that clock skew of
@@ -363,7 +365,8 @@ export class WalletStatsService {
         return await fn();
       } catch (err: any) {
         const message = err?.message || '';
-        const is429 = message.includes('Too Many Requests') || err?.status === 429 || err?.statusCode === 429;
+        const is429 =
+          message.includes('Too Many Requests') || err?.status === 429 || err?.statusCode === 429 || err?.response?.status === 429;
         if (!is429 || this.stopping || this.nowFn() - start >= maxRetryMs) {
           throw err;
         }
@@ -917,13 +920,15 @@ export class WalletStatsService {
       kind: 'native',
       path: address => address,
       query: { limit: NATIVE_PROBE_LIMIT },
+      maxPages: NATIVE_PROBE_MAX_PAGES,
       pick: (rows, address) => rows.find(row => row.from_address?.toLowerCase() === address.toLowerCase() && row.block_timestamp)
     });
   }
 
-  // One Moralis request per address (formatMoralisChainId from the adapters util; apiKey
-  // from config), newest matching row wins. No apiKey configured => null without a
-  // request. A failed address is skipped, but if every address fails this throws so the
+  // Reads each address's newest rows from Moralis (formatMoralisChainId from the adapters
+  // util; apiKey from config), following the cursor for up to maxPages until a row
+  // matches or the rows run out; the newest match across addresses wins. No apiKey configured => null
+  // without a request. A failed address is skipped, but if every address fails this throws so the
   // wallet counts as errored rather than inactive.
   // TODO: migrate onto MoralisClient once the external client extraction lands.
   private async probeMoralis(params: {
@@ -934,9 +939,10 @@ export class WalletStatsService {
     kind: string;
     path: (address: string) => string;
     query: Record<string, unknown>;
+    maxPages?: number;
     pick: (rows: MoralisTransfer[], address: string) => MoralisTransfer | undefined;
   }): Promise<Date | null> {
-    const { chain, network, addresses, since, kind, path, query, pick } = params;
+    const { chain, network, addresses, since, kind, path, query, pick, maxPages = 1 } = params;
     const apiKey = this.configService.get()?.externalProviders?.moralis?.apiKey;
     if (!apiKey) {
       return null;
@@ -950,19 +956,37 @@ export class WalletStatsService {
     let failed = 0;
     for (const address of addresses) {
       try {
-        const { data } = await axios.get<{ result?: MoralisTransfer[] }>(
-          `https://deep-index.moralis.io/api/v2.2/${path(address)}`,
-          {
-            params: { chain: moralisChain, from_date: since.toISOString(), order: 'DESC', ...query },
-            headers: { 'X-API-Key': apiKey },
-            timeout: 30000
-          }
-        );
-        const timestamp = pick(data?.result || [], address)?.block_timestamp;
+        let cursor: string | undefined;
+        let page = 0;
+        let match: MoralisTransfer | undefined;
+        do {
+          const pageCursor = cursor;
+          const { data } = await this.withRateLimitRetry(() =>
+            axios.get<{ result?: MoralisTransfer[]; cursor?: string }>(`https://deep-index.moralis.io/api/v2.2/${path(address)}`, {
+              params: { chain: moralisChain, from_date: since.toISOString(), order: 'DESC', ...query, ...(pageCursor ? { cursor: pageCursor } : {}) },
+              headers: { 'X-API-Key': apiKey },
+              timeout: 30000
+            })
+          );
+          match = pick(data?.result || [], address);
+          cursor = data?.cursor || undefined;
+          page++;
+        } while (!match && cursor && page < maxPages);
+        if (!match && cursor && maxPages > 1) {
+          // Reporting nothing found would mark the wallet inactive when its history
+          // was simply not read to the end.
+          throw Object.assign(new Error(`${kind} activity probe hit the ${maxPages} page cap before the end of the lookback`), {
+            pageCap: true
+          });
+        }
+        const timestamp = match?.block_timestamp;
         if (timestamp && (!latest || new Date(timestamp) > latest)) {
           latest = new Date(timestamp);
         }
       } catch (err: any) {
+        if (err?.pageCap) {
+          throw err; // one address's unread history would leave the whole wallet's date wrong
+        }
         failed++;
         lastError = err;
         logger.warn(`Wallet Stats: ${kind} activity probe failed for ${chain}:${network} ${address}: ${err.message || err}`);
