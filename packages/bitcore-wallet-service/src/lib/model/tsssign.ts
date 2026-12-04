@@ -71,6 +71,7 @@ export interface ITssSigGenModel {
    * Session expires after this many milliseconds.
    */
   timeLimit?: number;
+  expireAt: Date;
   /**
    * The signature generated as the result of the TSS signature generation process.
    * The signature can be generated along a derivation path, which produces a pubKey that's
@@ -103,6 +104,7 @@ export class TssSigGenModel implements ITssSigGenModel {
   schemeVersion: number;
   createdOn: number;
   timeLimit?: number;
+  expireAt: Date;
   __v: number;
 
 
@@ -122,6 +124,7 @@ export class TssSigGenModel implements ITssSigGenModel {
     x.timeLimit = (timeLimit === 0
       ? MAX_TIME_LIMIT
       : Math.min(timeLimit || Defaults.TSS_SIGGEN_TIME_LIMIT, MAX_TIME_LIMIT)) * ONE_MINUTE;
+    x.expireAt = new Date(x.createdOn + x.timeLimit);
     x.m = m;
     x.participants = [{
       partyId,
@@ -141,6 +144,7 @@ export class TssSigGenModel implements ITssSigGenModel {
     x.schemeVersion = obj.schemeVersion;
     x.createdOn = obj.createdOn;
     x.timeLimit = obj.timeLimit;
+    x.expireAt = obj.expireAt;
     x.m = obj.m;
     x.participants = obj.participants;
     x.rounds = obj.rounds;

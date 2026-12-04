@@ -1240,6 +1240,16 @@ describe('TSS', function() {
         session.participants.should.deep.equal([{ partyId: 0, copayerId: copayerIds[0] }]);
       });
 
+      it('should expire the session at its time limit', async function() {
+        const res = await post(path, { message: broadcastMessage(0), m: 2, version: 1.1, timeLimit: 5 }, partyAuth(0));
+        res.status.should.equal(200);
+
+        const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+        session.expireAt.getTime().should.equal(session.createdOn + 5 * 60 * 1000);
+        const indexes = await storage.db.collection(BWS.Storage.collections.TSS_SIGN).indexes();
+        indexes.find(index => index.key.expireAt).expireAfterSeconds.should.equal(0);
+      });
+
       it('should let another copayer join with its round 0 message', async function() {
         (await post(path, { message: broadcastMessage(0), m: 2, version: 1.1 }, partyAuth(0))).status.should.equal(200);
 
