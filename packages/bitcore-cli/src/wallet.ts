@@ -664,20 +664,21 @@ export class Wallet implements IWallet {
 
     const sigs: string[] = [];
 
-    const inputPaths = !isUtxo && !txp.inputPaths?.length ? ['m/0/0'] : txp.inputPaths;
     const tx = BWCUtils.buildTx(txp);
+    const txHex = tx.uncheckedSerialize();
+    const rawTxs: string[] = Array.isArray(txHex) ? txHex : [txHex];
+    const inputPaths = isUtxo ? txp.inputPaths : rawTxs.map(() => 'm/0/0');
     const xPubKey = new BitcoreLib.HDPublicKey(this.#walletData.credentials.clientDerivedPublicKey);
 
     for (let i = 0; i < inputPaths.length; i++) {
       const derivationPath = inputPaths[i];
       const pubKey = xPubKey.deriveChild(derivationPath).publicKey.toString();
-      const txHex = tx.uncheckedSerialize();
 
       const messageHash = Transactions.getSighash({
         chain: this.chain,
         network: this.network,
-        tx: Array.isArray(txHex) ? txHex[0] : txHex,
-        index: i,
+        tx: isUtxo ? rawTxs[0] : rawTxs[i],
+        index: isUtxo ? i : 0,
         utxos: txp.inputs,
         pubKey
       });
