@@ -912,15 +912,24 @@ export class API extends EventEmitter {
    * Get current fee levels for the specified network
    * @param {string} chain 'btc' (default) or 'bch'
    * @param {string} network 'livenet' (default) or 'testnet'
+   * @param {object} [opts] Optional parameters
+   * @param {number|string} [opts.txType] Transaction type for fee calculation
    * @param {function} [cb] DEPRECATED: Callback function in the standard form (err, levels)
    * @returns {object} An object with fee level information
    */
   async getFeeLevels(
     chain,
     network,
+    opts?: {
+      txType?: number | string;
+    },
     /** @deprecated */
     cb?: (err?: Error, levels?: any) => void
   ) {
+    if (typeof opts === 'function') {
+      cb = opts;
+      opts = {};
+    }
     if (cb) {
       log.warn('DEPRECATED: getFeeLevels will remove callback support in the future.');
     }
@@ -929,7 +938,12 @@ export class API extends EventEmitter {
       $.checkArgument(chain || Constants.CHAINS.includes(chain));
       $.checkArgument(network || ['livenet', 'testnet'].includes(network));
 
-      const { body: result } = await this.request.get(`/v2/feelevels/?coin=${chain || 'btc'}&network=${network || 'livenet'}`);
+      const qs = [];
+      if (opts?.txType) {
+        qs.push(`txType=${opts.txType}`);
+      }
+
+      const { body: result } = await this.request.get(`/v2/feelevels/?coin=${chain || 'btc'}&network=${network || 'livenet'}${qs.length ? '&' + qs.join('&') : ''}`);
       if (cb) { cb(null, result); }
       return result;
     } catch (err) {

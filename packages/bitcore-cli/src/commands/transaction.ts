@@ -66,7 +66,7 @@ export function command() {
       }
       return tag; // keep it a string
     })
-    .option('--txType <type>', '(EVM only) Transaction type. Options: 0 (legacy) or 2 (EIP-1559)', '2')
+    .option('--txType <type>', '(EVM only) Transaction type. Options: 0 (legacy) or 2 (EIP-1559). Default: 2')
     .option('--dry-run', 'Only create the transaction proposal without broadcasting')
     .hook('preAction', (thisCommand) => {
       const opts = thisCommand.opts();
@@ -215,7 +215,7 @@ export async function createTransaction(
   }
 
   let customFeeRate: string | symbol = opts.feeRate;
-  if (feeLevel === 'custom' && customFeeRate == null) {
+  if (feeLevel === 'custom' && customFeeRate == null && opts.fee == null) {
     const [defaultFeeRate, feeUnits] = Utils.displayFeeRate(chain, defaultLevel.feePerKb).split(' ');
     customFeeRate = await prompt.text({
       message: `Enter a custom fee rate in ${feeUnits}:`,
@@ -247,12 +247,24 @@ export async function createTransaction(
     fee: opts.fee != null ? BigInt(Math.ceil(parseFloat(opts.fee))) : undefined,
     sendMax,
     tokenAddress: tokenObj?.contractAddress,
-    flags: opts.flags,
-    txType: opts.txType ?? (wallet.isEvm() ? 2 : undefined),
-    maxGasFee: opts.txType == '2' && customFeeRate != null ? Number(customFeeRate) : undefined,
-    priorityGasFee: opts.priorityFeeRate != null ? Number(opts.priorityFeeRate) : undefined,
-    destinationTag: opts.destinationTag
+    flags: wallet.isXrp() ? opts.flags : undefined,
+    txType: wallet.isEvm() ? opts.txType ?? 2 : (wallet.isXrp() ? opts.txType : undefined),
+    maxGasFee: undefined,
+    priorityGasFee: undefined,
+    destinationTag: wallet.isXrp() ? opts.destinationTag : undefined
   };
+
+  if (wallet.isEvm() && txpParams.txType == '2') {
+    if (customFeeRate != null) {
+      txpParams.feeLevel = undefined;
+      txpParams.feePerKb = undefined;
+      txpParams.fee = undefined;
+      txpParams.maxGasFee = Number(customFeeRate);
+    } else {
+      txpParams.maxGasFee = undefined;
+    }
+    txpParams.priorityGasFee = opts.priorityFeeRate != null ? Number(opts.priorityFeeRate) : undefined;
+  }
 
   let txp: Txp = await wallet.client.createTxProposal({
     ...txpParams,

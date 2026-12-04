@@ -314,6 +314,13 @@ export class EthChain implements IChain {
     if (Number(txType) === 2 && Common.Utils.isNumber(opts.feePerKb)) {
       feePerKb = opts.feePerKb;
     }
+    // If a fixed fee is given, and the calculated fee is within 1% of the fixed fee...
+    if (fixedFee != null && (Math.abs((fixedFee - fee) / fixedFee) < 0.01)) {
+      // ...then, use the given fixed fee.
+      // These can be off due to rounding when calculating the gasPrice = feePerKb = fixedFee / gas (see above).
+      // The client will result in a verification error if the returned txp fee is slightly off from the given fee.
+      fee = fixedFee;
+    }
     return { feePerKb, gasPrice, gasLimit, maxGasFee, priorityGasFee, fee };
   }
 

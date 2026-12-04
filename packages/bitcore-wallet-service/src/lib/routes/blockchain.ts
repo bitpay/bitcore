@@ -87,10 +87,11 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
 
     respondWithPublicServer(req, res, context, server =>
       callbackResult(resolve => {
-        const opts: { coin?: string; network?: string; chain?: string } = {};
+        const opts: { coin?: string; network?: string; chain?: string; txType?: string } = {};
         if (req.query.coin) opts.coin = req.query.coin as string;
         if (req.query.chain || req.query.coin) opts.chain = (req.query.chain || req.query.coin) as string;
         if (req.query.network) opts.network = req.query.network as string;
+        if (req.query.txType) opts.txType = req.query.txType as string;
         server.getFeeLevels(opts, resolve);
       })
     );

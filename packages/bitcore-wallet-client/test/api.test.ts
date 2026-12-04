@@ -1532,7 +1532,7 @@ describe('client API', function() {
 
         let notifications = [];
         clients[0]._fetchLatestNotifications(5, (err) => {
-          should.not.exist(err);
+          if (err) return done(err);
           notifications.map(n => n.type).should.deep.equal(['NewCopayer', 'WalletComplete']);
           clock.tick(2000);
           notifications = [];
@@ -1541,7 +1541,7 @@ describe('client API', function() {
             notifications.length.should.equal(0);
             clock.tick(2000);
             clients[1].createAddress(null, (err, x) => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0]._fetchLatestNotifications(5, () => {
                 notifications.map(n => n.type).should.deep.equal(['NewAddress']);
                 clock.tick(2000);
@@ -1549,7 +1549,7 @@ describe('client API', function() {
                 clients[0]._fetchLatestNotifications(5, () => {
                   notifications.length.should.equal(0);
                   clients[1].createAddress(null, (err, x) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     clock.tick(60 * 1000);
                     clients[0]._fetchLatestNotifications(5, () => {
                       notifications.length.should.equal(0);
@@ -1606,13 +1606,13 @@ describe('client API', function() {
 
       const spy = sandbox.spy(clients[0].request, 'post');
       clients[0].createWallet('mywallet', 'pepe', 1, 1, {}, (err, secret) => {
-        should.not.exist(err);
+        if (err) return done(err);
         const url = spy.getCall(0).args[0];
         const body = JSON.stringify(spy.getCall(0).args[1]);
         url.should.contain('/wallets');
         body.should.not.contain('mywallet');
         clients[0].getStatus({}, (err, status) => {
-          should.not.exist(err);
+          if (err) return done(err);
           status.wallet.name.should.equal('mywallet');
           done();
         });
@@ -1631,13 +1631,13 @@ describe('client API', function() {
 
       const spy = sandbox.spy(clients[0].request, 'post');
       clients[0].createWallet('mywallet', 'pepe', 1, 1, {}, (err, secret) => {
-        should.not.exist(err);
+        if (err) return done(err);
         const url = spy.getCall(1).args[0];
         const body = JSON.stringify(spy.getCall(1).args[1]);
         url.should.contain('/copayers');
         body.should.not.contain('pepe');
         clients[0].getStatus({}, (err, status) => {
-          should.not.exist(err);
+          if (err) return done(err);
           status.wallet.copayers[0].name.should.equal('pepe');
           done();
         });
@@ -1664,7 +1664,7 @@ describe('client API', function() {
         id: '123'
       };
       clients[0].request.post('/v2/wallets/', args, (err, wallet) => {
-        should.not.exist(err);
+        if (err) return done(err);
         const c = clients[0].credentials;
 
         const args = {
@@ -1683,11 +1683,11 @@ describe('client API', function() {
         const hash = Utils.getCopayerHash(args.name, args.xPubKey, args.requestPubKey);
         args.copayerSignature = Utils.signMessage(hash, wpk);
         clients[0].request.post('/v2/wallets/123/copayers', args, (err, wallet) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].openWallet(null, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[0].getStatus({}, (err, status) => {
-              should.not.exist(err);
+              if (err) return done(err);
               const wallet = status.wallet;
               wallet.name.should.equal('mywallet');
               should.not.exist(wallet.encryptedName);
@@ -1712,7 +1712,7 @@ describe('client API', function() {
 
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, () => {
         clients[0].getBalance({}, (err, balance) => {
-          should.not.exist(err);
+          if (err) return done(err);
           balance.totalAmount.should.equal(0);
           balance.availableAmount.should.equal(0);
           balance.lockedAmount.should.equal(0);
@@ -1762,11 +1762,11 @@ describe('client API', function() {
 
       helpers.createAndJoinWallet(clients, keys, 2, 3, {}, () => {
         clients[0].getBalance({}, (err, x) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[1].getBalance({}, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[2].getBalance({}, (err, x) => {
-              should.not.exist(err);
+              if (err) return done(err);
               done();
             });
           });
@@ -1795,7 +1795,7 @@ describe('client API', function() {
         if (++checks == 2) done();
       });
       clients[0].createWallet('mywallet', 'creator', 2, 2, {}, (err, secret) => {
-        should.not.exist(err);
+        if (err) return done(err);
         clients[0].isComplete().should.equal(false);
         clients[0].credentials.isComplete().should.equal(false);
 
@@ -1811,10 +1811,10 @@ describe('client API', function() {
         );
 
         clients[1].joinWallet(secret, 'guest', {}, (err, wallet) => {
-          should.not.exist(err);
+          if (err) return done(err);
           wallet.name.should.equal('mywallet');
           clients[0].openWallet(null, (err, walletStatus) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(walletStatus);
             (walletStatus.copayers || []).every(c => ['creator', 'guest'].includes(c.name)).should.be.true;
             if (++checks == 2) done();
@@ -1835,7 +1835,7 @@ describe('client API', function() {
       );
 
       clients[0].createWallet('XXX', 'creator', 2, 3, {}, (err, secret) => {
-        should.not.exist(err);
+        if (err) return done(err);
         const k2 = new Key({ seedData: k.get(null, true).mnemonic, seedType: 'mnemonic' });
         clients[1].fromString(
           k2.createCredentials(null, {
@@ -1851,7 +1851,7 @@ describe('client API', function() {
           clients[1].credentials.walletName.should.equal('XXX');
           clients[1].credentials.m.should.equal(2);
           clients[1].credentials.n.should.equal(3);
-          should.not.exist(err);
+          if (err) return done(err);
           done();
         });
       });
@@ -1877,7 +1877,7 @@ describe('client API', function() {
           network: 'testnet'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const k2 = new Key({ seedType: 'new' });
           clients[1].fromString(
             k2.createCredentials(null, {
@@ -1892,7 +1892,7 @@ describe('client API', function() {
           clients[1].credentials.rootPath.should.equal("m/48'/1'/5'");
 
           clients[1].joinWallet(secret, 'guest', {}, (err, wallet) => {
-            should.not.exist(err);
+            if (err) return done(err);
             wallet.name.should.equal('mywallet');
             wallet.copayers[0].name.should.equal('creator');
             wallet.copayers[1].name.should.equal('guest');
@@ -1922,7 +1922,7 @@ describe('client API', function() {
           network: 'testnet'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const k2 = new Key({ seedType: 'new' });
           clients[1].fromString(
             k2.createCredentials(null, {
@@ -2111,7 +2111,7 @@ describe('client API', function() {
       );
 
       clients[0].createWallet('mywallet', 'creator', 1, 2, {}, (err, secret) => {
-        should.not.exist(err);
+        if (err) return done(err);
         should.exist(secret);
         clients[1].fromString(
           k.createCredentials(null, {
@@ -2129,7 +2129,7 @@ describe('client API', function() {
             dryRun: true
           },
           (err, wallet) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(wallet);
             wallet.status.should.equal('pending');
             wallet.copayers.length.should.equal(1);
@@ -2159,11 +2159,11 @@ describe('client API', function() {
           network: 'testnet'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(secret);
 
           clients[0].getStatus({}, (err, status) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(status);
             status.wallet.status.should.equal('pending');
             should.exist(status.wallet.secret);
@@ -2193,9 +2193,9 @@ describe('client API', function() {
           network: 'testnet'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].getStatus({}, (err, status) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.not.exist(status.wallet.publicKeyRing);
             status.wallet.status.should.equal('complete');
             done();
@@ -2223,13 +2223,13 @@ describe('client API', function() {
           network: 'testnet'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].getStatus(
             {
               includeExtendedInfo: true
             },
             (err, status) => {
-              should.not.exist(err);
+              if (err) return done(err);
               status.wallet.publicKeyRing.length.should.equal(1);
               status.wallet.status.should.equal('complete');
               done();
@@ -2259,13 +2259,13 @@ describe('client API', function() {
         },
         err => {
           const key = clients[0].credentials.walletPrivKey;
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].getStatus(
             {
               includeExtendedInfo: true
             },
             (err, status) => {
-              should.not.exist(err);
+              if (err) return done(err);
               status.wallet.publicKeyRing.length.should.equal(1);
               status.wallet.status.should.equal('complete');
               const key2 = status.customData.walletPrivKey;
@@ -2301,13 +2301,13 @@ describe('client API', function() {
           const skey = clients[0].credentials.sharedEncryptingKey;
           delete clients[0].credentials.walletPrivKey;
           delete clients[0].credentials.sharedEncryptingKey;
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].getStatus(
             {
               includeExtendedInfo: true
             },
             (err, status) => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].credentials.walletPrivKey.should.equal(wkey);
               clients[0].credentials.sharedEncryptingKey.should.equal(skey);
               done();
@@ -2342,9 +2342,9 @@ describe('client API', function() {
           network: 'livenet'
         },
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].openWallet(null, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[0].credentials.xPubKey.should.equal(
               'xpub6BosfCnifzxcFwrSzQiqu2DBVTshkCXacvNsWGYJVVhhawA7d4R5WSWGFNbi8Aw6ZRc1brxMyWMzG3DSSSSoekkudhUd9yLb6qx39T9nMdj'
             );
@@ -2381,10 +2381,10 @@ describe('client API', function() {
           network: 'livenet'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(secret);
           clients[0].openWallet(null, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[0].credentials.xPubKey.should.equal(
               'xpub6CKZtUaK1YHpQbg6CLaGRmsMKLQB1iKzsvmxtyHD6X7gzLqCB2VNZYd1XCxrccQnE8hhDxtYbR1Sakkvisy2J4CcTxWeeGjmkasCoNS9vZm'
             );
@@ -2414,9 +2414,9 @@ describe('client API', function() {
           coin: 'bch'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].getStatus({}, (err, status) => {
-            should.not.exist(err);
+            if (err) return done(err);
             status.wallet.coin.should.equal('bch');
             done();
           });
@@ -2446,10 +2446,10 @@ describe('client API', function() {
           coin: 'bch'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
 
           clients[0].createAddress(null, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             x.coin.should.equal('bch');
             x.network.should.equal('livenet');
             x.address.should.equal('qrvcdmgpk73zyfd8pmdl9wnuld36zh9n4gms8s0u59');
@@ -2468,7 +2468,7 @@ describe('client API', function() {
         { network: 'livenet', addressType: 'P2WPKH', useNativeSegwit: true },
         w => {
           clients[0].createAddress(null, (err, client) => {
-            should.not.exist(err);
+            if (err) return done(err);
             client.address.should.include('bc1');
             client.address.length.should.equal(42);
             client.type.should.equal('P2WPKH');
@@ -2487,7 +2487,7 @@ describe('client API', function() {
         { network: 'testnet', addressType: 'P2WPKH', useNativeSegwit: true },
         w => {
           clients[0].createAddress(null, (err, client) => {
-            should.not.exist(err);
+            if (err) return done(err);
             client.address.should.include('tb1');
             client.address.length.should.equal(42);
             client.type.should.equal('P2WPKH');
@@ -2506,7 +2506,7 @@ describe('client API', function() {
         { network: 'livenet', addressType: 'P2WSH', useNativeSegwit: true },
         w => {
           clients[0].createAddress(null, (err, client) => {
-            should.not.exist(err);
+            if (err) return done(err);
             client.address.should.include('bc1');
             client.address.length.should.equal(62);
             client.type.should.equal('P2WSH');
@@ -2525,7 +2525,7 @@ describe('client API', function() {
         { network: 'testnet', addressType: 'P2WSH', useNativeSegwit: true },
         w => {
           clients[0].createAddress(null, (err, client) => {
-            should.not.exist(err);
+            if (err) return done(err);
             client.address.should.include('tb1');
             client.address.length.should.equal(62);
             client.type.should.equal('P2WSH');
@@ -2540,9 +2540,9 @@ describe('client API', function() {
     beforeEach(function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].createAddress(null, (err, x0) => {
-            should.not.exist(err);
+            if (err) return done(err);
             blockchainExplorerMock.setUtxo(x0, 1, 1);
             done();
           });
@@ -2555,7 +2555,7 @@ describe('client API', function() {
           doNotVerify: true
         },
         (err, addr) => {
-          should.not.exist(err);
+          if (err) return done(err);
           addr.length.should.equal(2);
           done();
         }
@@ -2568,9 +2568,9 @@ describe('client API', function() {
         message: 'hello 1-1'
       };
       helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
         clients[0].getMainAddresses({}, (err, addr) => {
-          should.not.exist(err);
+          if (err) return done(err);
           addr.length.should.equal(2);
           for (const a of addr) {
             a.isChange?.should.not.equal(true);
@@ -2585,9 +2585,9 @@ describe('client API', function() {
     beforeEach(function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].createAddress(null, (err, x0) => {
-            should.not.exist(err);
+            if (err) return done(err);
             blockchainExplorerMock.setUtxo(x0, 1, 1);
             const opts = {
               amount: 0.1e8,
@@ -2620,14 +2620,14 @@ describe('client API', function() {
     });
     it('Should return UTXOs', function(done) {
       clients[0].getUtxos({}, (err, utxos) => {
-        should.not.exist(err);
+        if (err) return done(err);
         utxos.length.should.equal(0);
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           blockchainExplorerMock.setUtxo(x0, 1, 1);
           clients[0].getUtxos({}, (err, utxos) => {
-            should.not.exist(err);
+            if (err) return done(err);
             utxos.length.should.equal(1);
             done();
           });
@@ -2657,8 +2657,8 @@ describe('client API', function() {
         10: 18000
       });
       clients[0].credentials = {} as Credentials;
-      clients[0].getFeeLevels('btc', 'livenet', (err, levels) => {
-        should.not.exist(err);
+      clients[0].getFeeLevels('btc', 'livenet', {}, (err, levels) => {
+        if (err) return done(err);
         Array.isArray(levels).should.be.true;
         should.exist(levels.find(l => l.level === 'priority'));
         should.exist(levels.find(l => l.level === 'normal'));
@@ -2669,14 +2669,33 @@ describe('client API', function() {
     it('should get default fee levels for BCH', function(done) {
       blockchainExplorerMock.setFeeLevels({});
       clients[0].credentials = {} as Credentials;
-      clients[0].getFeeLevels('bch', 'livenet', (err, levels) => {
-        should.not.exist(err);
+      clients[0].getFeeLevels('bch', 'livenet', {}, (err, levels) => {
+        if (err) return done(err);
         should.exist(levels);
         levels[0].level.should.equal('normal');
         levels[0].feePerKb.should.equal(2100);
         done();
       });
     });
+    it('should be backwards compaible with no opts', function(done) {
+      blockchainExplorerMock.setFeeLevels({});
+      clients[0].credentials = {} as Credentials;
+      try {
+        (clients[0].getFeeLevels as any)('bch', 'livenet', (err, levels) => {
+          if (err) return done(err);
+          should.exist(levels);
+          levels[0].level.should.equal('normal');
+          levels[0].feePerKb.should.equal(2100);
+          (log.warn as sinon.SinonStub).called.should.be.true;
+          (log.warn as sinon.SinonStub).args.some(arg => arg[0] === 'DEPRECATED: getFeeLevels will remove callback support in the future.').should.be.true;
+          done();
+        });
+      } catch (err) {
+        // should not have thrown 
+        done(err);
+      }
+    });
+
   });
 
   describe('Version', () => {
@@ -2701,16 +2720,16 @@ describe('client API', function() {
     it('should save and retrieve preferences', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, () => {
         clients[0].getPreferences((err, preferences) => {
-          should.not.exist(err);
+          if (err) return done(err);
           preferences.should.be.empty;
           clients[0].savePreferences(
             {
               email: 'dummy@dummy.com'
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].getPreferences((err, preferences) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(preferences);
                 preferences.email.should.equal('dummy@dummy.com');
                 done();
@@ -2724,16 +2743,16 @@ describe('client API', function() {
     it('should save and retrieve matic token addresses', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'matic', chain: 'matic' }, () => {
         clients[0].getPreferences((err, preferences) => {
-          should.not.exist(err);
+          if (err) return done(err);
           preferences.should.be.empty;
           clients[0].savePreferences(
             {
               maticTokenAddresses: ['0x2791bca1f2de4661ed88a30c99a7a9449aa84174']
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].getPreferences((err, preferences) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(preferences);
                 preferences.maticTokenAddresses[0].should.exist;
                 preferences.maticTokenAddresses[0].should.equal('0x2791bca1f2de4661ed88a30c99a7a9449aa84174');
@@ -2748,7 +2767,7 @@ describe('client API', function() {
     it('should save and retrieve matic multisig address', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'matic', chain: 'matic' }, () => {
         clients[0].getPreferences((err, preferences) => {
-          should.not.exist(err);
+          if (err) return done(err);
           preferences.should.be.empty;
           clients[0].savePreferences(
             {
@@ -2760,9 +2779,9 @@ describe('client API', function() {
               }]
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].getPreferences((err, preferences) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(preferences);
                 preferences.multisigMaticInfo[0].should.exist;
                 preferences.multisigMaticInfo[0].multisigContractAddress.should.equal('0xeC20607aa654D823DD01BEB8780a44863c57Ed07');
@@ -2777,16 +2796,16 @@ describe('client API', function() {
     it('should save and retrieve op token addresses', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'eth', chain: 'op' }, () => {
         clients[0].getPreferences((err, preferences) => {
-          should.not.exist(err);
+          if (err) return done(err);
           preferences.should.be.empty;
           clients[0].savePreferences(
             {
               opTokenAddresses: ['0x0b2c639c533813f4aa9d7837caf62653d097ff85']
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].getPreferences((err, preferences) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(preferences);
                 preferences.opTokenAddresses[0].should.exist;
                 preferences.opTokenAddresses[0].should.equal('0x0b2c639c533813f4aa9d7837caf62653d097ff85');
@@ -2801,16 +2820,16 @@ describe('client API', function() {
     it('should save and retrieve base token addresses', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'eth', chain: 'base' }, () => {
         clients[0].getPreferences((err, preferences) => {
-          should.not.exist(err);
+          if (err) return done(err);
           preferences.should.be.empty;
           clients[0].savePreferences(
             {
               baseTokenAddresses: ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913']
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].getPreferences((err, preferences) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(preferences);
                 preferences.baseTokenAddresses[0].should.exist;
                 preferences.baseTokenAddresses[0].should.equal('0x833589fcd6edb6e08f4c7c32d4f71b54bda02913');
@@ -2825,16 +2844,16 @@ describe('client API', function() {
     it('should save and retrieve arb token addresses', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'eth', chain: 'arb' }, () => {
         clients[0].getPreferences((err, preferences) => {
-          should.not.exist(err);
+          if (err) return done(err);
           preferences.should.be.empty;
           clients[0].savePreferences(
             {
               arbTokenAddresses: ['0xaf88d065e77c8cc2239327c5edb3a432268e5831']
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].getPreferences((err, preferences) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(preferences);
                 preferences.arbTokenAddresses[0].should.exist;
                 preferences.arbTokenAddresses[0].should.equal('0xaf88d065e77c8cc2239327c5edb3a432268e5831');
@@ -2857,7 +2876,7 @@ describe('client API', function() {
             ts: now
           },
           (err, res) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(res);
             res.ts.should.equal(now);
             should.not.exist(res.rate);
@@ -2875,7 +2894,7 @@ describe('client API', function() {
           body: { statusCode: 200 }
         });
         clients[0].pushNotificationsSubscribe(null, (err, res) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(res);
           res.statusCode.should.be.equal(200);
           done();
@@ -2887,7 +2906,7 @@ describe('client API', function() {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, () => {
         clients[0].request.doRequest = sandbox.stub().resolves({});
         clients[0].pushNotificationsUnsubscribe('123', err => {
-          should.not.exist(err);
+          if (err) return done(err);
           done();
         });
       });
@@ -2905,7 +2924,7 @@ describe('client API', function() {
             txid: '123'
           },
           (err, res) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(res);
             res.statusCode.should.be.equal(200);
             done();
@@ -2918,7 +2937,7 @@ describe('client API', function() {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, () => {
         clients[0].request.doRequest = sandbox.stub().resolves({});
         clients[0].txConfirmationUnsubscribe('123', err => {
-          should.not.exist(err);
+          if (err) return done(err);
           done();
         });
       });
@@ -2930,12 +2949,12 @@ describe('client API', function() {
     beforeEach(function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, () => {
         clients[0].createAddress(null, (err, address) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(address.address);
           blockchainExplorerMock.setUtxo(address, 2, 1, 1);
           blockchainExplorerMock.setUtxo(address, 1, 1, 0);
           clients[0].getBalance({}, (err, bl) => {
-            should.not.exist(err);
+            if (err) return done(err);
             balance = bl;
             done();
           });
@@ -2952,7 +2971,7 @@ describe('client API', function() {
         returnInputs: true
       };
       clients[0].getSendMaxInfo(opts, (err, result) => {
-        should.not.exist(err);
+        if (err) return done(err);
         should.exist(result);
         result.inputs.length.should.be.equal(2);
         result.amount.should.be.equal(balance.totalAmount - result.fee);
@@ -2970,7 +2989,7 @@ describe('client API', function() {
         returnInputs: true
       };
       clients[0].getSendMaxInfo(opts, (err, result) => {
-        should.not.exist(err);
+        if (err) return done(err);
         result.amount.should.be.equal(balance.availableConfirmedAmount - result.fee);
         done();
       });
@@ -2982,7 +3001,7 @@ describe('client API', function() {
         returnInputs: true
       };
       clients[0].getSendMaxInfo(opts, (err, result) => {
-        should.not.exist(err);
+        if (err) return done(err);
         result.amount.should.be.equal(balance.totalAmount - result.fee);
         done();
       });
@@ -2994,7 +3013,7 @@ describe('client API', function() {
         returnInputs: false
       };
       clients[0].getSendMaxInfo(opts, (err, result) => {
-        should.not.exist(err);
+        if (err) return done(err);
         result.inputs.length.should.be.equal(0);
         done();
       });
@@ -3006,7 +3025,7 @@ describe('client API', function() {
         returnInputs: true
       };
       clients[0].getSendMaxInfo(opts, (err, result) => {
-        should.not.exist(err);
+        if (err) return done(err);
         result.inputs.length.should.not.equal(0);
         let totalSatoshis = 0;
         for (const i of result.inputs) {
@@ -3024,7 +3043,7 @@ describe('client API', function() {
     sandbox.stub(blockchainExplorerMock, 'getBalance').callsArgWith(1, null, {
       balance: 2e18, confirmed: 2e18, unconfirmed: 0
     });
-    sandbox.stub(blockchainExplorerMock, 'estimateFeeV2').callsArgWith(1, null, 30000000000);
+    sandbox.stub(blockchainExplorerMock, 'estimateFee').callsArgWith(1, null, 30000000000);
     sandbox.stub(blockchainExplorerMock, 'estimatePriorityFee').callsArgWith(1, null, 0);
     for (const [txType, feePerKb] of [[0, 25000000000], [0, 25000000000n],
       [undefined, 25000000000n], [2, 25000000000]] as const) {
@@ -3044,7 +3063,7 @@ describe('client API', function() {
     it('should be able to create address in 1-of-1 wallet', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, () => {
         clients[0].createAddress(null, (err, x) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x.address);
           x.address.charAt(0).should.not.equal('2');
           done();
@@ -3066,14 +3085,14 @@ describe('client API', function() {
       this.timeout(5000);
       helpers.createAndJoinWallet(clients, keys, 2, 3, {}, () => {
         clients[0].createAddress(null, (err, x) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x.address);
           x.address.charAt(0).should.equal('2');
           clients[1].createAddress(null, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(x.address);
             clients[2].createAddress(null, (err, x) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(x.address);
               done();
             });
@@ -3085,12 +3104,12 @@ describe('client API', function() {
       // timeout(5000);
       helpers.createAndJoinWallet(clients, keys, 2, 2, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
 
           blockchainExplorerMock.setUtxo(x0, 10, w.m);
           clients[0].getBalance({}, (err, bal0) => {
-            should.not.exist(err);
+            if (err) return done(err);
             bal0.totalAmount.should.equal(10 * 1e8);
             bal0.lockedAmount.should.equal(0);
             clients[1].getBalance({}, (err, bal1) => {
@@ -3154,7 +3173,7 @@ describe('client API', function() {
             },
             (err, x) => {
               if (err) console.log(err);
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(x.address);
               callback(err, x);
             }
@@ -3168,7 +3187,7 @@ describe('client API', function() {
 
         // Node20 http performance improvements causes async.parallel to overwhelm the server, hence parallelLimt
         async.parallelLimit(tasks, 10, (err, results) => {
-          should.not.exist(err);
+          if (err) return done(err);
           results.length.should.equal(num);
           done();
         });
@@ -3199,7 +3218,7 @@ describe('client API', function() {
             coin: 'eth'
           },
           err => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[0].createAddress(null, (err, x0) => {
               clients[1].fromString(
                 k.createCredentials(null, {
@@ -3220,7 +3239,7 @@ describe('client API', function() {
                   coin: 'eth'
                 },
                 err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   clients[1].createAddress(null, (err, x1) => {
                     clients[0].credentials.copayerId.should.not.equal(clients[1].credentials.copayerId);
                     // in ETH, same account address for livenet and testnet should match
@@ -3261,9 +3280,9 @@ describe('client API', function() {
             singleAddress: true
           },
           err => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[0].createAddress(null, (err, res) => {
-              should.not.exist(err);
+              if (err) return done(err);
               res.address.should.equal('7EWwMxKQa5Gru7oTcS1Wi3AaEgTfA6MU3z7MaLUT6hnD');
               done(); 
             });
@@ -3281,10 +3300,10 @@ describe('client API', function() {
       helpers.createAndJoinWallet(clients, keys, 2, 2, {}, () => {
         clock.tick(25 * 1000);
         clients[0].createAddress(null, (err, x) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clock.tick(25 * 1000);
           clients[1].createAddress(null, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             done();
           });
         });
@@ -3295,7 +3314,7 @@ describe('client API', function() {
     });
     it('should receive notifications', function(done) {
       clients[0].getNotifications({}, (err, notifications) => {
-        should.not.exist(err);
+        if (err) return done(err);
         notifications.length.should.equal(3);
         notifications.map(n => n.type).should.deep.equal(['NewCopayer', 'WalletComplete', 'NewAddress']);
         clients[0].getNotifications(
@@ -3303,7 +3322,7 @@ describe('client API', function() {
             lastNotificationId: notifications.slice(-1)[0].id
           },
           (err, notifications) => {
-            should.not.exist(err);
+            if (err) return done(err);
             notifications.length.should.equal(0, 'should only return unread notifications');
             done();
           }
@@ -3313,14 +3332,14 @@ describe('client API', function() {
     it('should not receive old notifications', function(done) {
       clock.tick(61 * 1000); // more than 60 seconds
       clients[0].getNotifications({}, (err, notifications) => {
-        should.not.exist(err);
+        if (err) return done(err);
         notifications.length.should.equal(0);
         done();
       });
     });
     it('should not receive notifications for self generated events unless specified', function(done) {
       clients[0].getNotifications({}, (err, notifications) => {
-        should.not.exist(err);
+        if (err) return done(err);
         notifications.length.should.equal(3);
         notifications.map(n => n.type).should.deep.equal(['NewCopayer', 'WalletComplete', 'NewAddress']);
         clients[0].getNotifications(
@@ -3328,7 +3347,7 @@ describe('client API', function() {
             includeOwn: true
           },
           (err, notifications) => {
-            should.not.exist(err);
+            if (err) return done(err);
             notifications.length.should.equal(5);
             notifications.map(n => n.type).should.deep.equal([
               'NewCopayer',
@@ -3349,7 +3368,7 @@ describe('client API', function() {
     beforeEach(function(done) {
       helpers.createAndJoinWallet(clients, keys, 2, 3, {}, w => {
         clients[0].createAddress(null, (err, address) => {
-          should.not.exist(err);
+          if (err) return done(err);
           myAddress = address;
           blockchainExplorerMock.setUtxo(address, 2, 2);
           blockchainExplorerMock.setUtxo(address, 2, 2);
@@ -3385,7 +3404,7 @@ describe('client API', function() {
         }
       };
       clients[0].createTxProposal(opts, (err, txp) => {
-        should.not.exist(err);
+        if (err) return done(err);
         should.exist(txp);
 
         txp.status.should.equal('temporary');
@@ -3403,7 +3422,7 @@ describe('client API', function() {
         should.exist(txp.outputs[0].encryptedMessage);
 
         clients[0].getTxProposals({}, (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           txps.should.be.empty;
 
           clients[0].publishTxProposal(
@@ -3411,11 +3430,11 @@ describe('client API', function() {
               txp: txp
             },
             (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               publishedTxp.status.should.equal('pending');
               clients[0].getTxProposals({}, (err, txps) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txps.length.should.equal(1);
                 const x = txps[0];
                 x.id.should.equal(txp.id);
@@ -3424,7 +3443,7 @@ describe('client API', function() {
                 should.not.exist(x.proposalSignaturePubKeySig);
                 // Should be visible for other copayers as well
                 clients[1].getTxProposals({}, (err, txps) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   txps.length.should.equal(1);
                   txps[0].id.should.equal(txp.id);
                   done();
@@ -3464,7 +3483,7 @@ describe('client API', function() {
         }
       };
       clients[0].createTxProposal(opts, (err, txp) => {
-        should.not.exist(err);
+        if (err) return done(err);
         should.exist(txp);
         txp.status.should.equal('temporary');
         txp.feeLevel.should.equal('economy');
@@ -3474,15 +3493,15 @@ describe('client API', function() {
             txp: txp
           },
           (err, publishedTxp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(publishedTxp);
             publishedTxp.status.should.equal('pending');
             clients[0].getTxProposals({}, (err, txps) => {
-              should.not.exist(err);
+              if (err) return done(err);
               txps.length.should.equal(1);
               // Try to republish from copayer 1
               clients[1].createTxProposal(opts, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(txp);
                 txp.status.should.equal('pending');
                 clients[1].publishTxProposal(
@@ -3490,7 +3509,7 @@ describe('client API', function() {
                     txp: txp
                   },
                   (err, publishedTxp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     should.exist(publishedTxp);
                     publishedTxp.status.should.equal('pending');
                     done();
@@ -3571,7 +3590,7 @@ describe('client API', function() {
           });
         },
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0]._getCreateTxProposalArgs = tmp;
           done();
         }
@@ -3639,7 +3658,7 @@ describe('client API', function() {
           }
         ],
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           done();
         }
       );
@@ -3651,9 +3670,9 @@ describe('client API', function() {
         message: 'hello'
       };
       helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
         clients[0].getTx(x.id, (err, x2) => {
-          should.not.exist(err);
+          if (err) return done(err);
           x2.hasUnconfirmedInputs.should.equal(true);
           done();
         });
@@ -3683,9 +3702,9 @@ describe('client API', function() {
         err.should.be.an.instanceOf(Errors.INSUFFICIENT_FUNDS_FOR_FEE);
         opts.feePerKb = 100e2;
         helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].getTx(x.id, (err, x2) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(x2);
             done();
           });
@@ -3698,18 +3717,18 @@ describe('client API', function() {
         toAddress: 'n2TBMPzPECGUfcT2EByiTJ12TPZkhN2mN5'
       };
       helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
 
         helpers.createAndPublishTxProposal(clients[0], opts, (err, y) => {
           err.should.be.an.instanceOf(Errors.LOCKED_FUNDS);
 
           clients[1].rejectTxProposal(x, 'no', err => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[2].rejectTxProposal(x, 'no', (err, z) => {
-              should.not.exist(err);
+              if (err) return done(err);
               z.status.should.equal('rejected');
               helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 done();
               });
             });
@@ -3724,16 +3743,16 @@ describe('client API', function() {
         message: 'hello 1-1'
       };
       helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
 
         helpers.createAndPublishTxProposal(clients[0], opts, (err, y) => {
           err.should.be.an.instanceOf(Errors.LOCKED_FUNDS);
 
           clients[0].removeTxProposal(x, err => {
-            should.not.exist(err);
+            if (err) return done(err);
 
             helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-              should.not.exist(err);
+              if (err) return done(err);
               done();
             });
           });
@@ -3747,12 +3766,12 @@ describe('client API', function() {
         message: 'some message'
       };
       helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
         clients[1].rejectTxProposal(x, 'rejection comment', (err, tx1) => {
-          should.not.exist(err);
+          if (err) return done(err);
 
           clients[2].getTxProposals({}, (err, txs) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txs[0].message.should.equal('some message');
             txs[0].actions[0].copayerName.should.equal('copayer 1');
             txs[0].actions[0].comment.should.equal('rejection comment');
@@ -3768,14 +3787,14 @@ describe('client API', function() {
         message: 'some message'
       };
       helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
         clients[1].rejectTxProposal(x, 'rejection comment', (err, tx1) => {
-          should.not.exist(err);
+          if (err) return done(err);
 
           clients[2].credentials.sharedEncryptingKey = null;
 
           clients[2].getTxProposals({}, (err, txs) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txs[0].message.should.equal('<ECANNOTDECRYPT>');
             txs[0].actions[0].copayerName.should.equal('<ECANNOTDECRYPT>');
             txs[0].actions[0].comment.should.equal('<ECANNOTDECRYPT>');
@@ -3798,7 +3817,7 @@ describe('client API', function() {
       };
       const spy = sandbox.spy(clients[0].request, 'post');
       clients[0].createTxProposal(opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
         spy.calledOnce.should.be.true;
         JSON.stringify(spy.getCall(0).args).should.not.contain('some message');
         done();
@@ -3810,10 +3829,10 @@ describe('client API', function() {
         toAddress: 'n2TBMPzPECGUfcT2EByiTJ12TPZkhN2mN5'
       };
       helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
         const spy = sandbox.spy(clients[1].request, 'post');
         clients[1].rejectTxProposal(x, 'rejection comment', (err, tx1) => {
-          should.not.exist(err);
+          if (err) return done(err);
           spy.calledOnce.should.be.true;
           JSON.stringify(spy.getCall(0).args).should.not.contain('rejection comment');
           done();
@@ -3829,7 +3848,7 @@ describe('client API', function() {
           message: 'hello'
         };
         helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-          should.not.exist(err);
+          if (err) return done(err);
 
           helpers.tamperResponse(
             clients[0],
@@ -3857,7 +3876,7 @@ describe('client API', function() {
           message: 'hello'
         };
         helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-          should.not.exist(err);
+          if (err) return done(err);
 
           helpers.tamperResponse(
             clients[0],
@@ -3884,7 +3903,7 @@ describe('client API', function() {
           message: 'hello'
         };
         helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-          should.not.exist(err);
+          if (err) return done(err);
 
           helpers.tamperResponse(
             clients[0],
@@ -3993,7 +4012,7 @@ describe('client API', function() {
         },
         w => {
           clients[0].createAddress(null, (err, address) => {
-            should.not.exist(err);
+            if (err) return done(err);
 
             // TODO change createAddress to /v4/, and remove this.
             if (coin == 'bch') {
@@ -4032,23 +4051,23 @@ describe('client API', function() {
           message: 'just some message'
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           clients[0].publishTxProposal(
             {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               publishedTxp.status.should.equal('pending');
 
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(publishedTxp, signatures, async (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 const signatures2 = await keys[1].sign(clients[1].getRootPath(), txp);
                 clients[1].pushSignatures(publishedTxp, signatures2, (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   txp.status.should.equal('accepted');
                   done();
                 });
@@ -4076,23 +4095,23 @@ describe('client API', function() {
           enableRBF: true
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           clients[0].publishTxProposal(
             {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               publishedTxp.status.should.equal('pending');
 
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(publishedTxp, signatures, async (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 const signatures2 = await keys[1].sign(clients[1].getRootPath(), txp);
                 clients[1].pushSignatures(publishedTxp, signatures2, (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   txp.status.should.equal('accepted');
                   done();
                 });
@@ -4115,7 +4134,7 @@ describe('client API', function() {
           feePerKb: 1
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           const t = Utils.buildTx(txp);
           should.not.exist(t.getChangeOutput());
@@ -4124,15 +4143,15 @@ describe('client API', function() {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               publishedTxp.status.should.equal('pending');
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(publishedTxp, signatures, async (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 const signatures2 = await keys[1].sign(clients[1].getRootPath(), txp);
                 clients[1].pushSignatures(publishedTxp, signatures2, (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   txp.status.should.equal('accepted');
                   done();
                 });
@@ -4149,7 +4168,7 @@ describe('client API', function() {
             returnInputs: true
           },
           (err, info) => {
-            should.not.exist(err);
+            if (err) return done(err);
             const opts = {
               outputs: [
                 {
@@ -4161,7 +4180,7 @@ describe('client API', function() {
               fee: info.fee
             };
             clients[0].createTxProposal(opts, (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(txp);
               const t = Utils.buildTx(txp);
               should.not.exist(t.getChangeOutput());
@@ -4170,18 +4189,18 @@ describe('client API', function() {
                   txp: txp
                 },
                 async (err, publishedTxp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   should.exist(publishedTxp);
                   publishedTxp.status.should.equal('pending');
                   const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
                   clients[0].pushSignatures(publishedTxp, signatures, async (err, txp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     const signatures2 = await keys[1].sign(clients[1].getRootPath(), txp);
                     clients[1].pushSignatures(publishedTxp, signatures2, (err, txp) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       txp.status.should.equal('accepted');
                       clients[0].getBalance({}, (err, balance) => {
-                        should.not.exist(err);
+                        if (err) return done(err);
                         balance.lockedAmount.should.equal(5e8);
                         done();
                       });
@@ -4214,7 +4233,7 @@ describe('client API', function() {
         clients[0].createTxProposal(
           opts,
           (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txp);
             txp.version.should.equal(3);
             clients[0].publishTxProposal(
@@ -4222,16 +4241,16 @@ describe('client API', function() {
                 txp: txp
               },
               async (err, publishedTxp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(publishedTxp);
                 publishedTxp.status.should.equal('pending');
 
                 const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
                 clients[0].pushSignatures(publishedTxp, signatures, async (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   const signatures2 = await keys[1].sign(clients[1].getRootPath(), txp);
                   clients[1].pushSignatures(publishedTxp, signatures2, (err, txp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     txp.status.should.equal('accepted');
                     done();
                   });
@@ -4260,7 +4279,7 @@ describe('client API', function() {
           message: 'just some message'
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           txp.version.should.equal(4);
           clients[0].publishTxProposal(
@@ -4268,7 +4287,7 @@ describe('client API', function() {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(
@@ -4303,7 +4322,7 @@ describe('client API', function() {
           message: 'just some message'
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           txp.version.should.equal(4);
           clients[0].publishTxProposal(
@@ -4311,7 +4330,7 @@ describe('client API', function() {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               txp.version = 3; // get v3 signatures
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
@@ -4353,20 +4372,20 @@ describe('client API', function() {
           message: 'just some message'
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           clients[0].publishTxProposal(
             {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               publishedTxp.status.should.equal('pending');
 
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(publishedTxp, signatures, async (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 const signatures2 = await keys[1].sign(clients[1].getRootPath(), txp);
                 clients[1].pushSignatures(
                   publishedTxp,
@@ -4402,7 +4421,7 @@ describe('client API', function() {
           signingMethod: 'schnorr' // forcing schnorr on BCH/livenet
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           txp.signingMethod.should.equal('schnorr');
           clients[0].publishTxProposal(
@@ -4410,7 +4429,7 @@ describe('client API', function() {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               publishedTxp.signingMethod.should.equal('schnorr');
               publishedTxp.status.should.equal('pending');
@@ -4420,13 +4439,13 @@ describe('client API', function() {
                 publishedTxp,
                 signatures,
                 async (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   const signatures2 = await keys[1].sign(clients[1].getRootPath(), txp);
                   clients[1].pushSignatures(
                     publishedTxp,
                     signatures2,
                     (err, txp) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       txp.status.should.equal('accepted');
                       done();
                     },
@@ -4464,7 +4483,7 @@ describe('client API', function() {
           signingMethod: 'schnorr' // forcing schnorr on BCH/livenet
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           txp.signingMethod.should.equal('schnorr');
           clients[0].publishTxProposal(
@@ -4472,14 +4491,14 @@ describe('client API', function() {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               publishedTxp.signingMethod.should.equal('schnorr');
               publishedTxp.status.should.equal('pending');
 
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(publishedTxp, signatures, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txp.status.should.equal('accepted');
                 done();
               });
@@ -4512,19 +4531,19 @@ describe('client API', function() {
           coin: 'bch'
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           clients[0].publishTxProposal(
             {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               publishedTxp.status.should.equal('pending');
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(publishedTxp, signatures, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txp.status.should.equal('accepted');
                 done();
               });
@@ -4554,14 +4573,14 @@ describe('client API', function() {
         clients[0].createTxProposal(
           opts,
           (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txp);
             clients[0].publishTxProposal(
               {
                 txp: txp
               },
               async (err, publishedTxp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(publishedTxp);
                 publishedTxp.status.should.equal('pending');
                 const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
@@ -4602,14 +4621,14 @@ describe('client API', function() {
         clients[0].createTxProposal(
           opts,
           (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txp);
             clients[0].publishTxProposal(
               {
                 txp: txp
               },
               async (err, publishedTxp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(publishedTxp);
                 publishedTxp.status.should.equal('pending');
                 const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
@@ -4617,7 +4636,7 @@ describe('client API', function() {
                   publishedTxp,
                   signatures,
                   (err, txp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     txp.status.should.equal('accepted');
                     done();
                   },
@@ -4650,7 +4669,7 @@ describe('client API', function() {
         clients[0].createTxProposal(
           opts,
           (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txp);
             txp.version.should.equal(3);
             clients[0].publishTxProposal(
@@ -4658,13 +4677,13 @@ describe('client API', function() {
                 txp: txp
               },
               async (err, publishedTxp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(publishedTxp);
                 publishedTxp.status.should.equal('pending');
 
                 const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
                 clients[0].pushSignatures(publishedTxp, signatures, (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   txp.status.should.equal('accepted');
                   done();
                 });
@@ -4692,7 +4711,7 @@ describe('client API', function() {
           message: 'just some message'
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           txp.version.should.equal(4);
           clients[0].publishTxProposal(
@@ -4700,7 +4719,7 @@ describe('client API', function() {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(
@@ -4735,7 +4754,7 @@ describe('client API', function() {
           message: 'just some message'
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           txp.version.should.equal(4);
           clients[0].publishTxProposal(
@@ -4743,7 +4762,7 @@ describe('client API', function() {
               txp: txp
             },
             async (err, publishedTxp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(publishedTxp);
               txp.version = 3; // get v3 signatures
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
@@ -4861,7 +4880,7 @@ describe('client API', function() {
             mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
             helpers.createAndJoinWallet(clients, keys, 2, 2, x.opts, w => {
               clients[0].createAddress(null, (err, x0) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(x0.address);
                 blockchainExplorerMock.setUtxo(x0, 1, 2);
                 blockchainExplorerMock.setUtxo(x0, 1, 2);
@@ -4881,7 +4900,7 @@ describe('client API', function() {
                       payProUrl: paypro.payProUrl
                     },
                     (err, x) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       resolve();
                     }
                   );
@@ -4892,19 +4911,19 @@ describe('client API', function() {
         });
         it('Should send the signed tx in paypro. case: ' + cas++, function(done) {
           clients[0].getTxProposals({}, async (err, txps) => {
-            should.not.exist(err);
+            if (err) return done(err);
             const signatures = await keys[0].sign(clients[0].getRootPath(), txps[0]);
             clients[0].pushSignatures(txps[0], signatures, async (err, xx) => {
-              should.not.exist(err);
+              if (err) return done(err);
               const signatures = await keys[1].sign(clients[1].getRootPath(), txps[0]);
               clients[1].pushSignatures(txps[0], signatures, (err, xx) => {
-                should.not.exist(err);
+                if (err) return done(err);
  
                 xx.status.should.equal('accepted');
 
                 const spy = sandbox.spy(Client.PayProV2.request, 'post');
                 clients[0].broadcastTxProposal(xx, (err, zz, memo) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   spy.called.should.be.true;
 
                   // unsigned
@@ -4935,7 +4954,7 @@ describe('client API', function() {
           mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
           helpers.createAndJoinWallet(clients, keys, 2, 2, { network: 'livenet' }, w => {
             clients[0].createAddress(null, (err, x0) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(x0.address);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
@@ -4954,7 +4973,7 @@ describe('client API', function() {
                     payProUrl: paypro.payProUrl
                   },
                   (err, x) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     resolve();
                   }
                 );
@@ -4967,7 +4986,7 @@ describe('client API', function() {
       it('Should Create and Verify a Tx from PayPro', function(done) {
         clients[1].getTxProposals({}, (err, txps) => {
           try {
-            should.not.exist(err);
+            if (err) return done(err);
             const tx = txps[0];
             // From the hardcoded paypro request
             parseInt(tx.outputs[0].amount).should.equal(DATA.instructions[0].outputs[0].amount);
@@ -4997,7 +5016,7 @@ describe('client API', function() {
         clients[1].doNotVerifyPayPro = true;
         clients[1].getTxProposals({}, (err, txps) => {
           try {
-            should.not.exist(err);
+            if (err) return done(err);
             const tx = txps[0];
             // From the hardcoded paypro request
             parseInt(tx.outputs[0].amount).should.equal(DATA.instructions[0].outputs[0].amount);
@@ -5015,10 +5034,10 @@ describe('client API', function() {
         mockRequest(Buffer.from('broken data'), TestData.payProJsonV2.btc.headers);
         clients[1].doNotVerifyPayPro = true;
         clients[1].getTxProposals({}, async (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const signatures = await keys[1].sign(clients[1].getRootPath(), txps[0]);
           clients[1].pushSignatures(txps[0], signatures, (err, txps) => {
-            should.not.exist(err);
+            if (err) return done(err);
             done();
           });
         });
@@ -5026,19 +5045,19 @@ describe('client API', function() {
 
       it('Should send the "payment message" when last copayer sign', function(done) {
         clients[0].getTxProposals({}, async (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const signatures = await keys[0].sign(clients[0].getRootPath(), txps[0]);
           clients[0].pushSignatures(txps[0], signatures, async (err, xx) => {
-            should.not.exist(err);
+            if (err) return done(err);
             const signatures2 = await keys[1].sign(clients[1].getRootPath(), txps[0]);
             clients[1].pushSignatures(xx, signatures2, (err, yy) => {
-              should.not.exist(err);
+              if (err) return done(err);
               yy.status.should.equal('accepted');
               const spy = sandbox.spy(Client.PayProV2.request, 'post');
               //              http.onCall(5).resolves(TestData.payProAckHex);
 
               clients[1].broadcastTxProposal(yy, (err, zz, memo) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 spy.called.should.be.true;
                 memo.should.equal(
                   'Payment request for BitPay invoice LanynqCPoL2JQb8z8s5Z3X for merchant BitPay Visa® Load (USD-USA)'
@@ -5055,18 +5074,18 @@ describe('client API', function() {
 
       it('Should send the signed tx in paypro', function(done) {
         clients[0].getTxProposals({}, async (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const signatures = await keys[0].sign(clients[0].getRootPath(), txps[0]);
           clients[0].pushSignatures(txps[0], signatures, async (err, xx) => {
-            should.not.exist(err);
+            if (err) return done(err);
             const signatures = await keys[1].sign(clients[1].getRootPath(), txps[0]);
             clients[1].pushSignatures(xx, signatures, (err, yy) => {
-              should.not.exist(err);
+              if (err) return done(err);
 
               yy.status.should.equal('accepted');
               const spy = sandbox.spy(Client.PayProV2.request, 'post');
               clients[1].broadcastTxProposal(yy, (err, zz, memo) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 spy.called.should.be.true;
                 const rawTx = Buffer.from(postArgs[1].transactions[0].tx, 'hex');
                 const tx = new Bitcore.Transaction(rawTx);
@@ -5084,20 +5103,20 @@ describe('client API', function() {
 
       it('Should set bp_partner', function(done) {
         clients[0].getTxProposals({}, async (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const changeAddress = txps[0].changeAddress.address;
           const signatures = await keys[0].sign(clients[0].getRootPath(), txps[0]);
           clients[0].pushSignatures(txps[0], signatures, async (err, xx) => {
-            should.not.exist(err);
+            if (err) return done(err);
             const signatures = await keys[1].sign(clients[1].getRootPath(), txps[0]);
             clients[1].pushSignatures(xx, signatures, (err, yy) => {
-              should.not.exist(err);
+              if (err) return done(err);
 
               yy.status.should.equal('accepted');
               const spy = sandbox.spy(Client.PayProV2.request, 'post');
 
               clients[1].broadcastTxProposal(yy, (err, zz, memo) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 spy.called.should.be.true;
                 header.BP_PARTNER.should.equal('xxx');
                 header.BP_PARTNER_VERSION.should.equal('yyy');
@@ -5116,7 +5135,7 @@ describe('client API', function() {
           mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
           helpers.createAndJoinWallet(clients, keys, 2, 2, { network: 'livenet' }, w => {
             clients[0].createAddress(null, (err, x0) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(x0.address);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
@@ -5135,7 +5154,7 @@ describe('client API', function() {
                     feePerKb: paypro.requiredFeeRate * 1024
                   },
                   (err, x) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     resolve();
                   }
                 );
@@ -5147,7 +5166,7 @@ describe('client API', function() {
 
       it('Should Create and Verify a Tx from PayPro', function(done) {
         clients[1].getTxProposals({}, (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const tx = txps[0];
 
           parseInt(tx.outputs[0].amount).should.equal(DATA.instructions[0].outputs[0].amount);
@@ -5163,19 +5182,19 @@ describe('client API', function() {
 
       it('Should send the "payment message" when last copayer sign', function(done) {
         clients[0].getTxProposals({}, async (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const signatures = await keys[0].sign(clients[0].getRootPath(), txps[0]);
           clients[0].pushSignatures(txps[0], signatures, async (err, xx) => {
-            should.not.exist(err);
+            if (err) return done(err);
 
             const signatures = await keys[1].sign(clients[1].getRootPath(), xx);
             clients[1].pushSignatures(xx, signatures, (err, yy) => {
-              should.not.exist(err);
+              if (err) return done(err);
               yy.status.should.equal('accepted');
               const spy = sandbox.spy(Client.PayProV2.request, 'post');
               clients[1].broadcastTxProposal(yy, (err, zz, memo) => {
                 try {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   spy.called.should.be.true;
                   postArgs[1].currency.should.equal('BTC');
                   postArgs[1].transactions.length.should.equal(1);
@@ -5200,14 +5219,14 @@ describe('client API', function() {
 
       it('Should NOT fail if requiredFeeRate is not meet', function(done) {
         clients[0].getTxProposals({}, async (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const signatures = await keys[0].sign(clients[0].getRootPath(), txps[0]);
           clients[0].pushSignatures(txps[0], signatures, async (err, xx) => {
-            should.not.exist(err);
+            if (err) return done(err);
             xx.feePerKb = Number(xx.feePerKb) / 2;
             const signatures2 = await keys[1].sign(clients[1].getRootPath(), xx);
             clients[1].pushSignatures(xx, signatures2, (err, yy) => {
-              should.not.exist(err);
+              if (err) return done(err);
               done();
             });
           });
@@ -5222,7 +5241,7 @@ describe('client API', function() {
           mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
           helpers.createAndJoinWallet(clients, keys, 1, 1, { network: 'livenet' }, w => {
             clients[0].createAddress(null, (err, x0) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(x0.address);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
@@ -5239,7 +5258,7 @@ describe('client API', function() {
                     payProUrl: paypro.payProUrl
                   },
                   (err, x) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     resolve();
                   }
                 );
@@ -5251,15 +5270,15 @@ describe('client API', function() {
 
       it('Should send the signed tx in paypro', function(done) {
         clients[0].getTxProposals({}, async (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const signatures = await keys[0].sign(clients[0].getRootPath(), txps[0]);
           clients[0].pushSignatures(txps[0], signatures, (err, xx) => {
-            should.not.exist(err);
+            if (err) return done(err);
             xx.status.should.equal('accepted');
             const spy = sandbox.spy(Client.PayProV2.request, 'post');
 
             clients[0].broadcastTxProposal(xx, (err, zz, memo) => {
-              should.not.exist(err);
+              if (err) return done(err);
               spy.called.should.be.true;
               const rawTx = Buffer.from(postArgs[1].transactions[0].tx, 'hex');
               const tx = new Bitcore.Transaction(rawTx);
@@ -5285,7 +5304,7 @@ describe('client API', function() {
 
           helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'bch', network: 'livenet' }, w => {
             clients[0].createAddress(null, async (err, x0) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(x0.address);
 
               // TODO change createAddress to /v4/, and remove this.
@@ -5309,7 +5328,7 @@ describe('client API', function() {
                       payProUrl: paypro.payProUrl
                     },
                     (err, x) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       resolve();
                     }
                   );
@@ -5324,15 +5343,15 @@ describe('client API', function() {
 
       it('Should send the signed tx in paypro', function(done) {
         clients[0].getTxProposals({}, async (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const signatures = await keys[0].sign(clients[0].getRootPath(), txps[0]);
           clients[0].pushSignatures(txps[0], signatures, (err, xx) => {
-            should.not.exist(err);
+            if (err) return done(err);
             xx.status.should.equal('accepted');
 
             const spy = sandbox.spy(Client.PayProV2.request, 'post');
             clients[0].broadcastTxProposal(xx, (err, zz, memo) => {
-              should.not.exist(err);
+              if (err) return done(err);
               spy.called.should.be.true;
               const rawTx = Buffer.from(postArgs[1].transactions[0].tx, 'hex');
               const tx = Bitcore_['bch'].Transaction(rawTx);
@@ -5359,7 +5378,7 @@ describe('client API', function() {
 
           helpers.createAndJoinWallet(clients, keys, 2, 2, { network: 'livenet' }, w => {
             clients[0].createAddress(null, (err, x0) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(x0.address);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
@@ -5381,13 +5400,13 @@ describe('client API', function() {
                     feePerKb: 100e2
                   },
                   (err, txp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     clients[0].publishTxProposal(
                       {
                         txp: txp
                       },
                       err => {
-                        should.not.exist(err);
+                        if (err) return done(err);
                         resolve();
                       }
                     );
@@ -5401,7 +5420,7 @@ describe('client API', function() {
 
       it('Should Create and Verify a Tx from PayPro', function(done) {
         clients[1].getTxProposals({}, (err, txps) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const tx = txps[0];
           // From the hardcoded paypro request
           parseInt(tx.amount).should.equal(DATA.instructions[0].outputs[0].amount);
@@ -5464,7 +5483,7 @@ describe('client API', function() {
         sandbox.stub(clients[0].request, 'get').resolves({ body: [createUsdcTxp([approveOutput, payOutput])] });
         clients[0].getTxProposals({}, (err, txps) => {
           try {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txps);
             txps.should.have.lengthOf(1);
             sinon.assert.calledOnce(selectPaymentOptionSpy);
@@ -5530,7 +5549,7 @@ describe('client API', function() {
         sandbox.stub(clients[0].request, 'get').resolves({ body: [createEthTxp()] });
         clients[0].getTxProposals({}, (err, txps) => {
           try {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txps);
             txps.should.have.lengthOf(1);
             sinon.assert.calledOnce(selectPaymentOptionSpy);
@@ -5613,7 +5632,7 @@ describe('client API', function() {
       requestGetStub = sandbox.stub(clients[0].request, 'get').resolves({ body: [createEthTxp(merchantAddress)] });
       clients[0].getTxProposals({}, (err, txps) => {
         try {
-          should.not.exist(err);
+          if (err) return done(err);
           sinon.assert.calledOnce(getPayProV2Stub);
           done();
         } catch (e) {
@@ -5657,7 +5676,7 @@ describe('client API', function() {
       requestGetStub = sandbox.stub(clients[0].request, 'get').resolves({ body: [createEthTxpWithData(evmData)] });
       clients[0].getTxProposals({}, (err, txps) => {
         try {
-          should.not.exist(err);
+          if (err) return done(err);
           done();
         } catch (e) {
           done(e);
@@ -5705,7 +5724,7 @@ describe('client API', function() {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
         const id = 'anId';
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           blockchainExplorerMock.setUtxo(x0, 1, 2);
           const toAddress = 'n2TBMPzPECGUfcT2EByiTJ12TPZkhN2mN5';
@@ -5720,19 +5739,19 @@ describe('client API', function() {
             txProposalId: id
           };
           clients[0].createTxProposal(opts, (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txp);
             clients[0].publishTxProposal(
               {
                 txp: txp
               },
               (err, publishedTxp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 publishedTxp.id.should.equal(id);
                 clients[0].removeTxProposal(publishedTxp, err => {
                   opts.txProposalId = null;
                   clients[0].createTxProposal(opts, (err, txp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     should.exist(txp);
                     txp.id.should.not.equal(id);
                     done();
@@ -5767,7 +5786,7 @@ describe('client API', function() {
       http.resolves(undefined);
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           blockchainExplorerMock.setUtxo(x0, 1, 1);
           done();
@@ -5777,9 +5796,9 @@ describe('client API', function() {
 
     const doit = (opts, doNotVerifyPayPro, doBroadcast, done) => {
       helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
         clients[0].getTx(x.id, async (err, x2) => {
-          should.not.exist(err);
+          if (err) return done(err);
           x2.creatorName.should.equal('creator');
           x2.message.should.equal('hello');
           x2.outputs[0].toAddress.should.equal(toAddress);
@@ -5788,11 +5807,11 @@ describe('client API', function() {
           clients[0].doNotVerifyPayPro = doNotVerifyPayPro;
           const signatures = await keys[0].sign(clients[0].getRootPath(), x2);
           clients[0].pushSignatures(x2, signatures, (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txp.status.should.equal('accepted');
             if (doBroadcast) {
               clients[0].broadcastTxProposal(txp, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txp.status.should.equal('broadcasted');
                 txp.txid.should.equal(new Bitcore.Transaction(blockchainExplorerMock.lastBroadcasted).id);
                 done();
@@ -5831,7 +5850,7 @@ describe('client API', function() {
     it('Send and broadcast in 1-1 wallet BTC', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           blockchainExplorerMock.setUtxo(x0, 1, 1);
           const opts = {
@@ -5846,7 +5865,7 @@ describe('client API', function() {
             feePerKb: 100e2
           };
           helpers.createAndPublishTxProposal(clients[0], opts, async (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txp.requiredRejections.should.equal(1);
             txp.requiredSignatures.should.equal(1);
             txp.status.should.equal('pending');
@@ -5855,12 +5874,12 @@ describe('client API', function() {
             txp.message.should.equal('hello');
             const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
             clients[0].pushSignatures(txp, signatures, (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               txp.status.should.equal('accepted');
               txp.outputs[0].message.should.equal('output 0');
               txp.message.should.equal('hello');
               clients[0].broadcastTxProposal(txp, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txp.status.should.equal('broadcasted');
                 txp.txid.should.equal(new Bitcore.Transaction(blockchainExplorerMock.lastBroadcasted).id);
                 txp.outputs[0].message.should.equal('output 0');
@@ -5876,7 +5895,7 @@ describe('client API', function() {
     it('Send and broadcast in 1-1 wallet ETH', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'eth' }, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           // blockchainExplorerMock.setUtxo(x0, 1, 1);
           const opts = {
@@ -5893,7 +5912,7 @@ describe('client API', function() {
             txType: 2
           };
           helpers.createAndPublishTxProposal(clients[0], opts, async (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txp.requiredRejections.should.equal(1);
             txp.requiredSignatures.should.equal(1);
             txp.status.should.equal('pending');
@@ -5904,12 +5923,12 @@ describe('client API', function() {
             txp.priorityGasFee.should.equal(5000); // 0x1388
             const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
             clients[0].pushSignatures(txp, signatures, (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               txp.status.should.equal('accepted');
               txp.outputs[0].message.should.equal('output 0');
               txp.message.should.equal('hello');
               clients[0].broadcastTxProposal(txp, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txp.status.should.equal('broadcasted');
                 txp.txid.should.contain('0x');
                 txp.message.should.equal('hello');
@@ -5924,7 +5943,7 @@ describe('client API', function() {
     it('Prevent signing of TXs with lower Nonces in 1-1 wallet ETH', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'eth' }, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           const opts = {
             outputs: [
@@ -5940,7 +5959,7 @@ describe('client API', function() {
           };
           const opts1 = { ...opts, nonce: 1 };
           helpers.createAndPublishTxProposal(clients[0], opts1, (err, txp1) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txp1.requiredRejections.should.equal(1);
             txp1.requiredSignatures.should.equal(1);
             txp1.status.should.equal('pending');
@@ -5949,7 +5968,7 @@ describe('client API', function() {
 
             const opts2 = { ...opts, nonce: 2 };
             helpers.createAndPublishTxProposal(clients[0], opts2, async (err, txp2) => {
-              should.not.exist(err);
+              if (err) return done(err);
               txp2.requiredRejections.should.equal(1);
               txp2.requiredSignatures.should.equal(1);
               txp2.status.should.equal('pending');
@@ -5970,7 +5989,7 @@ describe('client API', function() {
     it('Send and broadcast in 1-1 wallet MATIC', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'matic', chain: 'matic' }, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           // blockchainExplorerMock.setUtxo(x0, 1, 1);
           const opts = {
@@ -5987,7 +6006,7 @@ describe('client API', function() {
             feePerKb: 100e2
           };
           helpers.createAndPublishTxProposal(clients[0], opts, async (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txp.requiredRejections.should.equal(1);
             txp.requiredSignatures.should.equal(1);
             txp.status.should.equal('pending');
@@ -5995,12 +6014,12 @@ describe('client API', function() {
             txp.message.should.equal('hello');
             const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
             clients[0].pushSignatures(txp, signatures, (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               txp.status.should.equal('accepted');
               txp.outputs[0].message.should.equal('output 0');
               txp.message.should.equal('hello');
               clients[0].broadcastTxProposal(txp, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txp.status.should.equal('broadcasted');
                 txp.txid.should.contain('0x');
                 txp.message.should.equal('hello');
@@ -6015,7 +6034,7 @@ describe('client API', function() {
     it('Send and broadcast in 2-3 wallet', function(done) {
       helpers.createAndJoinWallet(clients, keys, 2, 3, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           blockchainExplorerMock.setUtxo(x0, 10, 2);
           const opts = {
@@ -6024,9 +6043,9 @@ describe('client API', function() {
             message: 'hello'
           };
           helpers.createAndPublishTxProposal(clients[0], opts, (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[0].getStatus({}, async (err, st) => {
-              should.not.exist(err);
+              if (err) return done(err);
               const txp = st.pendingTxps[0];
               txp.status.should.equal('pending');
               txp.requiredRejections.should.equal(2);
@@ -6039,11 +6058,11 @@ describe('client API', function() {
               b.lockedAmount.should.equal(1000000000);
               const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
               clients[0].pushSignatures(txp, signatures, async (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txp.status.should.equal('pending');
                 const signatures = await keys[1].sign(clients[1].getRootPath(), txp);
                 clients[1].pushSignatures(txp, signatures, (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   txp.status.should.equal('accepted');
                   clients[1].broadcastTxProposal(txp, (err, txp) => {
                     txp.status.should.equal('broadcasted');
@@ -6061,7 +6080,7 @@ describe('client API', function() {
     it('Send, reject actions in 2-3 wallet must have correct copayerNames', function(done) {
       helpers.createAndJoinWallet(clients, keys, 2, 3, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           blockchainExplorerMock.setUtxo(x0, 10, 2);
           const opts = {
             amount: 10000,
@@ -6069,12 +6088,12 @@ describe('client API', function() {
             message: 'hello 1-1'
           };
           helpers.createAndPublishTxProposal(clients[0], opts, (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[0].rejectTxProposal(txp, 'wont sign', async (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               const signatures = await keys[1].sign(clients[1].getRootPath(), txp);
               clients[1].pushSignatures(txp, signatures, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 done();
               });
             });
@@ -6086,7 +6105,7 @@ describe('client API', function() {
     it('Send, reject, 2 signs and broadcast in 2-3 wallet', function(done) {
       helpers.createAndJoinWallet(clients, keys, 2, 3, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           blockchainExplorerMock.setUtxo(x0, 10, 2);
           const opts = {
@@ -6095,19 +6114,19 @@ describe('client API', function() {
             message: 'hello 1-1'
           };
           helpers.createAndPublishTxProposal(clients[0], opts, (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txp.status.should.equal('pending');
             txp.requiredRejections.should.equal(2);
             txp.requiredSignatures.should.equal(2);
             clients[0].rejectTxProposal(txp, 'wont sign', async (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               txp.status.should.equal('pending');
               const signatures = await keys[1].sign(clients[1].getRootPath(), txp);
               clients[1].pushSignatures(txp, signatures, async (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 const signatures = await keys[2].sign(clients[2].getRootPath(), txp);
                 clients[2].pushSignatures(txp, signatures, (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   txp.status.should.equal('accepted');
                   clients[2].broadcastTxProposal(txp, (err, txp) => {
                     txp.status.should.equal('broadcasted');
@@ -6125,7 +6144,7 @@ describe('client API', function() {
     it('Send, reject in 3-4 wallet', function(done) {
       helpers.createAndJoinWallet(clients, keys, 3, 4, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           blockchainExplorerMock.setUtxo(x0, 10, 3);
           const opts = {
@@ -6134,20 +6153,20 @@ describe('client API', function() {
             message: 'hello 1-1'
           };
           helpers.createAndPublishTxProposal(clients[0], opts, (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txp.status.should.equal('pending');
             txp.requiredRejections.should.equal(2);
             txp.requiredSignatures.should.equal(3);
 
             clients[0].rejectTxProposal(txp, 'wont sign', async (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               txp.status.should.equal('pending');
               const signatures = await keys[1].sign(clients[1].getRootPath(), txp);
               clients[1].pushSignatures(txp, signatures, (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 txp.status.should.equal('pending');
                 clients[2].rejectTxProposal(txp, 'me neither', (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   txp.status.should.equal('rejected');
                   done();
                 });
@@ -6161,7 +6180,7 @@ describe('client API', function() {
     it('Should not allow to reject or sign twice', function(done) {
       helpers.createAndJoinWallet(clients, keys, 2, 3, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           blockchainExplorerMock.setUtxo(x0, 10, 2);
           const opts = {
@@ -6170,19 +6189,19 @@ describe('client API', function() {
             message: 'hello 1-1'
           };
           helpers.createAndPublishTxProposal(clients[0], opts, async (err, txp) => {
-            should.not.exist(err);
+            if (err) return done(err);
             txp.status.should.equal('pending');
             txp.requiredRejections.should.equal(2);
             txp.requiredSignatures.should.equal(2);
             const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
             clients[0].pushSignatures(txp, signatures, (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               txp.status.should.equal('pending');
               clients[0].pushSignatures(txp, signatures, err => {
                 should.exist(err);
                 err.should.be.an.instanceOf(Errors.COPAYER_VOTED);
                 clients[1].rejectTxProposal(txp, 'xx', (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   clients[1].rejectTxProposal(txp, 'xx', err => {
                     should.exist(err);
                     err.should.be.an.instanceOf(Errors.COPAYER_VOTED);
@@ -6206,7 +6225,7 @@ describe('client API', function() {
             '0100000001b1b1b1b0d9786e237ec6a4b80049df9e926563fee7bdbc1ac3c4efc3d0af9a1c010000006a47304402207c612d36d0132ed463526a4b2370de60b0aa08e76b6f370067e7915c2c74179b02206ae8e3c6c84cee0bca8521704eddb40afe4590f14fd5d6434da980787ba3d5110121031be732b984b0f1f404840f2479bcc81f90187298efecc67dd83e1f93d9b2860dfeffffff0200ab9041000000001976a91403383bd4cff200de3690db1ed17d0b1a228ea43f88ac25ad6ed6190000001976a9147ccbaf7bcc1e323548bd1d57d7db03f6e6daf76a88acaec70700'
         };
         clients[0].broadcastRawTx(opts, (err, txid) => {
-          should.not.exist(err);
+          if (err) return done(err);
           txid.should.equal('d19871cf7c123d413ac71f9240ea234fac77bc95bcf41015d8bf5c03f221b92c');
           done();
         });
@@ -6219,10 +6238,10 @@ describe('client API', function() {
       blockchainExplorerMock.setHistory(createTxsV8(2, 1000));
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
         clients[0].createAddress(null, (err, x0) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(x0.address);
           clients[0].getTxHistory({}, (err, txs) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txs);
             txs.length.should.equal(2);
             done();
@@ -6234,7 +6253,7 @@ describe('client API', function() {
       blockchainExplorerMock.setHistory([]);
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
         clients[0].getTxHistory({}, (err, txs) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txs);
           txs.length.should.equal(0);
           done();
@@ -6248,7 +6267,7 @@ describe('client API', function() {
           next => {
             helpers.createAndJoinWallet(clients, keys, 2, 3, {}, w => {
               clients[0].createAddress(null, (err, address) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(address);
                 next(null, address);
               });
@@ -6262,18 +6281,18 @@ describe('client API', function() {
               message: 'some message'
             };
             helpers.createAndPublishTxProposal(clients[0], opts, (err, txp) => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[1].rejectTxProposal(txp, 'some reason', async (err, txp) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 const signatures = await keys[2].sign(clients[2].getRootPath(), txp);
                 clients[2].pushSignatures(txp, signatures, async (err, txp) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   const signatures = await keys[0].sign(clients[0].getRootPath(), txp);
                   clients[0].pushSignatures(txp, signatures, (err, txp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     txp.status.should.equal('accepted');
                     clients[0].broadcastTxProposal(txp, (err, txp) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       txp.status.should.equal('broadcasted');
                       next(null, txp);
                     });
@@ -6301,7 +6320,7 @@ describe('client API', function() {
             }
             blockchainExplorerMock.setHistory(history);
             clients[0].getTxHistory({}, (err, txs) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(txs);
               txs.length.should.equal(2);
               const decorated = txs.find(tx => tx.txid === txp.txid);
@@ -6322,7 +6341,7 @@ describe('client API', function() {
           }
         ],
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           done();
         }
       );
@@ -6380,7 +6399,7 @@ describe('client API', function() {
         blockchainExplorerMock.setHistory(txs);
         helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
           clients[0].createAddress(null, (err, x0) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(x0.address);
             done();
           });
@@ -6389,7 +6408,7 @@ describe('client API', function() {
       for (const testCase of testCases) {
         it(`should skip ${testCase.opts.skip} limit ${testCase.opts.limit}`, function(done) {
           clients[0].getTxHistory(testCase.opts, (err, txs) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(txs);
             const times = txs.map(tx => tx.time);
             times.should.deep.equal(testCase.expected);
@@ -6414,7 +6433,7 @@ describe('client API', function() {
           body: 'note body'
         },
         (err, note) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(note);
           note.body.should.equal('note body');
           clients[0].getTxNote(
@@ -6422,7 +6441,7 @@ describe('client API', function() {
               txid: '123'
             },
             (err, note) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(note);
               note.txid.should.equal('123');
               note.walletId.should.equal(clients[0].credentials.walletId);
@@ -6444,7 +6463,7 @@ describe('client API', function() {
           body: 'a random note'
         },
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           const url = spy.getCall(0).args[0];
           const body = JSON.stringify(spy.getCall(0).args[1]);
           url.should.contain('/txnotes');
@@ -6462,13 +6481,13 @@ describe('client API', function() {
           body: 'note body'
         },
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].getTxNote(
             {
               txid: '123'
             },
             (err, note) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(note);
               note.editedBy.should.equal(clients[0].credentials.copayerId);
               const creator = note.editedBy;
@@ -6477,7 +6496,7 @@ describe('client API', function() {
                   txid: '123'
                 },
                 (err, note) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   should.exist(note);
                   note.body.should.equal('note body');
                   note.editedBy.should.equal(creator);
@@ -6495,7 +6514,7 @@ describe('client API', function() {
         [
           next => {
             clients[0].getTxNotes({}, (err, notes) => {
-              should.not.exist(err);
+              if (err) return done(err);
               notes.should.be.empty;
               next();
             });
@@ -6515,7 +6534,7 @@ describe('client API', function() {
                 minTs: 0
               },
               (err, notes) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 notes.length.should.equal(1);
                 notes[0].txid.should.equal('123');
                 next();
@@ -6538,7 +6557,7 @@ describe('client API', function() {
                 minTs: 0
               },
               (err, notes) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 notes.length.should.equal(2);
                 notes[0].txid.should.equal('123');
                 notes[1].txid.should.equal('456');
@@ -6552,7 +6571,7 @@ describe('client API', function() {
                 minTs: 50
               },
               (err, notes) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 notes.length.should.equal(1);
                 notes[0].txid.should.equal('456');
                 next();
@@ -6575,7 +6594,7 @@ describe('client API', function() {
                 minTs: 100
               },
               (err, notes) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 notes.length.should.equal(1);
                 notes[0].txid.should.equal('123');
                 notes[0].body.should.equal('an edit');
@@ -6585,14 +6604,14 @@ describe('client API', function() {
           },
           next => {
             clients[0].getTxNotes({}, (err, notes) => {
-              should.not.exist(err);
+              if (err) return done(err);
               notes.length.should.equal(2);
               next();
             });
           }
         ],
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           clock.restore();
           done();
         }
@@ -6707,7 +6726,7 @@ describe('client API', function() {
           importedClient = null;
           helpers.createAndJoinWallet(clients, keys, 1, 1, {}, () => {
             clients[0].createAddress(null, (err, addr) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(addr.address);
               address = addr.address;
               done();
@@ -6717,7 +6736,7 @@ describe('client API', function() {
         afterEach(function(done) {
           if (!importedClient) return done();
           importedClient.getMainAddresses({}, (err, list) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(list);
             list.length.should.equal(1);
             list[0].address.should.equal(address);
@@ -6785,7 +6804,7 @@ describe('client API', function() {
           const c2 = importedClient.credentials;
           c2.xPubKey.should.equal(pub);
           importedClient.openWallet(null, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             c2.walletId.should.equal(walletId);
             c2.walletName.should.equal(walletName);
             c2.copayerName.should.equal(copayerName);
@@ -6807,9 +6826,9 @@ describe('client API', function() {
               network: 'livenet'
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].createAddress(null, (err, addr) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 address = addr.address;
                 done();
               });
@@ -6823,7 +6842,7 @@ describe('client API', function() {
         afterEach(function(done) {
           if (!importedClient) return done();
           importedClient.getMainAddresses({}, (err, list) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(list);
             list.length.should.equal(1);
             list[0].address.should.equal(address);
@@ -6836,11 +6855,11 @@ describe('client API', function() {
                   clients[0].credentials.xPubKey.toString().should.equal('xpub6CLj2x8T5zwngq3Uq42PbXbAXnyaUtsANEZaBjAPNBn5PbhSJM29DM5nhrdJDNpEy9X3n5sQhk6CNA7PKTp48Xvq3QFdiYAXAcaWEJ6Xmug');
                   setup(() =>{
                     let k2 = Key.fromMnemonicAndServer('pink net pet stove boy receive task nephew book spawn pull regret', { client: helpers.newClient(app)}, (err, clients) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       clients.length.should.equal(1);
                       importedClient = clients[0];
                       importedClient.openWallet(null, (err) =>{
-                        should.not.exist(err);
+                        if (err) return done(err);
                         done();
                       });
         */
@@ -6884,7 +6903,7 @@ describe('client API', function() {
               })
             );
             importedClient.openWallet(null, err => {
-              should.not.exist(err);
+              if (err) return done(err);
               done();
             });
           });
@@ -6942,7 +6961,7 @@ describe('client API', function() {
           return 'xxxx';
         };
         clients[0].validateKeyDerivation({}, (err, isValid) => {
-          should.not.exist(err);
+          if (err) return done(err);
           isValid.should.be.false;
           clients[0].keyDerivationOk.should.be.false;
           Utils.signMessage = x;
@@ -6952,7 +6971,7 @@ describe('client API', function() {
 
       it('should validate key derivation', function(done) {
         clients[0].validateKeyDerivation({}, (err, isValid) => {
-          should.not.exist(err);
+          if (err) return done(err);
           isValid.should.be.true;
           clients[0].keyDerivationOk.should.be.true;
           done();
@@ -7008,7 +7027,7 @@ describe('client API', function() {
           const copayerName = clients[0].credentials.copayerName;
 
           clients[0].createAddress(null, (err, addr) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(addr);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true, includeLegacyWallets: true },
@@ -7017,11 +7036,11 @@ describe('client API', function() {
               c.length.should.equal(1);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.getMainAddresses({}, (err, list) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   should.exist(list);
                   list[0].address.should.equal(addr.address);
                   done();
@@ -7204,7 +7223,7 @@ describe('client API', function() {
               tokenAddresses
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               Client.serverAssistedImport(
                 { words, includeTestnetWallets: true },
                 helpers.newClient(app),
@@ -7213,7 +7232,7 @@ describe('client API', function() {
                 c.length.should.equal(3);
                 const recoveryClient = c[0];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7221,7 +7240,7 @@ describe('client API', function() {
                   recoveryClient.credentials.chain.should.equal('eth');
                   const recoveryClient2 = c[2];
                   recoveryClient2.openWallet(null, err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient2.credentials.coin.should.equal('gusd');
                     should.exist(recoveryClient2.credentials.chain);
                     recoveryClient2.credentials.chain.should.equal('eth');
@@ -7246,7 +7265,7 @@ describe('client API', function() {
           ];
 
           clients[0].savePreferences({ tokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7255,7 +7274,7 @@ describe('client API', function() {
               c.length.should.equal(2);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7263,7 +7282,7 @@ describe('client API', function() {
                 recoveryClient.credentials.chain.should.equal('eth');
                 const recoveryClient2 = c[1];
                 recoveryClient2.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient2.credentials.coin.should.equal('usdc');
                   should.exist(recoveryClient2.credentials.chain);
                   recoveryClient2.credentials.chain.should.equal('eth');
@@ -7287,7 +7306,7 @@ describe('client API', function() {
           ];
 
           clients[0].savePreferences({ tokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7296,7 +7315,7 @@ describe('client API', function() {
               c.length.should.equal(1);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7324,7 +7343,7 @@ describe('client API', function() {
               maticTokenAddresses
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               Client.serverAssistedImport(
                 { words, includeTestnetWallets: true },
                 helpers.newClient(app),
@@ -7333,7 +7352,7 @@ describe('client API', function() {
                 c.length.should.equal(3);
                 const recoveryClient = c[0];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7341,7 +7360,7 @@ describe('client API', function() {
                   recoveryClient.credentials.chain.should.equal('matic');
                   const recoveryClient2 = c[2];
                   recoveryClient2.openWallet(null, err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient2.credentials.coin.should.equal('dai');
                     should.exist(recoveryClient2.credentials.chain);
                     recoveryClient2.credentials.chain.should.equal('matic');
@@ -7366,7 +7385,7 @@ describe('client API', function() {
           ];
 
           clients[0].savePreferences({ maticTokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7375,7 +7394,7 @@ describe('client API', function() {
               c.length.should.equal(2);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7383,7 +7402,7 @@ describe('client API', function() {
                 recoveryClient.credentials.chain.should.equal('matic');
                 const recoveryClient2 = c[1];
                 recoveryClient2.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient2.credentials.coin.should.equal('usdc.e');
                   should.exist(recoveryClient2.credentials.chain);
                   recoveryClient2.credentials.chain.should.equal('matic');
@@ -7407,7 +7426,7 @@ describe('client API', function() {
           ];
 
           clients[0].savePreferences({ maticTokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7416,7 +7435,7 @@ describe('client API', function() {
               c.length.should.equal(1);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7444,7 +7463,7 @@ describe('client API', function() {
               opTokenAddresses
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               Client.serverAssistedImport(
                 { words, includeTestnetWallets: true },
                 helpers.newClient(app),
@@ -7453,7 +7472,7 @@ describe('client API', function() {
                 c.length.should.equal(3);
                 const recoveryClient = c[0];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7461,7 +7480,7 @@ describe('client API', function() {
                   recoveryClient.credentials.chain.should.equal('op');
                   const recoveryClient2 = c[2];
                   recoveryClient2.openWallet(null, err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient2.credentials.coin.should.equal('wbtc');
                     should.exist(recoveryClient2.credentials.chain);
                     recoveryClient2.credentials.chain.should.equal('op');
@@ -7486,7 +7505,7 @@ describe('client API', function() {
           ];
 
           clients[0].savePreferences({ opTokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7495,7 +7514,7 @@ describe('client API', function() {
               c.length.should.equal(2);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7503,7 +7522,7 @@ describe('client API', function() {
                 recoveryClient.credentials.chain.should.equal('op');
                 const recoveryClient2 = c[1];
                 recoveryClient2.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient2.credentials.coin.should.equal('usdc');
                   should.exist(recoveryClient2.credentials.chain);
                   recoveryClient2.credentials.chain.should.equal('op');
@@ -7527,7 +7546,7 @@ describe('client API', function() {
           ];
 
           clients[0].savePreferences({ opTokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7536,7 +7555,7 @@ describe('client API', function() {
               c.length.should.equal(1);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7564,7 +7583,7 @@ describe('client API', function() {
               baseTokenAddresses
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               Client.serverAssistedImport(
                 { words, includeTestnetWallets: true },
                 helpers.newClient(app),
@@ -7573,7 +7592,7 @@ describe('client API', function() {
                 c.length.should.equal(3);
                 const recoveryClient = c[0];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7581,7 +7600,7 @@ describe('client API', function() {
                   recoveryClient.credentials.chain.should.equal('base');
                   const recoveryClient2 = c[2];
                   recoveryClient2.openWallet(null, err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient2.credentials.coin.should.equal('weth');
                     should.exist(recoveryClient2.credentials.chain);
                     recoveryClient2.credentials.chain.should.equal('base');
@@ -7606,7 +7625,7 @@ describe('client API', function() {
           ];
 
           clients[0].savePreferences({ baseTokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7615,7 +7634,7 @@ describe('client API', function() {
               c.length.should.equal(2);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7623,7 +7642,7 @@ describe('client API', function() {
                 recoveryClient.credentials.chain.should.equal('base');
                 const recoveryClient2 = c[1];
                 recoveryClient2.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient2.credentials.coin.should.equal('usdc');
                   should.exist(recoveryClient2.credentials.chain);
                   recoveryClient2.credentials.chain.should.equal('base');
@@ -7647,7 +7666,7 @@ describe('client API', function() {
           ];
       
           clients[0].savePreferences({ baseTokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7656,7 +7675,7 @@ describe('client API', function() {
               c.length.should.equal(1);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7684,7 +7703,7 @@ describe('client API', function() {
               arbTokenAddresses
             },
             err => {
-              should.not.exist(err);
+              if (err) return done(err);
               Client.serverAssistedImport(
                 { words, includeTestnetWallets: true },
                 helpers.newClient(app),
@@ -7693,7 +7712,7 @@ describe('client API', function() {
                 c.length.should.equal(3);
                 const recoveryClient = c[0];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7701,7 +7720,7 @@ describe('client API', function() {
                   recoveryClient.credentials.chain.should.equal('arb');
                   const recoveryClient2 = c[2];
                   recoveryClient2.openWallet(null, err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient2.credentials.coin.should.equal('wbtc');
                     should.exist(recoveryClient2.credentials.chain);
                     recoveryClient2.credentials.chain.should.equal('arb');
@@ -7726,7 +7745,7 @@ describe('client API', function() {
           ];
 
           clients[0].savePreferences({ arbTokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7735,7 +7754,7 @@ describe('client API', function() {
               c.length.should.equal(2);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7743,7 +7762,7 @@ describe('client API', function() {
                 recoveryClient.credentials.chain.should.equal('arb');
                 const recoveryClient2 = c[1];
                 recoveryClient2.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient2.credentials.coin.should.equal('usdc');
                   should.exist(recoveryClient2.credentials.chain);
                   recoveryClient2.credentials.chain.should.equal('arb');
@@ -7767,7 +7786,7 @@ describe('client API', function() {
           ];
       
           clients[0].savePreferences({ arbTokenAddresses }, err => {
-            should.not.exist(err);
+            if (err) return done(err);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
               helpers.newClient(app),
@@ -7776,7 +7795,7 @@ describe('client API', function() {
               c.length.should.equal(1);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.walletId.should.equal(walletId);
@@ -7798,13 +7817,13 @@ describe('client API', function() {
             const walletName = clients[0].credentials.walletName;
             const copayerName = clients[0].credentials.copayerName;
             clients[0].createAddress(null, (err, addr) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(addr);
               Client.serverAssistedImport(
                 { words, includeTestnetWallets: true },
                 helpers.newClient(app),
               ).then(({ key: k, clients: c }) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 c.length.should.equal(2);
                 c[0].credentials.coin.should.equal('btc');
                 c[1].credentials.coin.should.equal('bch');
@@ -7812,11 +7831,11 @@ describe('client API', function() {
 
                 const recoveryClient = c[1];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.getMainAddresses({}, (err, list) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     should.exist(list);
                     list[0].address.should.equal(addr.address);
                     done();
@@ -7836,24 +7855,24 @@ describe('client API', function() {
             const walletName = clients[0].credentials.walletName;
             const copayerName = clients[0].credentials.copayerName;
             clients[0].createAddress(null, (err, addr) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(addr);
               Client.serverAssistedImport(
                 { words, includeTestnetWallets: true },
                 helpers.newClient(app),
               ).then(({ key: k, clients: c }) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 c.length.should.equal(2);
                 c[0].credentials.coin.should.equal('btc');
                 c[1].credentials.coin.should.equal('bch');
                 c[0].credentials.copayerId.should.not.equal(c[1].credentials.copayerId);
                 const recoveryClient = c[1];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.getMainAddresses({}, (err, list) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     should.exist(list);
                     list[0].address.should.equal(addr.address);
                     done();
@@ -7874,13 +7893,13 @@ describe('client API', function() {
               const walletName = clients[0].credentials.walletName;
               const copayerName = clients[0].credentials.copayerName;
               clients[0].createAddress(null, (err, addr) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(addr);
                 Client.serverAssistedImport(
                   { words, includeTestnetWallets: true },
                   helpers.newClient(app),
                 ).then(({ key: k, clients: c }) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   c.length.should.equal(3);
                   c[0].credentials.coin.should.equal('btc');
                   c[1].credentials.coin.should.equal('btc');
@@ -7896,11 +7915,11 @@ describe('client API', function() {
                   should.exist(c[2].credentials.walletId);
                   const recoveryClient = c[2];
                   recoveryClient.openWallet(null, err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient.credentials.walletName.should.equal(walletName);
                     recoveryClient.credentials.copayerName.should.equal(copayerName);
                     recoveryClient.getMainAddresses({}, (err, list) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       should.exist(list);
                       list[0].address.should.equal(addr.address);
                       done();
@@ -7926,13 +7945,13 @@ describe('client API', function() {
                       const walletName = clients[0].credentials.walletName;
                       const copayerName = clients[0].credentials.copayerName;
                       clients[0].createAddress(null, (err, addr) => {
-                        should.not.exist(err);
+                        if (err) return done(err);
                         should.exist(addr);
                         Client.serverAssistedImport(
                           { words, includeTestnetWallets: true },
                           helpers.newClient(app),
                         ).then(({ key: k, clients: c }) => {
-                          should.not.exist(err);
+                          if (err) return done(err);
                           c.length.should.equal(7);
                           // check the following data on each of the clients
                           for (let i = 0; i < c.length; i++) {
@@ -7948,11 +7967,11 @@ describe('client API', function() {
 
                           const recoveryClient = c[6];
                           recoveryClient.openWallet(null, err => {
-                            should.not.exist(err);
+                            if (err) return done(err);
                             recoveryClient.credentials.walletName.should.equal(walletName);
                             recoveryClient.credentials.copayerName.should.equal(copayerName);
                             recoveryClient.getMainAddresses({}, (err, list) => {
-                              should.not.exist(err);
+                              if (err) return done(err);
                               should.exist(list);
                               list[0].address.should.equal(addr.address);
                               done();
@@ -7978,13 +7997,13 @@ describe('client API', function() {
               const walletName = clients[0].credentials.walletName;
               const copayerName = clients[0].credentials.copayerName;
               clients[0].createAddress(null, (err, addr) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(addr);
                 Client.serverAssistedImport(
                   { words, includeTestnetWallets: true },
                   helpers.newClient(app),
                 ).then(({ key: k, clients: c }) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   c.length.should.equal(3);
                   c[0].credentials.coin.should.equal('eth');
                   c[1].credentials.coin.should.equal('eth');
@@ -8003,11 +8022,11 @@ describe('client API', function() {
                   should.exist(c[2].credentials.walletId);
                   const recoveryClient = c[2];
                   recoveryClient.openWallet(null, err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient.credentials.walletName.should.equal(walletName);
                     recoveryClient.credentials.copayerName.should.equal(copayerName);
                     recoveryClient.getMainAddresses({}, (err, list) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       should.exist(list);
                       list[0].address.should.equal(addr.address);
                       done();
@@ -8027,22 +8046,22 @@ describe('client API', function() {
           const walletName = clients[0].credentials.walletName;
           const copayerName = clients[0].credentials.copayerName;
           clients[0].createAddress(null, (err, addr) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(addr);
             Client.serverAssistedImport(
               { words, passphrase, includeTestnetWallets: true },
               helpers.newClient(app),
             ).then(({ key: k, clients: c }) => {
-              should.not.exist(err);
+              if (err) return done(err);
               c.length.should.equal(1);
 
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.getMainAddresses({}, (err, list) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   should.exist(list);
                   list[0].address.should.equal(addr.address);
                   done();
@@ -8059,7 +8078,7 @@ describe('client API', function() {
           const walletName = clients[0].credentials.walletName;
           const copayerName = clients[0].credentials.copayerName;
           clients[0].createAddress(null, (err, addr) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(addr);
             Client.serverAssistedImport(
               { xPrivKey, includeTestnetWallets: true },
@@ -8070,15 +8089,15 @@ describe('client API', function() {
               k.compliantDerivation.should.equal(true);
               k.use0forBCH.should.equal(false);
               k.use44forMultisig.should.equal(false);
-              should.not.exist(err);
+              if (err) return done(err);
               c.length.should.equal(1);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.getMainAddresses({}, (err, list) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   should.exist(list);
                   list[0].address.should.equal(addr.address);
                   done();
@@ -8095,7 +8114,7 @@ describe('client API', function() {
           const walletName = clients[0].credentials.walletName;
           const copayerName = clients[0].credentials.copayerName;
           clients[0].createAddress(null, (err, addr) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(addr);
             Client.serverAssistedImport(
               { words, includeTestnetWallets: true },
@@ -8104,17 +8123,17 @@ describe('client API', function() {
               key.compliantDerivation.should.equal(true);
               key.use0forBCH.should.equal(false);
               key.use44forMultisig.should.equal(false);
-              should.not.exist(err);
+              if (err) return done(err);
               c.length.should.equal(1);
               const recoveryClient = c[0];
               recoveryClient.openWallet(null, err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 recoveryClient.credentials.walletName.should.equal(walletName);
                 recoveryClient.credentials.copayerName.should.equal(copayerName);
                 recoveryClient.credentials.m.should.equal(2);
                 recoveryClient.credentials.n.should.equal(2);
                 recoveryClient.getMainAddresses({}, (err, list) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   should.exist(list);
                   list[0].address.should.equal(addr.address);
                   done();
@@ -8156,7 +8175,7 @@ describe('client API', function() {
             const walletName = clients[0].credentials.walletName;
             const copayerName = clients[0].credentials.copayerName;
             clients[0].createAddress(null, (err, addr) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(addr);
               Client.serverAssistedImport(
                 { words, includeLegacyWallets: true, includeTestnetWallets: true },
@@ -8168,17 +8187,17 @@ describe('client API', function() {
                 key.use0forBCH.should.equal(false);
                 key.use44forMultisig.should.equal(true);
 
-                should.not.exist(err);
+                if (err) return done(err);
                 c.length.should.equal(1);
                 const recoveryClient = c[0];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.credentials.m.should.equal(2);
                   recoveryClient.credentials.n.should.equal(2);
                   recoveryClient.getMainAddresses({}, (err, list) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     should.exist(list);
                     list[0].address.should.equal(addr.address);
                     done();
@@ -8205,7 +8224,7 @@ describe('client API', function() {
             const walletName = clients[0].credentials.walletName;
             const copayerName = clients[0].credentials.copayerName;
             clients[0].createAddress(null, (err, addr) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(addr);
               Client.serverAssistedImport(
                 { words, includeLegacyWallets: true, includeTestnetWallets: true },
@@ -8217,17 +8236,17 @@ describe('client API', function() {
                 key.use0forBCH.should.equal(false);
                 key.use44forMultisig.should.equal(true);
 
-                should.not.exist(err);
+                if (err) return done(err);
                 c.length.should.equal(1);
                 const recoveryClient = c[0];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.credentials.copayerName.should.equal(copayerName);
                   recoveryClient.credentials.m.should.equal(2);
                   recoveryClient.credentials.n.should.equal(3);
                   recoveryClient.getMainAddresses({}, (err, list) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     should.exist(list);
                     list[0].address.should.equal(addr.address);
                     done();
@@ -8264,12 +8283,12 @@ describe('client API', function() {
               network: 'livenet'
             },
             (err, secret) => {
-              should.not.exist(err);
+              if (err) return done(err);
               Client.serverAssistedImport(
                 { words, includeTestnetWallets: false, includeLegacyWallets: true },
                 helpers.newClient(app),
               ).then(({ key, clients: c }) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 should.exist(key);
                 should.exist(c[0]);
                 should.exist(c[1]);
@@ -8286,7 +8305,7 @@ describe('client API', function() {
           const xPrivKey = keys[0].get().xPrivKey;
           const walletName = clients[0].credentials.walletName;
           clients[0].createAddress(null, (err, x0) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(x0.address);
             blockchainExplorerMock.setUtxo(x0, 1, 1, 0);
             const opts = {
@@ -8295,20 +8314,20 @@ describe('client API', function() {
               message: 'hello'
             };
             helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-              should.not.exist(err);
+              if (err) return done(err);
 
               Client.serverAssistedImport(
                 { xPrivKey, includeTestnetWallets: true },
                 helpers.newClient(app),
               ).then(({ key, clients: c }) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 c.length.should.equal(1);
                 const recoveryClient = c[0];
                 recoveryClient.openWallet(null, err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   recoveryClient.credentials.walletName.should.equal(walletName);
                   recoveryClient.getTx(x.id, (err, x2) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     x2.message.should.equal(opts.message);
                     done();
                   });
@@ -8322,7 +8341,7 @@ describe('client API', function() {
       it('should be able to recreate wallet 2-2', function(done) {
         helpers.createAndJoinWallet(clients, keys, 2, 2, {}, () => {
           clients[0].createAddress(null, (err, addr) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(addr);
 
             const storage = new Storage({
@@ -8348,7 +8367,7 @@ describe('client API', function() {
                   err.should.be.an.instanceOf(Errors.NOT_AUTHORIZED);
                   const spy = sandbox.spy(recoveryClient.request, 'post');
                   recoveryClient.recreateWallet(err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
 
                     // Do not send wallet name and copayer names in clear text
                     let url = spy.getCall(0).args[0];
@@ -8362,11 +8381,11 @@ describe('client API', function() {
                     body.should.not.contain('copayer 1');
 
                     recoveryClient.getStatus({}, (err, status) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       status.wallet.name.should.equal('mywallet');
                       status.wallet.copayers.every(c => ['creator', 'copayer 1'].includes(c.name)).should.be.true;
                       recoveryClient.createAddress(null, (err, addr2) => {
-                        should.not.exist(err);
+                        if (err) return done(err);
                         should.exist(addr2);
                         addr2.address.should.equal(addr.address);
                         addr2.path.should.equal(addr.path);
@@ -8374,7 +8393,7 @@ describe('client API', function() {
                         const recoveryClient2 = helpers.newClient(newApp);
                         recoveryClient2.fromString(clients[1].toString());
                         recoveryClient2.getStatus({}, (err, status) => {
-                          should.not.exist(err);
+                          if (err) return done(err);
                           done();
                         });
                       });
@@ -8391,7 +8410,7 @@ describe('client API', function() {
         this.timeout(10000);
         helpers.createAndJoinWallet(clients, keys, 2, 2, {}, () => {
           clients[0].createAddress(null, (err, addr) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(addr);
             blockchainExplorerMock.setUtxo(addr, 1, 2);
 
@@ -8416,11 +8435,11 @@ describe('client API', function() {
                   should.exist(err);
                   err.should.be.an.instanceOf(Errors.NOT_AUTHORIZED);
                   recoveryClient.recreateWallet(err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient.getStatus({}, (err, status) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       recoveryClient.startScan({}, err => {
-                        should.not.exist(err);
+                        if (err) return done(err);
                         let balance = 0;
                         async.whilst(
                           () => {
@@ -8435,7 +8454,7 @@ describe('client API', function() {
                             }, 200);
                           },
                           err => {
-                            should.not.exist(err);
+                            if (err) return done(err);
                             balance.should.equal(1e8);
                             done();
                           }
@@ -8453,7 +8472,7 @@ describe('client API', function() {
       it('should be able call recreate wallet twice', function(done) {
         helpers.createAndJoinWallet(clients, keys, 2, 2, {}, () => {
           clients[0].createAddress(null, (err, addr) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(addr);
 
             const storage = new Storage({
@@ -8477,14 +8496,14 @@ describe('client API', function() {
                   should.exist(err);
                   err.should.be.an.instanceOf(Errors.NOT_AUTHORIZED);
                   recoveryClient.recreateWallet(err => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     recoveryClient.recreateWallet(err => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       recoveryClient.getStatus({}, (err, status) => {
-                        should.not.exist(err);
+                        if (err) return done(err);
                         status.wallet.copayers.every(c => ['creator', 'copayer 1'].includes(c.name)).should.be.true;
                         recoveryClient.createAddress(null, (err, addr2) => {
-                          should.not.exist(err);
+                          if (err) return done(err);
                           should.exist(addr2);
                           addr2.address.should.equal(addr.address);
                           addr2.path.should.equal(addr.path);
@@ -8492,7 +8511,7 @@ describe('client API', function() {
                           const recoveryClient2 = helpers.newClient(newApp);
                           recoveryClient2.fromString(clients[1].toString());
                           recoveryClient2.getStatus({}, (err, status) => {
-                            should.not.exist(err);
+                            if (err) return done(err);
                             done();
                           });
                         });
@@ -8530,10 +8549,10 @@ describe('client API', function() {
             network: 'testnet'
           },
           (err, secret) => {
-            should.not.exist(err);
+            if (err) return done(err);
 
             clients[0].createAddress(null, (err, addr) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(addr);
 
               const storage = new Storage({
@@ -8559,11 +8578,11 @@ describe('client API', function() {
                     should.exist(err);
                     err.should.be.an.instanceOf(Errors.NOT_AUTHORIZED);
                     recoveryClient.recreateWallet(err => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       recoveryClient.getStatus({}, (err, status) => {
-                        should.not.exist(err);
+                        if (err) return done(err);
                         recoveryClient.createAddress(null, (err, addr2) => {
-                          should.not.exist(err);
+                          if (err) return done(err);
                           should.exist(addr2);
                           addr2.address.should.equal(addr.address);
                           addr2.path.should.equal(addr.path);
@@ -8623,9 +8642,9 @@ describe('client API', function() {
           network: 'livenet'
         },
         (err, secret) => {
-          should.not.exist(err);
+          if (err) return done(err);
           clients[0].createAddress(null, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             address = x.address;
             const importedClient = helpers.newClient(app);
             importedClient.fromString(
@@ -8638,10 +8657,10 @@ describe('client API', function() {
             );
             const spy = sandbox.spy(importedClient, 'openWallet');
             importedClient.openWallet(null, err => {
-              should.not.exist(err);
+              if (err) return done(err);
               check(importedClient);
               importedClient.getMainAddresses({}, (err, x) => {
-                should.not.exist(err);
+                if (err) return done(err);
                 x[0].address.should.equal(address);
                 done();
               });
@@ -8673,10 +8692,10 @@ describe('client API', function() {
           network: 'testnet'
         },
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           seedSpy.called.should.be.false;
           proxy.getStatus({}, (err, status) => {
-            should.not.exist(err);
+            if (err) return done(err);
             status.wallet.name.should.equal('mywallet');
             done();
           });
@@ -8732,9 +8751,9 @@ describe('client API', function() {
                 network: 'testnet'
               },
               err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 proxy.createAddress(null, (err, address) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   should.exist(address.address);
                   blockchainExplorerMock.setUtxo(address, 1, 1);
                   let opts = {
@@ -8775,16 +8794,16 @@ describe('client API', function() {
           },
           (signatures, next) => {
             proxy.getTxProposals({}, (err, txps) => {
-              should.not.exist(err);
+              if (err) return done(err);
               let txp = txps[0];
               txp.signatures = signatures;
               async.each(
                 txps,
                 (txp, cb) => {
                   proxy.signTxProposal(txp, (err, txp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     proxy.broadcastTxProposal(txp, (err, txp) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       txp.status.should.equal('broadcasted');
                       should.exist(txp.txid);
                       cb();
@@ -8799,7 +8818,7 @@ describe('client API', function() {
           }
         ],
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           done();
         }
       );
@@ -8827,9 +8846,9 @@ describe('client API', function() {
                 network: 'testnet'
               },
               err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 client.createAddress(null, (err, address) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   should.exist(address.address);
                   blockchainExplorerMock.setUtxo(address, 1, 1);
                   let opts = {
@@ -8869,16 +8888,16 @@ describe('client API', function() {
           },
           (signatures, next) => {
             client.getTxProposals({}, (err, txps) => {
-              should.not.exist(err);
+              if (err) return done(err);
               let txp = txps[0];
               txp.signatures = signatures;
               async.each(
                 txps,
                 (txp, cb) => {
                   client.signTxProposal(txp, (err, txp) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     client.broadcastTxProposal(txp, (err, txp) => {
-                      should.not.exist(err);
+                      if (err) return done(err);
                       txp.status.should.equal('broadcasted');
                       should.exist(txp.txid);
                       cb();
@@ -8893,7 +8912,7 @@ describe('client API', function() {
           }
         ],
         err => {
-          should.not.exist(err);
+          if (err) return done(err);
           done();
         }
       );
@@ -8926,9 +8945,9 @@ describe('client API', function() {
                   network: 'testnet'
                 },
                 err => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   proxy.createAddress(null, (err, address) => {
-                    should.not.exist(err);
+                    if (err) return done(err);
                     should.exist(address.address);
                     blockchainExplorerMock.setUtxo(address, 1, 1);
                     let opts = {
@@ -8947,7 +8966,7 @@ describe('client API', function() {
                   forAirGapped: true
                 },
                 (err, result) => {
-                  should.not.exist(err);
+                  if (err) return done(err);
                   bundle = result;
                   next();
                 }
@@ -8955,7 +8974,7 @@ describe('client API', function() {
             }
           ],
           err => {
-            should.not.exist(err);
+            if (err) return done(err);
             done();
           }
         );
@@ -9011,7 +9030,7 @@ describe('client API', function() {
 
         helpers.createAndJoinWallet(clients, keys, 1, 1, {}, () => {
           clients[0].createAddress(null, (err, x0) => {
-            should.not.exist(err);
+            if (err) return done(err);
             blockchainExplorerMock.setUtxo(x0, 10, 1);
             const c = clients[0].credentials;
 
@@ -9039,9 +9058,9 @@ describe('client API', function() {
             requestPrivKey: clients[0].credentials.requestPrivKey
           }),
           (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-              should.not.exist(err);
+              if (err) return done(err);
               clients[0].credentials.requestPrivKey.should.be.equal(rk);
               done();
             });
@@ -9057,7 +9076,7 @@ describe('client API', function() {
         });
         opts2.name = 'pepe';
         clients[0].addAccess(opts2, (err, x, key) => {
-          should.not.exist(err);
+          if (err) return done(err);
           const url = spy.getCall(0).args[0];
           const body = JSON.stringify(spy.getCall(0).args[1]);
           url.should.contain('/copayers');
@@ -9069,13 +9088,13 @@ describe('client API', function() {
           c.requestPubKey = k.toPublicKey().toString();
 
           clients[0].getStatus({}, (err, status) => {
-            should.not.exist(err);
+            if (err) return done(err);
             const keys = status.wallet.copayers[0].requestPubKeys;
             keys.length.should.equal(2);
             keys.filter(key => key.name === 'pepe').length.should.equal(1);
 
             helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-              should.not.exist(err);
+              if (err) return done(err);
               // TODO: verify tx's creator is 'pepe'
               done();
             });
@@ -9108,7 +9127,7 @@ describe('client API', function() {
           c.requestPrivKey = k.toString();
           c.requestPubKey = k.toPublicKey().toString();
           helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             done();
           });
         });
@@ -9121,9 +9140,9 @@ describe('client API', function() {
         });
         clients[0].addAccess(opts2, (err, x) => {
           helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             clients[0].getTxProposals({}, (err, txps) => {
-              should.not.exist(err);
+              if (err) return done(err);
               done();
             });
           });
@@ -9137,7 +9156,7 @@ describe('client API', function() {
         });
         clients[0].addAccess(opts2, (err, x) => {
           helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             helpers.tamperResponse(
               clients[0],
               'get',
@@ -9165,7 +9184,7 @@ describe('client API', function() {
         });
         clients[0].addAccess(opts2, (err, x) => {
           helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             helpers.tamperResponse(
               clients[0],
               'get',
@@ -9192,7 +9211,7 @@ describe('client API', function() {
         });
         clients[0].addAccess(opts2, (err, x) => {
           helpers.createAndPublishTxProposal(clients[0], opts, (err, x) => {
-            should.not.exist(err);
+            if (err) return done(err);
             helpers.tamperResponse(
               clients[0],
               'get',
@@ -9243,7 +9262,7 @@ describe('client API', function() {
           'passphrase',
           {},
           (err, result) => {
-            should.not.exist(err);
+            if (err) return done(err);
             result.should.equal('5KjBgBiadWGhjWmLN1v4kcEZqWSZFqzgv7cSUuZNJg4tD82c4xp');
             done();
           }
@@ -9274,7 +9293,7 @@ describe('client API', function() {
             '5KjBgBiadWGhjWmLN1v4kcEZqWSZFqzgv7cSUuZNJg4tD82c4xp',
             coin,
             (err, balance) => {
-              should.not.exist(err);
+              if (err) return done(err);
               balance.should.equal(123 * 1e8);
               done();
             }
@@ -9296,7 +9315,7 @@ describe('client API', function() {
               coin: coin
             },
             (err, tx) => {
-              should.not.exist(err);
+              if (err) return done(err);
               should.exist(tx);
               tx.outputs.length.should.equal(1);
               const output = tx.outputs[0];
@@ -9508,7 +9527,7 @@ describe('client API', function() {
             network: 'livenet'
           },
           err => {
-            should.not.exist(err);
+            if (err) return done(err);
             let c = client.credentials;
             let importedClient = helpers.newClient(app);
             importedClient.importFromExtendedPublicKey(
@@ -9517,7 +9536,7 @@ describe('client API', function() {
               '1a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f001a1f00',
               {},
               err => {
-                should.not.exist(err);
+                if (err) return done(err);
                 let c2 = importedClient.credentials;
                 c2.account.should.equal(0);
                 c2.xPubKey.should.equal(client.credentials.xPubKey);
@@ -9594,21 +9613,21 @@ describe('client API', function() {
     });
     it('should always return same address', function(done) {
       clients[0].createAddress(null, (err, x) => {
-        should.not.exist(err);
+        if (err) return done(err);
         should.exist(x);
         x.path.should.equal('m/0/0');
         clients[0].createAddress(null, (err, y) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(y);
           y.path.should.equal('m/0/0');
           y.address.should.equal(x.address);
           clients[1].createAddress(null, (err, z) => {
-            should.not.exist(err);
+            if (err) return done(err);
             should.exist(z);
             z.path.should.equal('m/0/0');
             z.address.should.equal(x.address);
             clients[0].getMainAddresses({}, (err, addr) => {
-              should.not.exist(err);
+              if (err) return done(err);
               addr.length.should.equal(1);
               done();
             });
@@ -9618,7 +9637,7 @@ describe('client API', function() {
     });
     it('should reuse address as change address on tx proposal creation', function(done) {
       clients[0].createAddress(null, (err, address) => {
-        should.not.exist(err);
+        if (err) return done(err);
         should.exist(address.address);
         blockchainExplorerMock.setUtxo(address, 2, 1);
 
@@ -9633,7 +9652,7 @@ describe('client API', function() {
           feePerKb: 100e2
         };
         clients[0].createTxProposal(opts, (err, txp) => {
-          should.not.exist(err);
+          if (err) return done(err);
           should.exist(txp);
           should.exist(txp.changeAddress);
           txp.changeAddress.address.should.equal(address.address);

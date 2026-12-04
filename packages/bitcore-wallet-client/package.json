@@ -49,6 +49,7 @@
     "@types/sinon": "^22.0.0",
     "browserify": "^13.1.0",
     "chai": "^5.2.0",
+    "dotenv": "^18.0.10",
     "mongodb": "^3.5.9",
     "sinon": "^7.1.1",
     "supertest": "*"

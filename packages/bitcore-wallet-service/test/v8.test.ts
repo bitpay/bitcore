@@ -206,80 +206,96 @@ describe('V8', () => {
   });
 
   describe('#estimateFee', () => {
+    const makeBE = (get: sinon.SinonStub) => new V8({
+      chain: 'bch',
+      network: 'livenet',
+      url: 'http://dummy/',
+      apiPrefix: 'dummyPath',
+      userAgent: 'testAgent',
+      request: { get } as unknown as typeof request,
+    });
+
     it('should estimate fee', (done) => {
-      const fakeRequest = {
-        get: sinon.stub().resolves('{"feerate":0.00017349,"blocks":5}'),
-      } as unknown as typeof request;
+      const get = sinon.stub().resolves('{"feerate":0.00017349,"blocks":5}');
+      const be = makeBE(get);
 
-      const be = new V8({
-        chain: 'bch',
-        network: 'livenet',
-        url: 'http://dummy/',
-        apiPrefix: 'dummyPath',
-        userAgent: 'testAgent',
-        request: fakeRequest,
-      });
-
-      be.estimateFee([5], (err, levels) => {
+      be.estimateFee({ chain: 'bch', network: 'livenet', nbBlocks: 5 }, (err, fee) => {
         should.not.exist(err);
-        should.exist(levels);
-        // should ignore non-matching results
-        levels.should.deep.equal({ '5': 0.00017349 });
+        fee.should.equal(0.00017349);
+        get.calledOnce.should.equal(true);
+        get.firstCall.args[0].should.equal('http://dummy/dummyPath/BCH/mainnet/fee/5');
         return done();
       });
     });
 
     it('should ignore non-matching results from estimate fee', (done) => {
-      const fakeRequest = {
-        get: sinon.stub().resolves('{"feerate":0.00017349,"blocks":4}'),
-      } as unknown as typeof request;
+      const get = sinon.stub().resolves('{"feerate":0.00017349,"blocks":4}');
+      const be = makeBE(get);
 
-      const be = new V8({
-        chain: 'bch',
-        network: 'livenet',
-        url: 'http://dummy/',
-        apiPrefix: 'dummyPath',
-        userAgent: 'testAgent',
-        request: fakeRequest,
-      });
-
-      be.estimateFee([1, 2, 3, 4, 5], (err, levels) => {
+      be.estimateFee({ chain: 'bch', network: 'livenet', nbBlocks: 5 }, (err, fee) => {
         should.not.exist(err);
-        should.exist(levels);
-        // should ignore non-matching results
-        levels.should.deep.equal({ '4': 0.00017349 });
+        should.not.exist(fee);
         return done();
       });
     });
 
-    it('should use results from estimate fee is blocks is not present', (done) => {
-      const fakeRequest = {
-        get: sinon.stub().resolves('{"feerate":0.00017349}'),
-      } as unknown as typeof request;
+    it('should use results from estimate fee if blocks is not present', (done) => {
+      const get = sinon.stub().resolves('{"feerate":0.00017349}');
+      const be = makeBE(get);
 
-      const be = new V8({
-        chain: 'bch',
-        network: 'livenet',
-        url: 'http://dummy/',
-        apiPrefix: 'dummyPath',
-        userAgent: 'testAgent',
-        request: fakeRequest,
-      });
-
-      be.estimateFee([1, 2, 3, 4, 5], (err, levels) => {
+      be.estimateFee({ chain: 'bch', network: 'livenet', nbBlocks: 3 }, (err, fee) => {
         should.not.exist(err);
-        should.exist(levels);
-        levels.should.deep.equal({
-          '1': 0.00017349,
-          '2': 0.00017349,
-          '3': 0.00017349,
-          '4': 0.00017349,
-          '5': 0.00017349
-        });
+        fee.should.equal(0.00017349);
         return done();
       });
     });
 
+    it('should default to 2 blocks', (done) => {
+      const get = sinon.stub().resolves('{"feerate":0.00017349,"blocks":2}');
+      const be = makeBE(get);
+
+      be.estimateFee({ chain: 'bch', network: 'livenet' }, (err, fee) => {
+        should.not.exist(err);
+        fee.should.equal(0.00017349);
+        get.firstCall.args[0].should.equal('http://dummy/dummyPath/BCH/mainnet/fee/2');
+        return done();
+      });
+    });
+
+    it('should pass txType as a query param', (done) => {
+      const get = sinon.stub().resolves('{"feerate":30000000000,"blocks":1}');
+      const be = makeBE(get);
+
+      be.estimateFee({ chain: 'eth', network: 'livenet', nbBlocks: 1, txType: 2 }, (err, fee) => {
+        should.not.exist(err);
+        fee.should.equal(30000000000);
+        get.firstCall.args[0].should.equal('http://dummy/dummyPath/BCH/mainnet/fee/1?txType=2');
+        return done();
+      });
+    });
+
+    it('should not return a fee on unparseable response', (done) => {
+      const get = sinon.stub().resolves('not json');
+      const be = makeBE(get);
+
+      be.estimateFee({ chain: 'bch', network: 'livenet', nbBlocks: 1 }, (err, fee) => {
+        should.not.exist(err);
+        should.not.exist(fee);
+        return done();
+      });
+    });
+
+    it('should return request errors', (done) => {
+      const get = sinon.stub().rejects(new Error('boom'));
+      const be = makeBE(get);
+
+      be.estimateFee({ chain: 'bch', network: 'livenet', nbBlocks: 1 }, (err, fee) => {
+        should.exist(err);
+        err.message.should.equal('boom');
+        should.not.exist(fee);
+        return done();
+      });
+    });
   });
 
   describe('#getAaveUserAccountData', () => {
