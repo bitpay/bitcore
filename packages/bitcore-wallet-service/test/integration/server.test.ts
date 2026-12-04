@@ -3649,6 +3649,69 @@ describe('Wallet service', function() {
     });
   });
 
+  describe('#estimatePriorityFee', function() {
+    let server: WalletService;
+
+    beforeEach(function() {
+      server = WalletService.getInstance();
+    });
+
+    it('should return the priority fee from the blockchain explorer', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1500000000);
+      const fee = await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+      fee.should.equal(1500000000);
+      blockchainExplorer.estimatePriorityFee.calledOnce.should.equal(true);
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].should.deep.equal({ chain: 'eth', network: 'livenet', percentile: 25 });
+    });
+
+    it('should get the explorer for the given chain and network', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      const spy = sinon.spy(server, '_getBlockchainExplorer');
+      await server.estimatePriorityFee({ chain: 'matic', network: 'testnet', percentile: 25 });
+      spy.calledOnceWith('matic', 'testnet').should.equal(true);
+    });
+
+    it('should default percentile to 60', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      await server.estimatePriorityFee({ chain: 'eth', network: 'livenet' });
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].percentile.should.equal(60);
+    });
+
+    it('should keep a percentile of 0', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 0 });
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].percentile.should.equal(0);
+    });
+
+    it('should return a zero priority fee', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 0);
+      const fee = await server.estimatePriorityFee({ chain: 'arb', network: 'livenet', percentile: 25 });
+      fee.should.equal(0);
+    });
+
+    it('should reject if the blockchain explorer fails', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, new Error('dummy error'));
+      try {
+        await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+        throw new Error('should have thrown');
+      } catch (err) {
+        err.message.should.equal('dummy error');
+      }
+    });
+
+    it('should reject if there is no blockchain explorer instance', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      sinon.stub(server, '_getBlockchainExplorer').returns(null);
+      try {
+        await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+        throw new Error('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Could not get blockchain explorer instance');
+      }
+      blockchainExplorer.estimatePriorityFee.called.should.equal(false);
+    });
+  });
+
   describe('#getFeeLevels', function() {
     let server: WalletService;
     let wallet: Model.Wallet;

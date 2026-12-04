@@ -298,6 +298,75 @@ describe('V8', () => {
     });
   });
 
+  describe('#estimatePriorityFee', () => {
+    const makeBE = (get: sinon.SinonStub) => new V8({
+      chain: 'eth',
+      network: 'livenet',
+      url: 'http://dummy/',
+      apiPrefix: 'dummyPath',
+      userAgent: 'testAgent',
+      request: { get } as unknown as typeof request,
+    });
+
+    it('should request the priority fee for the given percentile', (done) => {
+      const get = sinon.stub().resolves('{"feerate":1500000000}');
+      const be = makeBE(get);
+
+      be.estimatePriorityFee({ percentile: 25 }, (err, fee) => {
+        should.not.exist(err);
+        fee.should.equal(1500000000);
+        get.calledOnce.should.equal(true);
+        get.firstCall.args[0].should.equal('http://dummy/dummyPath/ETH/mainnet/priorityFee/25');
+        return done();
+      });
+    });
+
+    it('should return a zero priority fee', (done) => {
+      const get = sinon.stub().resolves('{"feerate":0}');
+      const be = makeBE(get);
+
+      be.estimatePriorityFee({ percentile: 25 }, (err, fee) => {
+        should.not.exist(err);
+        fee.should.equal(0);
+        return done();
+      });
+    });
+
+    it('should not return a fee if the response has no feerate', (done) => {
+      const get = sinon.stub().resolves('{}');
+      const be = makeBE(get);
+
+      be.estimatePriorityFee({ percentile: 25 }, (err, fee) => {
+        should.not.exist(err);
+        should.not.exist(fee);
+        return done();
+      });
+    });
+
+    it('should not return a fee on unparseable response', (done) => {
+      const get = sinon.stub().resolves('not json');
+      const be = makeBE(get);
+
+      be.estimatePriorityFee({ percentile: 25 }, (err, fee) => {
+        should.not.exist(err);
+        should.not.exist(fee);
+        return done();
+      });
+    });
+
+    it('should return request errors', (done) => {
+      const get = sinon.stub().rejects(new Error('boom'));
+      const be = makeBE(get);
+
+      be.estimatePriorityFee({ percentile: 25 }, (err, fee) => {
+        should.exist(err);
+        err.message.should.equal('boom');
+        should.not.exist(fee);
+        return done();
+      });
+    });
+  });
+
   describe('#getAaveUserAccountData', () => {
     it('should get aave user account data', (done) => {
       const fakeRequest = {

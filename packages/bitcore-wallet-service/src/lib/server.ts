@@ -2262,7 +2262,7 @@ export class WalletService implements IWalletService {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
       if (!bc) throw new Error('Could not get blockchain explorer instance');
       
-      opts.percentile = opts.percentile || 60;
+      opts.percentile = opts.percentile ?? Defaults.DEFAULT_PRIORITY_PERCENTILE;
       const result = await util.promisify(bc.estimatePriorityFee).call(bc, opts);
       return result;
     } catch (err) {

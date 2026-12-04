@@ -8,7 +8,7 @@ import Bip38 from 'bip38';
 import { singleton } from 'preconditions';
 import * as Uuid from 'uuid';
 import { BulkClient } from './bulkclient';
-import { Constants, Encryption, Utils } from './common';
+import { Constants, Defaults, Encryption, Utils } from './common';
 import { Credentials } from './credentials';
 import { Errors } from './errors';
 import { Key, PasswordMaybe } from './key';
@@ -3138,14 +3138,14 @@ export class API extends EventEmitter {
       chain: string;
       /** Network name (e.g. 'livenet', 'testnet', etc.) */
       network: string;
-      /** Percentile for the priority fee estimate (e.g. 50 for the median). Default: 60 */
+      /** Percentile for the priority fee estimate (e.g. 50 for the median) */
       percentile?: number;
     }
   ): Promise<number> {
     const qs = [];
     qs.push(`chain=${opts.chain}`);
     qs.push(`network=${opts.network}`);
-    qs.push(`percentile=${opts.percentile || 60}`);
+    qs.push(`percentile=${opts.percentile ?? Defaults.DEFAULT_PRIORITY_PERCENTILE}`);
     const { body: priorityFee } = await this.request.get<number>(`/v1/priorityFee?${qs.join('&')}`);
     return priorityFee;
   }

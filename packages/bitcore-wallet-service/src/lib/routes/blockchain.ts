@@ -1,4 +1,5 @@
 import express from 'express';
+import { ClientError } from '../errors/clienterror';
 import type * as Types from '../../types/expressapp';
 import type { WalletService } from '../server';
 
@@ -102,10 +103,15 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
 
     respondWithPublicServer(req, res, context, server => {
       if (!req.query.chain || !req.query.network) {
-        throw new Error('Missing required query parameters: chain, network, percentile');
+        throw new ClientError('Missing required query parameter(s)');
       }
-      if (req.query.percentile && isNaN(Number(req.query.percentile))) {
-        throw new Error('Invalid query parameter: percentile must be a number');
+      if (req.query.percentile && (
+        typeof req.query.percentile !== 'string'
+        || isNaN(Number(req.query.percentile))
+        || Number(req.query.percentile) < 0
+        || Number(req.query.percentile) > 100)
+      ) {
+        throw new ClientError('percentile must be a number between 0 and 100');
       }
       const opts = {
         chain: req.query.chain as string,

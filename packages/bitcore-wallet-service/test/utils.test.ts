@@ -595,6 +595,11 @@ describe('Utils', function() {
       Utils.range(10, 0, 3).should.deep.equal([10, 7, 4, 1]);
     });
 
+    it('should throw on a step that is not positive', function() {
+      (() => Utils.range(1, 5, 0)).should.throw('step must be a positive number');
+      (() => Utils.range(1, 5, -1)).should.throw('step must be a positive number');
+    });
+
     it('should generate the fee level sample points used by getFeeLevels', function() {
       // getFeeLevels samples each level's nbBlocks plus FEE_LEVELS_FALLBACK (2) slower targets
       Utils.range(1, 1 + 2 + 1).should.deep.equal([1, 2, 3]);
