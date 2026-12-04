@@ -423,6 +423,10 @@ Returns:
 
 ### `/v1/txconfirmations/:txid`: Unsubscribe from transaction `txid` and no longer listen to its confirmation
 
+# App-owned Price Alerts
+
+The price-alert API and worker are enabled by default. For app-key signing, delivery requirements and opt-out settings, see [PRICE_ALERTS.md](PRICE_ALERTS.md).
+
 # Push Notifications
 
 Recomended to complete config.js file:
