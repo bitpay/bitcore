@@ -11,6 +11,7 @@ import * as prompt from '@clack/prompts';
 import * as helpers from './helpers';
 import * as walletData from './data/walletsData';
 import * as promptsModule from '../src/prompts';
+import * as tssModule from '../src/tss';
 import { Utils } from '../src/utils';
 import { Wallet } from '../src/wallet';
 
@@ -698,6 +699,71 @@ describe('Wallet', function() {
       assert.strictEqual(warn.callCount, 1);
       assert.match(warn.firstCall.args[0], /Failed to re-encrypt state file/);
       assert.ok(warn.firstCall.args[0].includes(badFile));
+    });
+  });
+
+  describe('_signTxpTss', function() {
+    const { PASSWORD } = WALLETS;
+    const sandbox = sinon.createSandbox();
+    let wallet: Wallet;
+    let tempDir: string;
+
+    beforeEach(async function() {
+      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bitcore-cli-tss-sign-'));
+      const key = new Key({
+        seedType: 'mnemonic',
+        seedData: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+        password: PASSWORD,
+        encryptionOpts: { iter: 1000 }
+      });
+      const credentials = key.createCredentials(PASSWORD, {
+        coin: 'eth',
+        chain: 'eth',
+        network: 'testnet',
+        account: 0,
+        n: 1
+      });
+      fs.writeFileSync(path.join(tempDir, 'eth-tss.json'), JSON.stringify({
+        key: key.toObj(),
+        credentials: { ...credentials.toObj(), clientDerivedPublicKey: credentials.xPubKey }
+      }));
+      wallet = new Wallet({ name: 'eth-tss', dir: tempDir });
+      sandbox.stub(wallet as any, 'lockLoadedWallet');
+      await wallet.getClient({ mustExist: true, doNotComplete: true });
+    });
+
+    afterEach(function() {
+      sandbox.restore();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('signs every raw transaction of a multi-transaction EVM proposal', async function() {
+      const txp = {
+        id: 'txp-1',
+        chain: 'eth',
+        coin: 'eth',
+        network: 'testnet',
+        multiTx: true,
+        outputOrder: [0, 1],
+        outputs: [
+          { toAddress: '0x37d7b3bbd88efde6a93cf74d2f5b0385d3e3b08a', amount: 1000 },
+          { toAddress: '0x0e8e8f1a0d2b71d4fcb5f1c0d4c6c8bb1c6d9a4e', amount: 2000 }
+        ],
+        nonce: 3,
+        gasPrice: 1e9,
+        gasLimit: 21000
+      } as any;
+      const tssSign = sandbox.stub(tssModule, 'sign').callsFake(async ({ id }) => ({ signature: 'signature-' + id }) as any);
+
+      const sigs = await wallet._signTxpTss({ txp, password: PASSWORD });
+
+      assert.deepStrictEqual(sigs, ['signature-txp-1:input0', 'signature-txp-1:input1']);
+      assert.deepStrictEqual(tssSign.args.map(([args]) => args.id), ['txp-1:input0', 'txp-1:input1']);
+      assert.deepStrictEqual(tssSign.args.map(([args]) => args.derivationPath), ['m/0/0', 'm/0/0']);
+      assert.deepStrictEqual(tssSign.args.map(([args]) => args.messageHash.toString('hex')), [
+        '881ee4160004c073970690a65924b63194ba39507cad392a0612fdb8cdf9e789',
+        '6970f99a70636316e271193c65bb340ab452516dcf8067b558c706c6da08c050'
+      ]);
     });
   });
 });
