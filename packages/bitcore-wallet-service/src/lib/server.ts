@@ -3416,7 +3416,8 @@ export class WalletService implements IWalletService {
           const deleteLockTime = this.getRemainingDeleteLockTime(txp);
           if (deleteLockTime > 0) return cb(Errors.TX_CANNOT_REMOVE);
 
-          this.storage.removeTx(this.walletId, txp.id, async () => {
+          this.storage.removeTx(this.walletId, txp.id, async err => {
+            if (err) return cb(err);
             try { 
               const sessionCount = ChainService.isUTXOChain(txp.chain) ? (Array.isArray(txp.inputPaths) && txp.inputPaths.length) || 1 : txp.outputs?.length || 1;
               await Promise.all(Array.from({ length: sessionCount }, (_, i) => this.storage.removeTssSigSession({ id: `${txp.id}:input${i}` })));

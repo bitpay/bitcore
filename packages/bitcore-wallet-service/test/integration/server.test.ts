@@ -10911,6 +10911,15 @@ describe('Wallet service', function() {
       removeTssSigSession.args.map(([arg]) => arg.id).should.deep.equal([`${utxoTxp.id}:input0`, `${utxoTxp.id}:input1`]);
     });
 
+    it('should return the error if the proposal cannot be removed', async function() {
+      sinon.stub(server.storage, 'removeTx').yields(new Error('db down'));
+      const removeTssSigSession = sinon.spy(server.storage, 'removeTssSigSession');
+
+      await assert.rejects(util.promisify(server.removePendingTx).call(server, { txProposalId: txp.id }), { message: 'db down' });
+
+      removeTssSigSession.called.should.equal(false);
+    });
+
     it('should allow creator to remove an unsigned TX', function(done) {
       server.removePendingTx({
         txProposalId: txp.id
