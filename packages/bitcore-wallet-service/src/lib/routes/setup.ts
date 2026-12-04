@@ -1,3 +1,4 @@
+import { isIP } from 'net';
 import compression from 'compression';
 import express from 'express';
 import RateLimit from 'express-rate-limit';
@@ -107,4 +108,19 @@ export function createEstimateFeeLimiter(opts) {
   return (req, res, next) => {
     next();
   };
+}
+
+export function createPriceAlertLimiter(opts) {
+  if (opts.ignoreRateLimiter) return (_req, _res, next) => next();
+  return new RateLimit({
+    ...Defaults.RateLimit.priceAlerts,
+    keyGenerator: (req: express.Request) => {
+      const cfIp = req.header('CF-Connecting-IP');
+      const peer = req.socket.remoteAddress;
+      // Use Express's existing trust decision for the immediate socket peer.
+      const trustProxy = req.app.get('trust proxy fn');
+      if (peer && cfIp && isIP(cfIp) && trustProxy(peer, 0)) return cfIp;
+      return req.ip;
+    }
+  });
 }
