@@ -180,6 +180,9 @@ export class Storage {
     db.collection(collections.TSS_SIGN).createIndex({
       id: 1
     }, { unique: true });
+    db.collection(collections.TSS_SIGN).createIndex({
+      expireAt: 1
+    }, { expireAfterSeconds: 0 });
   }
 
   connect(opts, cb) {
