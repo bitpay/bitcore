@@ -57,6 +57,7 @@ const STATUS_FIELDS = [
 ];
 
 const MAX_TX_REF_LENGTH = 256;
+const MAX_APP_FEE_BPS = 10000;
 const MAX_ADDRESS_LENGTH = 256;
 
 export class MoonpaySwapService {
@@ -94,6 +95,23 @@ export class MoonpaySwapService {
     };
 
     return keys;
+  }
+
+  // The app fee comes from config.moonpaySwap.appFee only: what the client sends is ignored.
+  // swaps.xyz takes it on getAction only, and pays it to an EVM address. Without a valid fee in the
+  // config nothing is sent, and swaps.xyz charges the fee set for the application in its console
+  private getAppFees(): string | undefined {
+    const appFee = config.moonpaySwap?.appFee;
+    if (!appFee?.receiverAddress) return undefined;
+
+    const { bps, receiverAddress } = appFee;
+    const isValidBps = Number.isInteger(bps) && bps > 0 && bps <= MAX_APP_FEE_BPS;
+    const isValidAddress = typeof receiverAddress === 'string' && /^0x[0-9a-fA-F]{40}$/.test(receiverAddress);
+    if (!isValidBps || !isValidAddress) {
+      logger.warn('Moonpay Swap app fee is misconfigured and was not sent');
+      return undefined;
+    }
+    return JSON.stringify([{ bps, receiverAddress }]);
   }
 
   // amount is in base units and slippage in basis points
@@ -355,7 +373,9 @@ export class MoonpaySwapService {
     }
 
     req.body.actionType = 'swap-action';
-    const qs = this.getQueryString(req.body, ACTION_PARAMS);
+    let qs = this.getQueryString(req.body, ACTION_PARAMS);
+    const appFees = this.getAppFees();
+    if (appFees) qs += '&' + new URLSearchParams({ appFees }).toString();
     return this.moonpaySwapRequest('get', keys, `/getAction?${qs}`, {
       failedMsg: 'Failed to get Moonpay Swap transaction',
       emptyMsg: 'Moonpay Swap did not return a transaction',

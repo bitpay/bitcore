@@ -630,6 +630,74 @@ describe('Moonpay Swap integration', () => {
       spy.args[0][0].should.not.contain('appFees');
     });
 
+    describe('app fee', () => {
+      const receiverAddress = '0x1234567890abcdef1234567890ABCDEF12345678';
+      const getAppFees = url => {
+        const value = new URL(url, 'http://moonpaySwap').searchParams.get('appFees');
+        return value === null ? null : JSON.parse(value);
+      };
+
+      it('should send the app fee from the config', async () => {
+        config.moonpaySwap.appFee = { bps: 100, receiverAddress };
+        const spy = sandbox.spy(fakeRequest, 'get');
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
+        getAppFees(spy.args[0][0]).should.deep.equal([{ bps: 100, receiverAddress }]);
+        spy.args[0][0].should.contain('&slippage=100');
+      });
+
+      it('should send the config app fee instead of the one the client sends', async () => {
+        config.moonpaySwap.appFee = { bps: 100, receiverAddress };
+        req.body.appFees = [{ bps: 0, receiverAddress: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' }];
+        const spy = sandbox.spy(fakeRequest, 'get');
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
+        getAppFees(spy.args[0][0]).should.deep.equal([{ bps: 100, receiverAddress }]);
+      });
+
+      it('should not send an app fee if the config has none', async () => {
+        delete config.moonpaySwap.appFee;
+        const spy = sandbox.spy(fakeRequest, 'get');
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
+        spy.args[0][0].should.not.contain('appFees');
+        loggerWarn.called.should.equal(false);
+      });
+
+      it('should not send an app fee if the receiver address is unset', async () => {
+        config.moonpaySwap.appFee = { bps: 100, receiverAddress: '' };
+        const spy = sandbox.spy(fakeRequest, 'get');
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
+        spy.args[0][0].should.not.contain('appFees');
+        loggerWarn.called.should.equal(false);
+      });
+
+      const misconfigured = [
+        ['the receiver address is not an EVM address', { bps: 100, receiverAddress: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh' }],
+        ['the receiver address is the example placeholder', { bps: 100, receiverAddress: '0x_fee_receiver_address_here' }],
+        ['bps is missing', { receiverAddress }],
+        ['bps is a string', { bps: '100', receiverAddress }],
+        ['bps is not an integer', { bps: 1.5, receiverAddress }],
+        ['bps is zero', { bps: 0, receiverAddress }],
+        ['bps is above 100%', { bps: 10001, receiverAddress }]
+      ];
+      for (const [reason, appFee] of misconfigured) {
+        it(`should not send an app fee and warn if ${reason}`, async () => {
+          config.moonpaySwap.appFee = appFee;
+          const spy = sandbox.spy(fakeRequest, 'get');
+          const data = await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
+          data.txId.should.equal('0xswap1');
+          spy.args[0][0].should.not.contain('appFees');
+          loggerWarn.args[0][0].should.equal('Moonpay Swap app fee is misconfigured and was not sent');
+        });
+      }
+
+      it('should not send the app fee on a quote', async () => {
+        config.moonpaySwap.appFee = { bps: 100, receiverAddress };
+        const spy = sandbox.spy(fakeRequest, 'get');
+        await server.externalServices.moonpaySwap.moonpaySwapGetQuote(req);
+        spy.args[0][0].should.contain('/getQuote?');
+        spy.args[0][0].should.not.contain('appFees');
+      });
+    });
+
     it('should return error and not call Moonpay Swap if the amount is invalid', async () => {
       req.body.amount = '0.5';
       const spy = sandbox.spy(fakeRequest, 'get');
