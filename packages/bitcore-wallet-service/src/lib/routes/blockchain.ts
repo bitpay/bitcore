@@ -64,7 +64,7 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
   const { estimateFeeLimiter, logDeprecated, setPublicCache } = context;
 
   router.get('/v1/feelevels/', estimateFeeLimiter, (req, res) => {
-    setPublicCache(res, 1 * ONE_MINUTE);
+    setPublicCache(res, .5 * ONE_MINUTE);
     logDeprecated(req);
 
     respondWithPublicServer(req, res, context, server =>
@@ -95,6 +95,25 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
         server.getFeeLevels(opts, resolve);
       })
     );
+  });
+
+  router.get('/v1/priorityFee', (req, res) => {
+    setPublicCache(res, 15); // 15 second cache for priority fee
+
+    respondWithPublicServer(req, res, context, server => {
+      if (!req.query.chain || !req.query.network) {
+        throw new Error('Missing required query parameters: chain, network, percentile');
+      }
+      if (req.query.percentile && isNaN(Number(req.query.percentile))) {
+        throw new Error('Invalid query parameter: percentile must be a number');
+      }
+      const opts = {
+        chain: req.query.chain as string,
+        network: req.query.network as string,
+        percentile: req.query.percentile ? Number(req.query.percentile as string) : undefined
+      };
+      return server.estimatePriorityFee(opts);
+    });
   });
 
   router.post('/v3/estimateGas/', (req, res) => {

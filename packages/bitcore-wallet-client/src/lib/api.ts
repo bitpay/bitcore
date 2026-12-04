@@ -938,12 +938,15 @@ export class API extends EventEmitter {
       $.checkArgument(chain || Constants.CHAINS.includes(chain));
       $.checkArgument(network || ['livenet', 'testnet'].includes(network));
 
-      const qs = [];
+      const qs = [
+        `chain=${chain || 'btc'}`,
+        `network=${network || 'livenet'}`
+      ];
       if (opts?.txType) {
         qs.push(`txType=${opts.txType}`);
       }
 
-      const { body: result } = await this.request.get(`/v2/feelevels/?coin=${chain || 'btc'}&network=${network || 'livenet'}${qs.length ? '&' + qs.join('&') : ''}`);
+      const { body: result } = await this.request.get(`/v2/feelevels?${qs.join('&')}`);
       if (cb) { cb(null, result); }
       return result;
     } catch (err) {
@@ -3123,6 +3126,28 @@ export class API extends EventEmitter {
       if (cb) cb(err);
       else throw err;
     }
+  }
+
+  /**
+   * EVM type-2 (EIP-1559) transactions only.
+   * Returns the estimated priority fee for a given chain, network, and percentile.
+   */
+  async getPriorityFeeEstimate(
+    opts: {
+      /** Chain name (e.g. 'eth') */
+      chain: string;
+      /** Network name (e.g. 'livenet', 'testnet', etc.) */
+      network: string;
+      /** Percentile for the priority fee estimate (e.g. 50 for the median). Default: 60 */
+      percentile?: number;
+    }
+  ): Promise<number> {
+    const qs = [];
+    qs.push(`chain=${opts.chain}`);
+    qs.push(`network=${opts.network}`);
+    qs.push(`percentile=${opts.percentile || 60}`);
+    const { body: priorityFee } = await this.request.get<number>(`/v1/priorityFee?${qs.join('&')}`);
+    return priorityFee;
   }
 
   /**

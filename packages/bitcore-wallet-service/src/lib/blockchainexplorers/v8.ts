@@ -556,11 +556,11 @@ export class V8 {
       });
   }
 
-  estimateFee(opts: { chain: string; network: string; txType?: number; nbBlocks?: number }, cb) {
+  estimateFee(opts: { chain: string; network: string; txType?: number; nbBlocks?: number }, cb: (err: Error | null, result?: number) => void) {
     const { txType } = opts;
     const nbBlocks = Number(opts.nbBlocks) || 2;
     const url = this.baseUrl + `/fee/${nbBlocks}${txType != null ? `?txType=${txType}` : ''}`;
-    let result;
+    let result: number;
     this.request
       .get(url, {})
       .then(ret => {
@@ -583,9 +583,9 @@ export class V8 {
       });
   }
 
-  estimatePriorityFee(opts: { percentile: number }, cb) {
+  estimatePriorityFee(opts: { percentile: number }, cb: (err: Error | null, result?: number) => void) {
     const percentile = opts.percentile;
-    let result;
+    let result: number;
     const url = this.baseUrl + `/priorityFee/${percentile}`;
     this.request
       .get(url, {})

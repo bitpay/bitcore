@@ -195,13 +195,21 @@ export async function createTransaction(
     throw new UserCancelled();
   }
 
-  const feeLevels = await wallet.client.getFeeLevels(chain, network);
+  const txType = wallet.isEvm() ? Number(opts.txType ?? 2) : (wallet.isXrp() ? opts.txType : undefined);
+
+  // TODO make this configurable if user selects "custom" fee level
+  let priorityFee: number;
+  if (txType == 2) {
+    priorityFee = opts.priorityFeeRate ?? await wallet.client.getPriorityFeeEstimate({ chain, network, percentile: 50 });
+  }
+
+  const feeLevels = await wallet.client.getFeeLevels(chain, network, { txType });
   const defaultLevel = feeLevels.find(level => level.level === 'normal') || feeLevels[0];
 
   const feeLevel = opts.command ? (opts.feeLevel || 'custom') : await prompt.select({
     message: 'Select a fee level:',
     options: feeLevels.map(level => ({
-      label: `${Utils.capitalize(level.level)} - ${Utils.displayFeeRate(chain, level.feePerKb)}`,
+      label: `${Utils.capitalize(level.level)} - ${Utils.displayFeeRate(chain, level.feePerKb)}${priorityFee ? ` (${Utils.displayFeeRate(chain, priorityFee)} max priority)` : ''}`,
       value: level.level,
       hint: level.nbBlocks ? `Estimated ${level.nbBlocks} blocks` : undefined
     })).concat([{
@@ -248,7 +256,7 @@ export async function createTransaction(
     sendMax,
     tokenAddress: tokenObj?.contractAddress,
     flags: wallet.isXrp() ? opts.flags : undefined,
-    txType: wallet.isEvm() ? opts.txType ?? 2 : (wallet.isXrp() ? opts.txType : undefined),
+    txType,
     maxGasFee: undefined,
     priorityGasFee: undefined,
     destinationTag: wallet.isXrp() ? opts.destinationTag : undefined
@@ -263,7 +271,7 @@ export async function createTransaction(
     } else {
       txpParams.maxGasFee = undefined;
     }
-    txpParams.priorityGasFee = opts.priorityFeeRate != null ? Number(opts.priorityFeeRate) : undefined;
+    txpParams.priorityGasFee = priorityFee != null ? Number(priorityFee) : undefined;
   }
 
   let txp: Txp = await wallet.client.createTxProposal({

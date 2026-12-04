@@ -2207,15 +2207,15 @@ export class WalletService implements IWalletService {
     });
   }
 
-  async _sampleFeeLevels(chain, network, points, opts?: { txType?: number }) {
+  async _sampleFeeLevels(chain: string, network:string, points: number[], opts?: { txType?: number }) {
     opts = opts || {};
     const bc = this._getBlockchainExplorer(chain, network);
     if (!bc) throw new Error('Could not get blockchain explorer instance');
-    const result = {};
+    const result: { [nbBlocks: number]: number } = {};
     const estimateFee = util.promisify(bc.estimateFee).bind(bc);
     try {
       for (const nbBlocks of points) {
-        const feeResult = await estimateFee({ chain, network, nbBlocks, ...opts });
+        const feeResult: number = await estimateFee({ chain, network, nbBlocks, ...opts });
         result[nbBlocks] = feeResult;
       }
     } catch (err) {
@@ -2223,8 +2223,8 @@ export class WalletService implements IWalletService {
       throw err;
     }
 
-    const failed = [];
-    const levels = _.fromPairs(
+    const failed: number[] = [];
+    const levels = Object.fromEntries<number>(
       points.map(p => {
         const feePerKb = Utils.isObject(result) && result[p] && Utils.isNumber(result[p]) ? +result[p] : -1;
         if (feePerKb < 0) failed.push(p);
@@ -2244,34 +2244,31 @@ export class WalletService implements IWalletService {
     return { levels, nFailed: failed.length };
   }
 
-  estimateFee(opts) {
-    opts = opts || {};
-    return new Promise((resolve, reject) => {
+  async estimateFee(opts: { chain: string; network: string; nbBlocks: number; txType?: number }) {
+    try {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
-      if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
-      bc.estimateFee(opts, (err, result) => {
-        if (err) {
-          this.logw('Error estimating fee:', err);
-          return reject(err);
-        }
-        return resolve(result);
-      });
-    });
+      if (!bc) throw new Error('Could not get blockchain explorer instance');
+      
+      const result = await util.promisify(bc.estimateFee).call(bc, opts);
+      return result;
+    } catch (err) {
+      this.logw('Error estimating fee:', err);
+      throw err;
+    }
   }
 
-  estimatePriorityFee(opts) {
-    opts = opts || {};
-    return new Promise((resolve, reject) => {
+  async estimatePriorityFee(opts: { chain: string; network: string; percentile?: number }) {
+    try {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
-      if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
-      bc.estimatePriorityFee(opts, (err, result) => {
-        if (err) {
-          this.logw('Error estimating priority fee:', err);
-          return reject(err);
-        }
-        return resolve(result);
-      });
-    });
+      if (!bc) throw new Error('Could not get blockchain explorer instance');
+      
+      opts.percentile = opts.percentile || 60;
+      const result = await util.promisify(bc.estimatePriorityFee).call(bc, opts);
+      return result;
+    } catch (err) {
+      this.logw('Error estimating priority fee:', err);
+      throw err;
+    }
   }
 
   /**
@@ -2325,7 +2322,7 @@ export class WalletService implements IWalletService {
         */
 
         const samplePoints = () => {
-          const uniqify = (arr) => Array.from(new Set(arr));
+          const uniqify = (arr: number[]) => Array.from(new Set(arr));
           const definedPoints = uniqify(feeLevels.map(lvl => lvl.nbBlocks));
           return uniqify(
             definedPoints.flatMap((p: number) => {
