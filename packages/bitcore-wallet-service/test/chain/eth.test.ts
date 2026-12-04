@@ -89,6 +89,45 @@ describe('Chain ETH', function() {
     });
   });
 
+  describe('#getWalletSendMaxInfo', function() {
+    const from = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
+    const serverWith = estimateGas => ({
+      getBalance: (_opts, cb) => cb(null, { availableAmount: 1000000000000000, byAddress: [{ address: from }] }),
+      estimateGas
+    });
+    const wallet = { coin: 'eth', chain: 'arb', network: 'livenet' };
+
+    it('should reserve the fee for the estimated gas of a transfer', function(done) {
+      let estimateOpts;
+      const server = serverWith(async opts => {
+        estimateOpts = opts;
+        return 23984;
+      });
+
+      ChainService.get('arb').getWalletSendMaxInfo(server as any, wallet as any, { feePerKb: 26028800 }, (err, info) => {
+        should.not.exist(err);
+        estimateOpts.should.deep.equal({ coin: 'eth', chain: 'ARB', network: 'livenet', from, to: from, value: 999453395200000 });
+        info.fee.should.equal(624274739200);
+        info.amount.should.equal(999375725260800);
+        info.feePerKb.should.equal(26028800);
+        done();
+      });
+    });
+
+    it('should reserve 21000 gas when the estimate fails', function(done) {
+      const server = serverWith(async () => {
+        throw new Error('execution reverted');
+      });
+
+      ChainService.get('arb').getWalletSendMaxInfo(server as any, wallet as any, { feePerKb: 26028800 }, (err, info) => {
+        should.not.exist(err);
+        info.fee.should.equal(546604800000);
+        info.amount.should.equal(999453395200000);
+        done();
+      });
+    });
+  });
+
   describe('#selectTxInputs', function() {
     it('should reject a total that a number rounds down to the balance', function(done) {
       const server = {

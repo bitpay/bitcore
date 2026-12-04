@@ -3026,6 +3026,7 @@ describe('client API', function() {
     });
     sandbox.stub(blockchainExplorerMock, 'estimateFeeV2').callsArgWith(1, null, 30000000000);
     sandbox.stub(blockchainExplorerMock, 'estimatePriorityFee').callsArgWith(1, null, 0);
+    sandbox.stub(blockchainExplorerMock, 'estimateGas').callsArgWith(1, null, 21000);
     for (const [txType, feePerKb] of [[0, 25000000000], [0, 25000000000n],
       [undefined, 25000000000n], [2, 25000000000]] as const) {
       const info = await clients[0].getSendMaxInfo({ feePerKb: Number(feePerKb), txType });
