@@ -3649,6 +3649,69 @@ describe('Wallet service', function() {
     });
   });
 
+  describe('#estimatePriorityFee', function() {
+    let server: WalletService;
+
+    beforeEach(function() {
+      server = WalletService.getInstance();
+    });
+
+    it('should return the priority fee from the blockchain explorer', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1500000000);
+      const fee = await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+      fee.should.equal(1500000000);
+      blockchainExplorer.estimatePriorityFee.calledOnce.should.equal(true);
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].should.deep.equal({ chain: 'eth', network: 'livenet', percentile: 25 });
+    });
+
+    it('should get the explorer for the given chain and network', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      const spy = sinon.spy(server, '_getBlockchainExplorer');
+      await server.estimatePriorityFee({ chain: 'matic', network: 'testnet', percentile: 25 });
+      spy.calledOnceWith('matic', 'testnet').should.equal(true);
+    });
+
+    it('should default percentile to 60', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      await server.estimatePriorityFee({ chain: 'eth', network: 'livenet' });
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].percentile.should.equal(60);
+    });
+
+    it('should keep a percentile of 0', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 0 });
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].percentile.should.equal(0);
+    });
+
+    it('should return a zero priority fee', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 0);
+      const fee = await server.estimatePriorityFee({ chain: 'arb', network: 'livenet', percentile: 25 });
+      fee.should.equal(0);
+    });
+
+    it('should reject if the blockchain explorer fails', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, new Error('dummy error'));
+      try {
+        await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+        throw new Error('should have thrown');
+      } catch (err) {
+        err.message.should.equal('dummy error');
+      }
+    });
+
+    it('should reject if there is no blockchain explorer instance', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      sinon.stub(server, '_getBlockchainExplorer').returns(null);
+      try {
+        await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+        throw new Error('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Could not get blockchain explorer instance');
+      }
+      blockchainExplorer.estimatePriorityFee.called.should.equal(false);
+    });
+  });
+
   describe('#getFeeLevels', function() {
     let server: WalletService;
     let wallet: Model.Wallet;
@@ -3656,6 +3719,7 @@ describe('Wallet service', function() {
 
     beforeEach(async function() {
       sinon.stub(Defaults, 'FEE_LEVELS').value({
+        ...Defaults.FEE_LEVELS,
         btc: [{
           name: 'urgent',
           nbBlocks: 1,
@@ -4042,6 +4106,111 @@ describe('Wallet service', function() {
             done();
           });
         });
+      });
+    });
+
+    describe('sampling', function() {
+      const getFeeLevels = (opts): Promise<{ fees: any[]; fromCache?: boolean }> => new Promise((resolve, reject) => {
+        server.getFeeLevels(opts, (err, fees, fromCache) => err ? reject(err) : resolve({ fees, fromCache }));
+      });
+      const byLevel = (fees: any[]) => Object.fromEntries(fees.map(item => [item.level, item]));
+
+      it('should call estimateFee once for each level and its fallbacks', async function() {
+        Defaults.FEE_LEVELS_FALLBACK.should.equal(2);
+        const stub = helpers.stubFeeLevels({ 1: 40000, 2: 20000, 6: 18000, 24: 9000 }, true);
+        await getFeeLevels({});
+        // levels at 1, 2, 6, 24 blocks, each with up to FEE_LEVELS_FALLBACK slower fallbacks
+        stub.args.map(args => args[0].nbBlocks).should.deep.equal([1, 2, 3, 4, 6, 7, 8, 24, 25, 26]);
+        for (const [args] of stub.args) {
+          args.chain.should.equal('btc');
+          args.network.should.equal('livenet');
+          should.not.exist(args.txType);
+        }
+      });
+
+      it('should pass chain, network and txType to estimateFee', async function() {
+        const stub = helpers.stubFeeLevels({ 1: 30e9, 2: 20e9, 3: 10e9, 4: 5e9 }, true, 'eth');
+        await getFeeLevels({ chain: 'eth', network: 'testnet', txType: '2' });
+        stub.called.should.equal(true);
+        for (const [args] of stub.args) {
+          args.chain.should.equal('eth');
+          args.network.should.equal('sepolia');
+          Number(args.txType).should.equal(2);
+        }
+      });
+
+      it('should cache fee levels separately per txType', async function() {
+        helpers.stubFeeLevels({ 1: 30e9, 2: 20e9, 3: 10e9, 4: 5e9 }, true, 'eth');
+        let res = await getFeeLevels({ chain: 'eth' });
+        should.not.exist(res.fromCache);
+        byLevel(res.fees).urgent.feePerKb.should.equal(30e9);
+
+        helpers.stubFeeLevels({ 1: 3e9, 2: 2e9, 3: 1e9, 4: 5e8 }, true, 'eth');
+        res = await getFeeLevels({ chain: 'eth', txType: '2' });
+        should.not.exist(res.fromCache);
+        byLevel(res.fees).urgent.feePerKb.should.equal(3e9);
+
+        res = await getFeeLevels({ chain: 'eth', txType: '2' });
+        res.fromCache.should.equal(true);
+        byLevel(res.fees).urgent.feePerKb.should.equal(3e9);
+
+        res = await getFeeLevels({ chain: 'eth' });
+        res.fromCache.should.equal(true);
+        byLevel(res.fees).urgent.feePerKb.should.equal(30e9);
+      });
+
+      it('should stop sampling and use default values if estimateFee fails partway', async function() {
+        const stub = sinon.stub().callsFake(({ nbBlocks }, cb) => {
+          if (nbBlocks <= 2) return cb(null, 40000 / 1e8);
+          return cb(new Error('dummy error'));
+        });
+        blockchainExplorer.estimateFee = stub;
+        const { fees } = await getFeeLevels({});
+        stub.callCount.should.equal(3);
+        const defaults = Object.fromEntries(Defaults.FEE_LEVELS.btc.map(lvl => [lvl.name, lvl.defaultValue]));
+        for (const fee of fees) {
+          fee.feePerKb.should.equal(defaults[fee.level]);
+          should.not.exist(fee.nbBlocks);
+        }
+      });
+
+      it('should use expired cached values if estimateFee fails partway', async function() {
+        sinon.stub(Defaults, 'FEE_LEVEL_CACHE_DURATION').value(0);
+        helpers.stubFeeLevels({ 1: 40000, 2: 20000, 6: 18000, 24: 9000 }, true);
+        await getFeeLevels({});
+
+        blockchainExplorer.estimateFee = sinon.stub().callsFake(({ nbBlocks }, cb) => {
+          if (nbBlocks <= 2) return cb(null, 1000 / 1e8);
+          return cb(new Error('dummy error'));
+        });
+        const { fees, fromCache } = await getFeeLevels({});
+        fromCache.should.equal(true);
+        byLevel(fees).priority.feePerKb.should.equal(40000);
+        byLevel(fees).superEconomy.feePerKb.should.equal(9000);
+      });
+
+      it('should fail on invalid chain', async function() {
+        const stub = helpers.stubFeeLevels({ 1: 40000 });
+        try {
+          await getFeeLevels({ chain: 'nope' });
+          throw new Error('should have thrown');
+        } catch (err) {
+          err.should.be.instanceOf(ClientError);
+          err.message.should.contain('Invalid chain');
+        }
+        stub.called.should.equal(false);
+      });
+
+      it('should fail on invalid network', async function() {
+        const stub = helpers.stubFeeLevels({ 1: 40000 });
+        try {
+          await getFeeLevels({ chain: 'btc', network: 'nope' });
+          throw new Error('should have thrown');
+        } catch (err) {
+          err.should.be.instanceOf(ClientError);
+          err.message.should.contain('Invalid network');
+        }
+        stub.called.should.equal(false);
       });
     });
   });
@@ -11985,8 +12154,8 @@ describe('Wallet service', function() {
             should.exist(err);
             err.should.be.instanceof(ClientError);
             err.code.should.equal('INSUFFICIENT_ETH_FEE');
-            err.message.should.equal('Your linked ETH wallet does not have enough ETH for fee. RequiredFee: 3999999999999990000');
-            err.messageData.should.deep.equal({ requiredFee: 3999999999999990000 });
+            err.message.should.equal('Your linked ETH wallet does not have enough ETH for fee. RequiredFee: 4000000000000000000');
+            err.messageData.should.deep.equal({ requiredFee: 4e18 });
             server.getBalance({ tokenAddress: txOpts.tokenAddress }, function(err, tokenBalance) {
               should.not.exist(err);
               tokenBalance.totalAmount.should.equal(2 * ts);
@@ -12061,8 +12230,8 @@ describe('Wallet service', function() {
             should.exist(err);
             err.should.be.instanceof(ClientError);
             err.code.should.equal('INSUFFICIENT_MATIC_FEE');
-            err.message.should.equal('Your linked POLYGON wallet does not have enough MATIC for fee. RequiredFee: 3999999999999990000');
-            err.messageData.should.deep.equal({ requiredFee: 3999999999999990000 });
+            err.message.should.equal('Your linked POLYGON wallet does not have enough MATIC for fee. RequiredFee: 4000000000000000000');
+            err.messageData.should.deep.equal({ requiredFee: 4e18 });
             server.getBalance({ tokenAddress: txOpts.tokenAddress }, function(err, tokenBalance) {
               should.not.exist(err);
               tokenBalance.totalAmount.should.equal(2 * ts);

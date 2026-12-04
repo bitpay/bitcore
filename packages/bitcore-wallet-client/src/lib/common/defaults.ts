@@ -14,6 +14,7 @@ export const Defaults = {
         return 1e8;
     }
   },
+  DEFAULT_PRIORITY_PERCENTILE: 60, // 50th-60th percentile is standard
   TSS_KEYGEN_SCHEME_VERSION: 1,
   TSS_SIGGEN_SCHEME_VERSION: 1,
 };

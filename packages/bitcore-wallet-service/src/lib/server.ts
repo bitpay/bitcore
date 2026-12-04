@@ -2207,76 +2207,87 @@ export class WalletService implements IWalletService {
     });
   }
 
-  _sampleFeeLevels(chain, network, points, cb) {
+  async _sampleFeeLevels(chain: string, network:string, points: number[], opts?: { txType?: number }) {
+    opts = opts || {};
     const bc = this._getBlockchainExplorer(chain, network);
-    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
-    bc.estimateFee(points, (err, result) => {
-      if (err) {
-        this.logw('Error estimating fee:', err);
-        return cb(err);
+    if (!bc) throw new Error('Could not get blockchain explorer instance');
+    const result: { [nbBlocks: number]: number } = {};
+    const estimateFee = util.promisify(bc.estimateFee).bind(bc);
+    try {
+      for (const nbBlocks of points) {
+        const feeResult: number = await estimateFee({ chain, network, nbBlocks, ...opts });
+        result[nbBlocks] = feeResult;
       }
+    } catch (err) {
+      this.logw('Error estimating fee:', err);
+      throw err;
+    }
 
-      const failed = [];
-      const levels = _.fromPairs(
-        points.map(p => {
-          const feePerKb = Utils.isObject(result) && result[p] && Utils.isNumber(result[p]) ? +result[p] : -1;
-          if (feePerKb < 0) failed.push(p);
+    const failed: number[] = [];
+    const levels = Object.fromEntries<number>(
+      points.map(p => {
+        const feePerKb = Utils.isObject(result) && result[p] && Utils.isNumber(result[p]) ? +result[p] : -1;
+        if (feePerKb < 0) failed.push(p);
 
-          // NOTE: ONLY BTC/BCH/DOGE/LTC expect feePerKb to be Bitcoin amounts
-          // EVM expects wei, Solana expects Lamports.
+        // NOTE: ONLY BTC/BCH/DOGE/LTC expect feePerKb to be Bitcoin amounts
+        // EVM expects wei, Solana expects Lamports.
 
-          return ChainService.convertFeePerKb(chain, p, feePerKb);
-        })
-      );
+        return ChainService.convertFeePerKb(chain, p, feePerKb);
+      })
+    );
 
-      if (failed.length) {
-        const logger = network == 'livenet' ? this.logw : this.logi;
-        logger.call(this, 'Could not compute fee estimation in ' + network + ': ' + failed.join(', ') + ' blocks.');
-      }
+    if (failed.length) {
+      const logger = network == 'livenet' ? this.logw : this.logi;
+      logger.call(this, 'Could not compute fee estimation in ' + network + ': ' + failed.join(', ') + ' blocks.');
+    }
 
-      return cb(null, levels, failed.length);
-    });
+    return { levels, nFailed: failed.length };
   }
 
-  estimateFee(opts) {
-    opts = opts || {};
-    return new Promise((resolve, reject) => {
+  async estimateFee(opts: { chain: string; network: string; nbBlocks: number; txType?: number }) {
+    try {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
-      if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
-      bc.estimateFeeV2(opts, (err, result) => {
-        if (err) {
-          this.logw('Error estimating fee:', err);
-          return reject(err);
-        }
-        return resolve(result);
-      });
-    });
+      if (!bc) throw new Error('Could not get blockchain explorer instance');
+      
+      const result = await util.promisify(bc.estimateFee).call(bc, opts);
+      return result;
+    } catch (err) {
+      this.logw('Error estimating fee:', err);
+      throw err;
+    }
   }
 
-  estimatePriorityFee(opts) {
-    opts = opts || {};
-    return new Promise((resolve, reject) => {
+  async estimatePriorityFee(opts: { chain: string; network: string; percentile?: number }) {
+    try {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
-      if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
-      bc.estimatePriorityFee(opts, (err, result) => {
-        if (err) {
-          this.logw('Error estimating priority fee:', err);
-          return reject(err);
-        }
-        return resolve(result);
-      });
-    });
+      if (!bc) throw new Error('Could not get blockchain explorer instance');
+      
+      opts.percentile = opts.percentile ?? Defaults.DEFAULT_PRIORITY_PERCENTILE;
+      const result = await util.promisify(bc.estimatePriorityFee).call(bc, opts);
+      return result;
+    } catch (err) {
+      this.logw('Error estimating priority fee:', err);
+      throw err;
+    }
   }
 
   /**
    * Returns fee levels for the current state of the network.
-   * @param {Object} opts
-   * @param {string} [opts.coin = 'btc'] - The coin to estimate fee levels from.
-   * @param {string} [opts.chain = 'btc'] - The coin to estimate fee levels from.
-   * @param {string} [opts.network = 'livenet'] - The Bitcoin network to estimate fee levels from.
    * @returns {Object} feeLevels - A list of fee levels & associated amount per kB in satoshi.
    */
-  getFeeLevels(opts, cb) {
+  getFeeLevels(opts: {
+    /**
+     * @deprecated Use chain instead. Legacy wallets use coin
+     * The coin to estimate fee levels from.
+     */
+    coin?: string;
+    /** The chain to estimate fee levels from. Optional because legacy wallets don't have chain */
+    chain?: string;
+    /** Network to estimate fee levels from. */
+    network?: string;
+    /** The transaction type for fee calculation (EVM only) */
+    txType?: string;
+  }, cb) {
     opts = opts || {};
 
     opts.chain = opts.chain || Defaults.CHAIN;
@@ -2285,67 +2296,76 @@ export class WalletService implements IWalletService {
     opts.network = Utils.getNetworkName(opts.chain, opts.network) || 'livenet';
     if (!Utils.checkValueInCollection(opts.network, Constants.NETWORKS[opts.chain])) return cb(new ClientError('Invalid network'));
 
-    const cacheKey = 'feeLevel:' + opts.chain + ':' + opts.network;
+    const cacheKey = 'feeLevel:' + opts.chain + ':' + opts.network + (opts.txType ? ':txType-' + opts.txType : '');
 
-    this.storage.checkAndUseGlobalCache(cacheKey, Defaults.FEE_LEVEL_CACHE_DURATION, (err, values, oldvalues) => {
-      if (err) return cb(err);
-      if (values) return cb(null, values, true);
+    this.storage.checkAndUseGlobalCache(cacheKey, Defaults.FEE_LEVEL_CACHE_DURATION, async (cacheErr, cacheValues, expiredCacheValues) => {
+      if (cacheErr) return cb(cacheErr);
+      if (cacheValues) return cb(null, cacheValues, true);
 
-      const feeLevels = Defaults.FEE_LEVELS[opts.chain];
+      try {
+        const feeLevels = Defaults.FEE_LEVELS[opts.chain];
 
-      /*
-      if (opts.chain === 'doge') {
-        const defaultDogeFeeLevels = feeLevels[0];
-        const result: {
-          feePerKb?: number;
-          nbBlocks?: number;
-          level: string;
-        } = {
-          level: defaultDogeFeeLevels.name,
-          nbBlocks: defaultDogeFeeLevels.nbBlocks,
-          feePerKb: defaultDogeFeeLevels.defaultValue
-        };
-        return cb(null, [result]);
-      }
-      */
-
-      const samplePoints = () => {
-        const definedPoints = _.uniq(feeLevels.map(lvl => lvl.nbBlocks));
-        return _.uniq(
-          _.flatten(
-            definedPoints.map((p: number) => {
-              return _.range(p, p + Defaults.FEE_LEVELS_FALLBACK + 1);
-            })
-          )
-        );
-      };
-
-      const getFeeLevel = (feeSamples, level, n, fallback) => {
-        let result;
-
-        if (feeSamples[n] >= 0) {
-          result = {
-            nbBlocks: n,
-            feePerKb: feeSamples[n]
+        /*
+        if (opts.chain === 'doge') {
+          const defaultDogeFeeLevels = feeLevels[0];
+          const result: {
+            feePerKb?: number;
+            nbBlocks?: number;
+            level: string;
+          } = {
+            level: defaultDogeFeeLevels.name,
+            nbBlocks: defaultDogeFeeLevels.nbBlocks,
+            feePerKb: defaultDogeFeeLevels.defaultValue
           };
-        } else {
-          if (fallback > 0) {
-            result = getFeeLevel(feeSamples, level, n + 1, fallback - 1);
-          } else {
-            result = {
-              feePerKb: level.defaultValue,
-              nbBlocks: null
-            };
-          }
+          return cb(null, [result]);
         }
-        return result;
-      };
+        */
 
-      this._sampleFeeLevels(opts.chain, opts.network, samplePoints(), (err, feeSamples, failed) => {
-        if (err) {
-          if (oldvalues) {
+        const samplePoints = () => {
+          const uniqify = (arr: number[]) => Array.from(new Set(arr));
+          const definedPoints = uniqify(feeLevels.map(lvl => lvl.nbBlocks));
+          return uniqify(
+            definedPoints.flatMap((p: number) => {
+              return Utils.range(p, p + Defaults.FEE_LEVELS_FALLBACK + 1);
+            })
+          );
+        };
+
+        const getFeeLevel = (feeSamples, level, n, fallback) => {
+          let result;
+
+          if (feeSamples[n] >= 0) {
+            result = {
+              nbBlocks: n,
+              feePerKb: feeSamples[n]
+            };
+          } else {
+            if (fallback > 0) {
+              result = getFeeLevel(feeSamples, level, n + 1, fallback - 1);
+            } else {
+              result = {
+                feePerKb: level.defaultValue,
+                nbBlocks: null
+              };
+            }
+          }
+          return result;
+        };
+
+        // We only care about EVM txType (0/legacy or 2/EIP-1559).
+        // XRP also uses txType but it's a non-numeric string.
+        // At this time, XRP's txType has no effect on fee estimation, so we can ignore it.
+        const txType = ['0', '2'].some(x => x == opts.txType) ? Number(opts.txType) : undefined;
+        let feeSamples;
+        let nFailed: number;
+        let err: Error;
+        try {
+          ({ levels: feeSamples, nFailed } = await this._sampleFeeLevels(opts.chain, opts.network, samplePoints(), { txType }));
+        } catch (e) {
+          err = e;
+          if (expiredCacheValues) {
             this.logw('##  There was an error estimating fees. Using old cached values. Error:', err);
-            return cb(null, oldvalues, true);
+            return cb(null, expiredCacheValues, true);
           }
         }
 
@@ -2373,8 +2393,8 @@ export class WalletService implements IWalletService {
           values[i].feePerKb = Math.min(values[i].feePerKb, values[i - 1].feePerKb);
         }
 
-        if (failed > 0) {
-          this.logw('Not caching default values. Failed: ' + failed);
+        if (nFailed > 0) {
+          this.logw('Not caching default values. Failed: ' + nFailed);
           return cb(null, values);
         }
 
@@ -2384,7 +2404,9 @@ export class WalletService implements IWalletService {
           }
           return cb(null, values);
         });
-      });
+      } catch (err) {
+        return cb(err);
+      }
     });
   }
 
