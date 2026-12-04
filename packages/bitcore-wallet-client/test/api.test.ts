@@ -4012,7 +4012,7 @@ describe('client API', function() {
         },
         w => {
           clients[0].createAddress(null, (err, address) => {
-            if (err) return done(err);
+            if (err) return cb(err);
 
             // TODO change createAddress to /v4/, and remove this.
             if (coin == 'bch') {
@@ -4872,39 +4872,35 @@ describe('client API', function() {
     for (const x of tests) {
       describe(x.name, () => {
         // Tests will be considered slow after 1 second elapses
-        beforeEach(async () => {
-          await new Promise<void>(resolve => {
-            PP = TestData.payProJsonV2.btc;
-            DATA = JSON.parse(TestData.payProJsonV2Body.btc);
+        beforeEach((done) => {
+          PP = TestData.payProJsonV2.btc;
+          DATA = JSON.parse(TestData.payProJsonV2Body.btc);
 
-            mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
-            helpers.createAndJoinWallet(clients, keys, 2, 2, x.opts, w => {
-              clients[0].createAddress(null, (err, x0) => {
-                if (err) return done(err);
-                should.exist(x0.address);
-                blockchainExplorerMock.setUtxo(x0, 1, 2);
-                blockchainExplorerMock.setUtxo(x0, 1, 2);
-                const opts = {
-                  paymentUrl: 'https://bitpay.com/i/LanynqCPoL2JQb8z8s5Z3X'
-                };
+          mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
+          helpers.createAndJoinWallet(clients, keys, 2, 2, x.opts, w => {
+            clients[0].createAddress(null, (err, x0) => {
+              if (err) return done(err);
+              should.exist(x0.address);
+              blockchainExplorerMock.setUtxo(x0, 1, 2);
+              blockchainExplorerMock.setUtxo(x0, 1, 2);
+              const opts = {
+                paymentUrl: 'https://bitpay.com/i/LanynqCPoL2JQb8z8s5Z3X'
+              };
 
-                Client.PayProV2.selectPaymentOption(opts).then(paypro => {
-                  //              http.getCall(0).args[0].coin.should.equal('btc');
-                  
-                  helpers.createAndPublishTxProposal(
-                    clients[0],
-                    {
-                      toAddress: paypro.instructions[0].toAddress,
-                      amount: paypro.instructions[0].amount,
-                      message: paypro.memo,
-                      payProUrl: paypro.payProUrl
-                    },
-                    (err, x) => {
-                      if (err) return done(err);
-                      resolve();
-                    }
-                  );
-                });
+              Client.PayProV2.selectPaymentOption(opts).then(paypro => {
+                helpers.createAndPublishTxProposal(
+                  clients[0],
+                  {
+                    toAddress: paypro.instructions[0].toAddress,
+                    amount: paypro.instructions[0].amount,
+                    message: paypro.memo,
+                    payProUrl: paypro.payProUrl
+                  },
+                  (err, x) => {
+                    if (err) return done(err);
+                    done();
+                  }
+                );
               });
             });
           });
@@ -4947,14 +4943,14 @@ describe('client API', function() {
     describe('Shared wallet BTC', () => {
       // Tests will be considered slow after 1 second elapses
       beforeEach(async () => {
-        await new Promise<void>(resolve => {
+        await new Promise<void>((resolve, reject) => {
           PP = TestData.payProJsonV2.btc;
           DATA = JSON.parse(TestData.payProJsonV2Body.btc);
 
           mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
           helpers.createAndJoinWallet(clients, keys, 2, 2, { network: 'livenet' }, w => {
             clients[0].createAddress(null, (err, x0) => {
-              if (err) return done(err);
+              if (err) return reject(err);
               should.exist(x0.address);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
               blockchainExplorerMock.setUtxo(x0, 1, 2);
@@ -4973,7 +4969,7 @@ describe('client API', function() {
                     payProUrl: paypro.payProUrl
                   },
                   (err, x) => {
-                    if (err) return done(err);
+                    if (err) return reject(err);
                     resolve();
                   }
                 );
@@ -4995,7 +4991,7 @@ describe('client API', function() {
             tx.payProUrl.should.equal('https://bitpay.com/i/LanynqCPoL2JQb8z8s5Z3X');
             done();
           } catch (err) {
-            console.error(err);
+            done(err);
           }
         });
       });
@@ -5129,36 +5125,34 @@ describe('client API', function() {
     });
 
     describe('Shared wallet / requiredFeeRate BTC', () => {
-      beforeEach(async () => {
-        await new Promise<void>(resolve => {
-          DATA = JSON.parse(TestData.payProJsonV2Body.btc);
-          mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
-          helpers.createAndJoinWallet(clients, keys, 2, 2, { network: 'livenet' }, w => {
-            clients[0].createAddress(null, (err, x0) => {
-              if (err) return done(err);
-              should.exist(x0.address);
-              blockchainExplorerMock.setUtxo(x0, 1, 2);
-              blockchainExplorerMock.setUtxo(x0, 1, 2);
-              const opts = {
-                paymentUrl: 'https://bitpay.com/i/LanynqCPoL2JQb8z8s5Z3X'
-              };
-              Client.PayProV2.selectPaymentOption(opts).then(paypro => {
-                paypro.requiredFeeRate.should.equal(34.337);
-                helpers.createAndPublishTxProposal(
-                  clients[0],
-                  {
-                    toAddress: paypro.instructions[0].outputs[0].address,
-                    amount: paypro.instructions[0].outputs[0].amount,
-                    message: paypro.memo,
-                    payProUrl: paypro.payProUrl,
-                    feePerKb: paypro.requiredFeeRate * 1024
-                  },
-                  (err, x) => {
-                    if (err) return done(err);
-                    resolve();
-                  }
-                );
-              });
+      beforeEach((done) => {
+        DATA = JSON.parse(TestData.payProJsonV2Body.btc);
+        mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
+        helpers.createAndJoinWallet(clients, keys, 2, 2, { network: 'livenet' }, w => {
+          clients[0].createAddress(null, (err, x0) => {
+            if (err) return done(err);
+            should.exist(x0.address);
+            blockchainExplorerMock.setUtxo(x0, 1, 2);
+            blockchainExplorerMock.setUtxo(x0, 1, 2);
+            const opts = {
+              paymentUrl: 'https://bitpay.com/i/LanynqCPoL2JQb8z8s5Z3X'
+            };
+            Client.PayProV2.selectPaymentOption(opts).then(paypro => {
+              paypro.requiredFeeRate.should.equal(34.337);
+              helpers.createAndPublishTxProposal(
+                clients[0],
+                {
+                  toAddress: paypro.instructions[0].outputs[0].address,
+                  amount: paypro.instructions[0].outputs[0].amount,
+                  message: paypro.memo,
+                  payProUrl: paypro.payProUrl,
+                  feePerKb: paypro.requiredFeeRate * 1024
+                },
+                (err, x) => {
+                  if (err) return done(err);
+                  done();
+                }
+              );
             });
           });
         });
@@ -5235,34 +5229,32 @@ describe('client API', function() {
     });
 
     describe('1-of-1 wallet BTC', () => {
-      beforeEach(async () => {
-        await new Promise<void>(resolve => {
-          DATA = JSON.parse(TestData.payProJsonV2Body.btc);
-          mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
-          helpers.createAndJoinWallet(clients, keys, 1, 1, { network: 'livenet' }, w => {
-            clients[0].createAddress(null, (err, x0) => {
-              if (err) return done(err);
-              should.exist(x0.address);
-              blockchainExplorerMock.setUtxo(x0, 1, 2);
-              blockchainExplorerMock.setUtxo(x0, 1, 2);
-              const opts = {
-                paymentUrl: 'https://bitpay.com/i/LanynqCPoL2JQb8z8s5Z3X'
-              };
-              Client.PayProV2.selectPaymentOption(opts).then(paypro => {
-                helpers.createAndPublishTxProposal(
-                  clients[0],
-                  {
-                    toAddress: paypro.instructions[0].outputs[0].address,
-                    amount: paypro.instructions[0].outputs[0].amount,
-                    message: paypro.memo,
-                    payProUrl: paypro.payProUrl
-                  },
-                  (err, x) => {
-                    if (err) return done(err);
-                    resolve();
-                  }
-                );
-              });
+      beforeEach((done) => {
+        DATA = JSON.parse(TestData.payProJsonV2Body.btc);
+        mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
+        helpers.createAndJoinWallet(clients, keys, 1, 1, { network: 'livenet' }, w => {
+          clients[0].createAddress(null, (err, x0) => {
+            if (err) return done(err);
+            should.exist(x0.address);
+            blockchainExplorerMock.setUtxo(x0, 1, 2);
+            blockchainExplorerMock.setUtxo(x0, 1, 2);
+            const opts = {
+              paymentUrl: 'https://bitpay.com/i/LanynqCPoL2JQb8z8s5Z3X'
+            };
+            Client.PayProV2.selectPaymentOption(opts).then(paypro => {
+              helpers.createAndPublishTxProposal(
+                clients[0],
+                {
+                  toAddress: paypro.instructions[0].outputs[0].address,
+                  amount: paypro.instructions[0].outputs[0].amount,
+                  message: paypro.memo,
+                  payProUrl: paypro.payProUrl
+                },
+                (err, x) => {
+                  if (err) return done(err);
+                  done();
+                }
+              );
             });
           });
         });
@@ -5297,46 +5289,44 @@ describe('client API', function() {
     });
 
     describe('1-of-1 BCH wallet', () => {
-      beforeEach(async () => {
-        await new Promise<void>(resolve => {
-          DATA = JSON.parse(TestData.payProJsonV2Body.bch);
-          mockRequest(TestData.payProJsonV2.bch.body, TestData.payProJsonV2.bch.headers);
+      beforeEach((done) => {
+        DATA = JSON.parse(TestData.payProJsonV2Body.bch);
+        mockRequest(TestData.payProJsonV2.bch.body, TestData.payProJsonV2.bch.headers);
 
-          helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'bch', network: 'livenet' }, w => {
-            clients[0].createAddress(null, async (err, x0) => {
-              if (err) return done(err);
-              should.exist(x0.address);
+        helpers.createAndJoinWallet(clients, keys, 1, 1, { coin: 'bch', network: 'livenet' }, w => {
+          clients[0].createAddress(null, async (err, x0) => {
+            if (err) return done(err);
+            should.exist(x0.address);
 
-              // TODO change createAddress to /v4/, and remove this.
-              // x0.address = Bitcore_['bch'].Address(x0.address).toString(true);
-              // ======
-              blockchainExplorerMock.setUtxo(x0, 1, 2);
-              blockchainExplorerMock.setUtxo(x0, 1, 2);
-              const opts = {
-                paymentUrl: 'https://bitpay.com/i/XM8XbreRs6cnKkR3yYT6qQ',
-                chain: 'BCH',
-                currency: 'BCH'
-              };
-              try {
-                await Client.PayProV2.selectPaymentOption(opts).then(paypro => {
-                  helpers.createAndPublishTxProposal(
-                    clients[0],
-                    {
-                      toAddress: paypro.instructions[0].toAddress,
-                      amount: paypro.instructions[0].amount,
-                      message: paypro.memo,
-                      payProUrl: paypro.payProUrl
-                    },
-                    (err, x) => {
-                      if (err) return done(err);
-                      resolve();
-                    }
-                  );
-                });
-              } catch (e) {
-                console.error(e);
-              }
-            });
+            // TODO change createAddress to /v4/, and remove this.
+            // x0.address = Bitcore_['bch'].Address(x0.address).toString(true);
+            // ======
+            blockchainExplorerMock.setUtxo(x0, 1, 2);
+            blockchainExplorerMock.setUtxo(x0, 1, 2);
+            const opts = {
+              paymentUrl: 'https://bitpay.com/i/XM8XbreRs6cnKkR3yYT6qQ',
+              chain: 'BCH',
+              currency: 'BCH'
+            };
+            try {
+              await Client.PayProV2.selectPaymentOption(opts).then(paypro => {
+                helpers.createAndPublishTxProposal(
+                  clients[0],
+                  {
+                    toAddress: paypro.instructions[0].toAddress,
+                    amount: paypro.instructions[0].amount,
+                    message: paypro.memo,
+                    payProUrl: paypro.payProUrl
+                  },
+                  (err, x) => {
+                    if (err) return done(err);
+                    done();
+                  }
+                );
+              });
+            } catch (e) {
+              console.error(e);
+            }
           });
         });
       });
@@ -5368,51 +5358,49 @@ describe('client API', function() {
     });
 
     describe('New proposal flow', () => {
-      beforeEach(async function() {
-        await new Promise<void>(resolve => {
-          DATA = JSON.parse(TestData.payProJsonV2Body.btc);
-          mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
-          for (const val of Object.values(Client.PayProV2.trustedKeys)) {
-            sandbox.stub(val, 'domains').value(['example.com']);
-          }
+      beforeEach(function(done) {
+        DATA = JSON.parse(TestData.payProJsonV2Body.btc);
+        mockRequest(TestData.payProJsonV2.btc.body, TestData.payProJsonV2.btc.headers);
+        for (const val of Object.values(Client.PayProV2.trustedKeys)) {
+          sandbox.stub(val, 'domains').value(['example.com']);
+        }
 
-          helpers.createAndJoinWallet(clients, keys, 2, 2, { network: 'livenet' }, w => {
-            clients[0].createAddress(null, (err, x0) => {
-              if (err) return done(err);
-              should.exist(x0.address);
-              blockchainExplorerMock.setUtxo(x0, 1, 2);
-              blockchainExplorerMock.setUtxo(x0, 1, 2);
-              const opts = {
-                paymentUrl: 'http://example.com'
-              };
+        helpers.createAndJoinWallet(clients, keys, 2, 2, { network: 'livenet' }, w => {
+          clients[0].createAddress(null, (err, x0) => {
+            if (err) return done(err);
+            should.exist(x0.address);
+            blockchainExplorerMock.setUtxo(x0, 1, 2);
+            blockchainExplorerMock.setUtxo(x0, 1, 2);
+            const opts = {
+              paymentUrl: 'http://example.com'
+            };
 
-              Client.PayProV2.selectPaymentOption(opts).then(() => {
-                clients[0].createTxProposal(
-                  {
-                    outputs: [
-                      {
-                        toAddress: DATA.instructions[0].outputs[0].address,
-                        amount: DATA.instructions[0].outputs[0].amount
-                      }
-                    ],
-                    message: DATA.memo,
-                    payProUrl: opts.paymentUrl,
-                    feePerKb: 100e2
-                  },
-                  (err, txp) => {
-                    if (err) return done(err);
-                    clients[0].publishTxProposal(
-                      {
-                        txp: txp
-                      },
-                      err => {
-                        if (err) return done(err);
-                        resolve();
-                      }
-                    );
-                  }
-                );
-              });
+            Client.PayProV2.selectPaymentOption(opts).then(() => {
+              clients[0].createTxProposal(
+                {
+                  outputs: [
+                    {
+                      toAddress: DATA.instructions[0].outputs[0].address,
+                      amount: DATA.instructions[0].outputs[0].amount
+                    }
+                  ],
+                  message: DATA.memo,
+                  payProUrl: opts.paymentUrl,
+                  feePerKb: 100e2
+                },
+                (err, txp) => {
+                  if (err) return done(err);
+                  clients[0].publishTxProposal(
+                    {
+                      txp: txp
+                    },
+                    err => {
+                      if (err) return done(err);
+                      done();
+                    }
+                  );
+                }
+              );
             });
           });
         });
