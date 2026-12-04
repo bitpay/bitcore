@@ -1,6 +1,7 @@
 import sinon from 'sinon';
 import supertest from 'supertest';
 import express from 'express';
+import { Readable } from 'stream';
 import app from '../../../src/routes';
 import { describe } from 'mocha';
 import { intAfterHelper, intBeforeHelper } from '../../helpers/integration';
@@ -8,7 +9,9 @@ import { resetDatabase, testCoin } from '../../helpers';
 import { expect } from 'chai';
 import { ITransaction, TransactionStorage } from '../../../src/models/transaction';
 import { CoinStorage, ICoin } from '../../../src/models/coin';
+import { XrpRpc } from '@bitpay-labs/crypto-rpc/lib/xrp/XrpRpc';
 import { MoralisStateProvider } from '../../../src/modules/moralis/api/csp';
+import { RippleStateProvider } from '../../../src/modules/ripple/api/csp';
 import { AdapterError, AdapterErrorCode, AllProvidersUnavailableError } from '../../../src/providers/chain-state/external/adapters/errors';
 import { ChainStateProvider } from '../../../src/providers/chain-state';
 import { txRoute } from '../../../src/routes/api/tx';
@@ -384,6 +387,39 @@ describe('Tx Routes', function() {
       });
   });
 
+  it('should paginate transactions within the selected Bitcoin block', async function() {
+    const blockTxs = transactions.filter(tx => tx.blockHeight === 113).map(tx => tx.txid).sort();
+    const res = await request.get('/api/BTC/regtest/tx')
+      .query({ blockHeight: 113, paging: 'txid', since: blockTxs[0], direction: 1, limit: 1 })
+      .expect(200);
+    expect(res.body).to.have.length(1);
+    expect(res.body[0]).to.include({ blockHeight: 113, txid: blockTxs[1] });
+  });
+
+  it('should select an XRP ledger by height or hash and honor the transaction limit', async function() {
+    const blockHeight = 113;
+    const blockHash = 'c'.repeat(64);
+    const heightTransactions = [{ hash: 'd'.repeat(64) }];
+    const hashTransactions = [{ hash: 'a'.repeat(64) }, { hash: 'b'.repeat(64) }];
+    const client = new XrpRpc({ protocol: 'ws', host: '127.0.0.1', port: 6996 });
+    const ledgerRequest = sandbox.stub(client, 'asyncRequest');
+    ledgerRequest.withArgs('ledger', sinon.match({ ledger_index: 'validated' }))
+      .resolves({ result: { ledger: { transactions: [] } } });
+    ledgerRequest.withArgs('ledger', sinon.match({ ledger_index: blockHeight }))
+      .resolves({ result: { ledger: { transactions: heightTransactions } } });
+    ledgerRequest.withArgs('ledger', sinon.match({ ledger_hash: blockHash }))
+      .resolves({ result: { ledger: { transactions: hashTransactions } } });
+    sandbox.stub(RippleStateProvider.prototype, 'getClient').resolves(client);
+
+    const heightResult = await request.get('/api/XRP/testnet/tx').query({ blockHeight }).expect(200);
+    expect(heightResult.body).to.deep.equal(heightTransactions);
+
+    const hashResult = await request.get('/api/XRP/testnet/tx')
+      .query({ blockHash, blockHeight, limit: 1 })
+      .expect(200);
+    expect(hashResult.body).to.deep.equal(hashTransactions.slice(0, 1));
+  });
+
   it('should get transaction on /api/BTC/regtest/tx/:txId', done => {
     const txid = '0e62f0e3f97a410a8c362cdaf2d7ab5dda9ab10e628b2f7d18184d50269c4b5d'; // defined in transactions array
     request.get(`/api/BTC/regtest/tx/${txid}`)
@@ -501,6 +537,46 @@ describe('Tx Routes', function() {
     });
 
     describe('GET / (streamTransactions)', function () {
+      const blockHash = 'a'.repeat(64);
+      const url = '/BTC/regtest/tx/';
+
+      it('rejects invalid block selectors before querying the provider', async function() {
+        const stream = sandbox.stub(ChainStateProvider, 'streamTransactions')
+          .callsFake(async () => Readable.from([]));
+        for (const query of [{ blockHash: 'invalid' }, { blockHash: [blockHash, blockHash] }, { blockHeight: '12x' }]) {
+          await supertest(errorApp).get(url).query(query).expect(400);
+        }
+        expect(stream.called).to.equal(false);
+      });
+
+      it('rejects invalid limits and pagination fields that conflict with the selected block', async function() {
+        const stream = sandbox.stub(ChainStateProvider, 'streamTransactions')
+          .callsFake(async () => Readable.from([]));
+        for (const query of [
+          { blockHash, limit: '0' },
+          { blockHash, paging: 'blockHash', since: blockHash },
+          { blockHeight: '113', paging: 'blockHeight', since: '114' }
+        ]) {
+          await supertest(errorApp).get(url).query(query).expect(400);
+        }
+        expect(stream.called).to.equal(false);
+      });
+
+      it('caps large limits and preserves the Solana provider default', async function() {
+        const stream = sandbox.stub(ChainStateProvider, 'streamTransactions')
+          .callsFake(async () => Readable.from([]));
+        const evmHash = '0x' + blockHash;
+
+        await supertest(errorApp).get('/ETH/mainnet/tx/').query({ blockHash: evmHash, limit: 10_001 }).expect(200);
+        expect(stream.lastCall.args[0].args).to.include({ blockHash: evmHash, limit: 10_000 });
+
+        await supertest(errorApp).get(url).query({ blockHeight: 0 }).expect(200);
+        expect(stream.lastCall.args[0].args).to.include({ blockHeight: 0, limit: 10_000 });
+
+        await supertest(errorApp).get('/SOL/regtest/tx/').query({ blockHeight: 1 }).expect(200);
+        expect(stream.lastCall.args[0].args.limit).to.equal(undefined);
+      });
+
       it('should return 503 for AllProvidersUnavailableError', async function () {
         sandbox.stub(ChainStateProvider, 'streamTransactions').rejects(
           new AllProvidersUnavailableError('streamTransactions', 'ETH', 'mainnet')

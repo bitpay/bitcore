@@ -8,27 +8,67 @@ import { logStreamFailure, respondWithError, streamJsonArray } from '../apiUtils
 import { CacheTimes, SetCache } from '../middleware';
 
 const router = Router({ mergeParams: true });
+const MAX_TRANSACTIONS_PER_REQUEST = 10_000;
 
 router.get('/', async function(req: Request, res: Response) {
   try {
     let { chain, network } = req.params;
-    const { blockHeight, blockHash, limit, since, direction, paging } = req.query as any;
+    const { blockHeight, blockHash, limit, since, direction, paging } = req.query;
     if (!chain || !network) {
       return res.status(400).send('Missing required param');
     }
-    if (!blockHash && !blockHeight) {
+    if (blockHash === undefined && blockHeight === undefined) {
       return res.status(400).send('Must provide blockHash or blockHeight');
     }
+    if (blockHash !== undefined && (typeof blockHash !== 'string' || !/^(?:0x)?[0-9a-f]{64}$/i.test(blockHash))) {
+      return res.status(400).send('Invalid blockHash');
+    }
+    let parsedBlockHeight: number | undefined;
+    if (blockHeight !== undefined) {
+      if (typeof blockHeight !== 'string' || !/^-?\d+$/.test(blockHeight)) {
+        return res.status(400).send('Invalid blockHeight');
+      }
+
+      parsedBlockHeight = parseInt(blockHeight, 10);
+      if (!Number.isSafeInteger(parsedBlockHeight)) {
+        return res.status(400).send('Invalid blockHeight');
+      }
+    }
+
+    let boundedLimit: number | undefined;
+    if (limit !== undefined) {
+      if (typeof limit !== 'string' || !/^\d+$/.test(limit)) {
+        return res.status(400).send('Invalid limit');
+      }
+
+      const parsedLimit = parseInt(limit, 10);
+      if (!Number.isSafeInteger(parsedLimit) || parsedLimit === 0) {
+        return res.status(400).send('Invalid limit');
+      }
+
+      boundedLimit = Math.min(parsedLimit, MAX_TRANSACTIONS_PER_REQUEST);
+    }
+    if ([since, direction, paging].some(value => value !== undefined && typeof value !== 'string')) {
+      return res.status(400).send('Invalid pagination parameters');
+    }
+    // Storage merges pagination conditions into the query, so protect the selected block.
+    if (since !== undefined && ((paging === 'blockHash' && blockHash !== undefined) ||
+        (paging === 'blockHeight' && blockHeight !== undefined))) {
+      return res.status(400).send('Pagination must use a field other than the block filter');
+    }
+
     chain = chain.toUpperCase();
     network = network.toLowerCase();
+    // Solana uses a smaller default because it fetches each transaction separately.
+    const defaultLimit = chain === 'SOL' ? undefined : MAX_TRANSACTIONS_PER_REQUEST;
     const payload: StreamTransactionsParams = {
       chain,
       network,
-      args: { limit, since, direction, paging }
+      args: { limit: boundedLimit ?? defaultLimit, since, direction, paging }
     };
 
-    if (blockHeight !== undefined) {
-      payload.args.blockHeight = parseInt(blockHeight);
+    if (parsedBlockHeight !== undefined) {
+      payload.args.blockHeight = parsedBlockHeight;
     }
     if (blockHash !== undefined) {
       payload.args.blockHash = blockHash;
