@@ -38,6 +38,64 @@ export const Services = {
       contractName: 'THORChain: THORChain Router v4.1.1',
       name: 'THORChain',
       url: 'https://thorchain.org/'
+    },
+    // swaps.xyz routers that MoonPay swaps approve tokens to, on the EVM chains the
+    // app offers. List: https://docs.swaps.xyz/resources/contract-addresses
+    // swaps.xyz says the router used can change between requests and new versions
+    // can be deployed, so re-check that page when a MoonPay approval shows as unverified
+    {
+      address: '0x1b6257CAE4192e62B629eFCa21771be3D759183D', // swaps.xyz router on Ethereum
+      contractName: 'swaps.xyz Router (Ethereum)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
+    },
+    {
+      address: '0xa6f6e791C0152fb983162A216BFa9229e30896C6', // swaps.xyz router on Ethereum
+      contractName: 'swaps.xyz Router (Ethereum)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
+    },
+    {
+      address: '0x38630c8ec92494CF96ded12060d8136B75e7a8b5', // swaps.xyz router on Polygon
+      contractName: 'swaps.xyz Router (Polygon)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
+    },
+    {
+      address: '0x186693930246ADe77266BA9192Ff91f3E7eD86a7', // swaps.xyz router on Polygon
+      contractName: 'swaps.xyz Router (Polygon)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
+    },
+    {
+      address: '0x5813877Cdda5F0f56EeaB9326A42804A09e2CD8c', // swaps.xyz router on Arbitrum
+      contractName: 'swaps.xyz Router (Arbitrum)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
+    },
+    {
+      address: '0x8Caab918EF27Ee30dC8f37cC0fc62cd8c5B07977', // swaps.xyz router on Arbitrum
+      contractName: 'swaps.xyz Router (Arbitrum)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
+    },
+    {
+      address: '0x0929222bC7Cc533aecC1ccFe9d9Bd6ecbB0CBF43', // swaps.xyz router on Base
+      contractName: 'swaps.xyz Router (Base)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
+    },
+    {
+      address: '0x6A75890a41CEb02CDB99942E6a555Eb81eA961Aa', // swaps.xyz router on Base
+      contractName: 'swaps.xyz Router (Base)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
+    },
+    {
+      address: '0xA9A62213787F6e609065f20c369dBFDFD6e32bE0', // swaps.xyz router on Optimism
+      contractName: 'swaps.xyz Router (Optimism)',
+      name: 'MoonPay',
+      url: 'https://www.moonpay.com'
     }
   ]
 } as const;
