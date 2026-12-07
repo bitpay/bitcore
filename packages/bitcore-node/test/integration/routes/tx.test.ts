@@ -7,11 +7,14 @@ import { intAfterHelper, intBeforeHelper } from '../../helpers/integration';
 import { resetDatabase, testCoin } from '../../helpers';
 import { expect } from 'chai';
 import { ITransaction, TransactionStorage } from '../../../src/models/transaction';
+import logger from '../../../src/logger';
+import type { IBlock } from '../../../src/types/Block';
 import { CoinStorage, ICoin } from '../../../src/models/coin';
 import { MoralisStateProvider } from '../../../src/modules/moralis/api/csp';
 import { AdapterError, AdapterErrorCode, AllProvidersUnavailableError } from '../../../src/providers/chain-state/external/adapters/errors';
 import { ChainStateProvider } from '../../../src/providers/chain-state';
 import { txRoute } from '../../../src/routes/api/tx';
+import { CacheTimes } from '../../../src/routes/middleware';
 
 
 describe('Tx Routes', function() {
@@ -427,6 +430,32 @@ describe('Tx Routes', function() {
       });
   });
 
+  it('returns a single 404 without the month cache when coins are missing', async function() {
+    const { txid } = transactions[0];
+    const logError = sandbox.spy(logger, 'error');
+    sandbox.stub(ChainStateProvider, 'getCoinsForTx').resolves(undefined);
+    sandbox.stub(ChainStateProvider, 'getLocalTip').resolves({ height: 300 } as IBlock);
+
+    const res = await request.get(`/api/BTC/regtest/tx/${txid}/populated`)
+      .expect(404)
+      .expect('Content-Type', /^text\/plain\b/)
+      .expect('X-Content-Type-Options', 'nosniff');
+
+    expect(res.text).not.to.include(txid);
+    expect(res.headers['cache-control']).not.to.include(`s-maxage=${CacheTimes.Month}`);
+    expect(logError.calledWithMatch('Error getting populated transaction')).to.equal(false);
+  });
+
+  it('returns a plain-text not-found response when the authhead is missing', async function() {
+    const missingTxId = 'f'.repeat(64);
+    const res = await request.get(`/api/BTC/regtest/tx/${missingTxId}/authhead`)
+      .expect(404)
+      .expect('Content-Type', /^text\/plain\b/)
+      .expect('X-Content-Type-Options', 'nosniff');
+
+    expect(res.text).not.to.include(missingTxId);
+  });
+
   it('should get on /api/BTC/regtest/tx/:txId/authhead', done => {
     request.get('/api/BTC/regtest/tx/30ef4d50173b431c2649643a4c452f99c3feaf39246866ed403f459cc27c5913/authhead')
       .expect(200, (err, res) => {
@@ -498,6 +527,64 @@ describe('Tx Routes', function() {
         const res = await supertest(errorApp).get('/ETH/mainnet/tx/' + '0x' + 'a'.repeat(64));
         expect(res.status).to.equal(500);
       });
+    });
+
+    describe('transaction lookups', function () {
+      const txId = '0x' + 'a'.repeat(64);
+      const txPath = `/ETH/mainnet/tx/${txId}`;
+
+      beforeEach(function () {
+        sandbox.stub(ChainStateProvider, 'getCoinsForTx').resolves({ inputs: [], outputs: [] });
+        sandbox.stub(ChainStateProvider, 'getLocalTip').resolves(null);
+      });
+
+      it('returns a plain-text 404 when a populated transaction is missing', async function () {
+        sandbox.stub(ChainStateProvider, 'getTransaction').resolves(undefined);
+        const res = await supertest(errorApp).get(`${txPath}/populated`)
+          .expect(404)
+          .expect('Content-Type', /^text\/plain\b/)
+          .expect('X-Content-Type-Options', 'nosniff');
+
+        expect(res.text).not.to.include(txId);
+      });
+
+      for (const [suffix, lookupMethod] of [
+        ['populated', 'getTransaction'],
+        ['authhead', 'getAuthhead']
+      ] as const) {
+        describe(`GET /:txId/${suffix}`, function () {
+          it('returns a generic error and logs the provider details', async function () {
+            const error = new Error(`Provider lookup failed for ${txId}`);
+            const logError = sandbox.spy(logger, 'error');
+            sandbox.stub(ChainStateProvider, lookupMethod).rejects(error);
+
+            await supertest(errorApp).get(`${txPath}/${suffix}`)
+              .expect(500)
+              .expect('Content-Type', /^text\/plain\b/)
+              .expect('X-Content-Type-Options', 'nosniff')
+              .expect('Internal server error');
+
+            expect(logError.calledWithMatch(sinon.match.string, sinon.match(error.message))).to.equal(true);
+          });
+
+          it('preserves the JSON responses for known provider errors', async function () {
+            const lookup = sandbox.stub(ChainStateProvider, lookupMethod);
+            lookup.rejects(new AdapterError('Alchemy', AdapterErrorCode.INVALID_REQUEST, 'bad txId'));
+            const invalidRequest = await supertest(errorApp).get(`${txPath}/${suffix}`)
+              .expect(400)
+              .expect('Content-Type', /^application\/json\b/)
+              .expect('X-Content-Type-Options', 'nosniff');
+            expect(invalidRequest.body.error).to.equal('Invalid request');
+
+            lookup.rejects(new AllProvidersUnavailableError(lookupMethod, 'ETH', 'mainnet'));
+            const unavailableProvider = await supertest(errorApp).get(`${txPath}/${suffix}`)
+              .expect(503)
+              .expect('Content-Type', /^application\/json\b/)
+              .expect('X-Content-Type-Options', 'nosniff');
+            expect(unavailableProvider.body.error).to.equal('All indexed API providers unavailable');
+          });
+        });
+      }
     });
 
     describe('GET / (streamTransactions)', function () {

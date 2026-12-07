@@ -76,10 +76,11 @@ router.get('/:txId', async (req: Request, res: Response) => {
 
 // Get transaction with input and outputs, assigned to key coins
 router.get('/:txId/populated', async (req: Request, res: Response) => {
+  res.set('X-Content-Type-Options', 'nosniff');
   const { chain, network, txId } = req.params;
   const txid = txId;
   if (typeof txid !== 'string' || !chain || !network) {
-    return res.status(400).send('Missing required param');
+    return res.status(400).type('text/plain').send('Missing required param');
   }
 
   try {
@@ -90,43 +91,42 @@ router.get('/:txId/populated', async (req: Request, res: Response) => {
     ]);
 
     if (!tx) {
-      return res.status(404).send(`The requested txid ${txid} could not be found.`);
-    } else {
-      if (tx && tip && tx.blockHeight > 0 && tip.height - tx.blockHeight > 100) {
-        SetCache(res, CacheTimes.Month);
-      }
-
-      if (!coins) {
-        res.status(404).send(`The requested coins for txid ${txid} could not be found.`);
-      }
-      tx.coins = coins;
-      return res.send(tx);
+      return res.status(404).type('text/plain').send('Transaction not found');
     }
+    if (!coins) {
+      return res.status(404).type('text/plain').send('Transaction coins not found');
+    }
+    if (tip && tx.blockHeight > 0 && tip.height - tx.blockHeight > 100) {
+      SetCache(res, CacheTimes.Month);
+    }
+
+    tx.coins = coins;
+    return res.send(tx);
   } catch (err: any) {
-    logger.error('Error getting populated transaction: %o', err.stack || err.message || err);
-    return respondWithError(res, err);
+    logger.error('Error getting populated transaction: %o', err?.stack || err?.message || err);
+    return respondWithError(res, err, 'Internal server error');
   }
 });
 
 router.get('/:txId/authhead', async (req: Request, res: Response) => {
+  res.set('X-Content-Type-Options', 'nosniff');
   let { chain, network } = req.params;
   const { txId } = req.params;
 
   if (typeof txId !== 'string' || !chain || !network) {
-    return res.status(400).send('Missing required param');
+    return res.status(400).type('text/plain').send('Missing required param');
   }
   chain = chain.toUpperCase();
   network = network.toLowerCase();
   try {
     const authhead = await ChainStateProvider.getAuthhead({ chain, network, txId });
     if (!authhead) {
-      return res.status(404).send(`Authhead for txid ${txId} could not be found.`);
-    } else {
-      return res.send(authhead);
+      return res.status(404).type('text/plain').send('Authhead not found');
     }
+    return res.send(authhead);
   } catch (err: any) {
-    logger.error('Error getting transaction authhead: %o', err.stack || err.message || err);
-    return respondWithError(res, err);
+    logger.error('Error getting transaction authhead: %o', err?.stack || err?.message || err);
+    return respondWithError(res, err, 'Internal server error');
   }
 });
 
