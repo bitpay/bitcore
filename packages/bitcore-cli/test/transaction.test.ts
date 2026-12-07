@@ -139,6 +139,20 @@ describe('Transaction', function() {
     const queue = [...responses];
     let output = '';
     let pending = '';
+    // clack wraps output to process.stdout.columns, which varies by environment (e.g. 0 in CI). Pin it so rendering is deterministic.
+    const origColumns = Object.getOwnPropertyDescriptor(process.stdout, 'columns');
+    const origRows = Object.getOwnPropertyDescriptor(process.stdout, 'rows');
+    Object.defineProperty(process.stdout, 'columns', { value: 120, configurable: true, writable: true });
+    Object.defineProperty(process.stdout, 'rows', { value: 40, configurable: true, writable: true });
+    const restoreTerminalSize = () => {
+      for (const [prop, desc] of [['columns', origColumns], ['rows', origRows]] as const) {
+        if (desc) {
+          Object.defineProperty(process.stdout, prop, desc);
+        } else {
+          delete (process.stdout as any)[prop];
+        }
+      }
+    };
     const writeStub = sandbox.stub(process.stdout, 'write').callsFake((chunk: any, ...rest: any[]) => {
       const str = stripVTControlCharacters(chunk.toString());
       // process.stderr.write(chunk); // Uncomment to see CLI output during test
@@ -162,6 +176,7 @@ describe('Transaction', function() {
       await createTransaction(args);
     } finally {
       writeStub.restore();
+      restoreTerminalSize();
     }
     assert.deepStrictEqual(queue, [], 'Not all expected prompts were shown');
     return output;
