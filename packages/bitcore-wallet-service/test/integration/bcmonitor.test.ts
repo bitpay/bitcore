@@ -404,20 +404,21 @@ describe('Blockchain monitor', function() {
   });
 
   it('should notify copayers of tx confirmation', function(done) {
+    const txid = 'a'.repeat(64);
     server.createAddress({}, function(err, address) {
       should.not.exist(err);
       server.txConfirmationSubscribe(
         {
-          txid: '123'
+          txid
         },
         function(err) {
           should.not.exist(err);
 
-          blockchainExplorer.getTxidsInBlock = sinon.stub().callsArgWith(1, null, ['123', '456']);
+          blockchainExplorer.getTxidsInBlock = sinon.stub().callsArgWith(1, null, [txid, '456']);
           socket.handlers['block']('block1');
 
           setTimeout(function() {
-            blockchainExplorer.getTxidsInBlock = sinon.stub().callsArgWith(1, null, ['123', '456']);
+            blockchainExplorer.getTxidsInBlock = sinon.stub().callsArgWith(1, null, [txid, '456']);
             socket.handlers['block']('block2');
 
             setTimeout(function() {
@@ -428,7 +429,7 @@ describe('Blockchain monitor', function() {
                 const n = notifications[0];
                 n.walletId.should.equal(wallet.id);
                 n.creatorId.should.equal(server.copayerId);
-                n.data.txid.should.equal('123');
+                n.data.txid.should.equal(txid);
                 done();
               });
             }, 50);
