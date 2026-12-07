@@ -1,3 +1,6 @@
+// Loads from packages/bitcore-cli/.env file
+import 'dotenv/config';
+
 const host = process.env.DB_HOST || 'localhost';
 const port = process.env.DB_PORT || '27017';
 const dbname = 'cli_test';
