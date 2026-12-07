@@ -4139,6 +4139,42 @@ describe('Wallet service', function() {
         }
       });
 
+      for (const chain of ['btc', 'xrp', 'sol']) {
+        it(`should ignore txType for non-EVM chain ${chain}`, async function() {
+          const stub = helpers.stubFeeLevels({ 1: 5000 }, true, chain);
+          let res = await getFeeLevels({ chain, txType: '2' });
+          should.not.exist(res.fromCache);
+          stub.called.should.equal(true);
+          for (const [args] of stub.args) {
+            args.chain.should.equal(chain);
+            should.not.exist(args.txType);
+          }
+
+          // Shares the cache entry of a request without txType
+          stub.resetHistory();
+          res = await getFeeLevels({ chain });
+          res.fromCache.should.equal(true);
+          stub.called.should.equal(false);
+        });
+      }
+
+      for (const chain of ['matic', 'arb', 'base', 'op']) {
+        it(`should keep txType for EVM chain ${chain}`, async function() {
+          const stub = helpers.stubFeeLevels({ 1: 30e9 }, true, chain);
+          await getFeeLevels({ chain, txType: '2' });
+          stub.called.should.equal(true);
+          for (const [args] of stub.args) {
+            Number(args.txType).should.equal(2);
+          }
+
+          // Does not share the cache entry of a request without txType
+          stub.resetHistory();
+          const res = await getFeeLevels({ chain });
+          should.not.exist(res.fromCache);
+          stub.called.should.equal(true);
+        });
+      }
+
       it('should cache fee levels separately per txType', async function() {
         helpers.stubFeeLevels({ 1: 30e9, 2: 20e9, 3: 10e9, 4: 5e9 }, true, 'eth');
         let res = await getFeeLevels({ chain: 'eth' });

@@ -3130,7 +3130,7 @@ export class API extends EventEmitter {
 
   /**
    * EVM type-2 (EIP-1559) transactions only.
-   * Returns the estimated priority fee for a given chain, network, and percentile.
+   * Returns the estimated priority fee (in Gwei) for a given chain, network, and percentile.
    */
   async getPriorityFeeEstimate(
     opts: {

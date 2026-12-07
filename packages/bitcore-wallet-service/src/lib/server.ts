@@ -4,7 +4,8 @@ import {
   BitcoreLibCash as BitcoreCash,
   BitcoreLibDoge as BitcoreDoge,
   BitcoreLibLtc as BitcoreLtc,
-  Validation
+  Utils as CWCUtils,
+  Validation,
 } from '@bitpay-labs/crypto-wallet-core';
 import * as async from 'async';
 import EmailValidator from 'email-validator';
@@ -2295,6 +2296,13 @@ export class WalletService implements IWalletService {
 
     opts.network = Utils.getNetworkName(opts.chain, opts.network) || 'livenet';
     if (!Utils.checkValueInCollection(opts.network, Constants.NETWORKS[opts.chain])) return cb(new ClientError('Invalid network'));
+
+    if (!CWCUtils.isEvmChain(opts.chain) || opts.txType != '2') {
+      // Normalize so the cache isn't polluted/duplicated with non-EVM/inferred txTypes.
+      // EVM: txType='0' is the same as txType=undefined (inferred default), so normalize to undefined.
+      // XRP: supports txType, but it doesn't affect fee esimates, so we ignore it.
+      opts.txType = undefined; 
+    }
 
     const cacheKey = 'feeLevel:' + opts.chain + ':' + opts.network + (opts.txType ? ':txType-' + opts.txType : '');
 

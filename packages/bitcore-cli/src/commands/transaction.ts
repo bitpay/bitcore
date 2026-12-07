@@ -1,5 +1,4 @@
 import os from 'os';
-import { Utils as BWCUtils, type Txp } from '@bitpay-labs/bitcore-wallet-client'; 
 import { Validation } from '@bitpay-labs/crypto-wallet-core';
 import * as prompt from '@clack/prompts';
 import { Command } from 'commander';
@@ -7,6 +6,7 @@ import { UserCancelled } from '../errors';
 import { Utils } from '../utils';
 import type { CommonArgs } from '../../types/cli';
 import type { ITokenObj } from '../../types/wallet';
+import type { Txp } from '@bitpay-labs/bitcore-wallet-client'; 
 
 export interface ITransactionArgs {
   to?: string;
@@ -46,15 +46,15 @@ export function command() {
       }
       throw new Error('Missing or invalid amount (--amount) specified');
     })
-    .option('--feeLevel <level>', `Fee level to use. Options: ${FEE_LEVELS.join(', ')}. The levels are computed using fees from recent blocks`, (level) => {
+    .option('--feeLevel <level>', `Fee level to use. Options: ${FEE_LEVELS.join(', ')}. The levels are computed using fees from recent blocks. Default: normal`, (level) => {
       if (FEE_LEVELS.includes(level)) {
         return level;
       }
       throw new Error('Invalid fee level specified.');
     })
-    .option('--feeRate <rate>', 'Custom fee rate in sats/b, gwei, drops, etc.', checkFeeInput('Invalid fee rate specified.'))
+    .option('--feeRate <rate>', 'Custom fee rate in sats/b, gwei, drops, etc. For EVM type-2 transactions, this is the max fee rate', checkFeeInput('Invalid fee rate specified.'))
     .option('--fee <fee>', 'Exact fee to use in base units (sats, wei, drops, etc.)', checkFeeInput('Invalid fee specified.'))
-    .option('--priorityFeeRate <rate>', '(EVM only) Custom priority fee rate in gwei.', checkFeeInput('Invalid priority fee rate specified.'))
+    .option('--priorityFeeRate <rate>', '(EVM only) Custom max priority fee rate in gwei', checkFeeInput('Invalid priority fee rate specified.'))
     .option('--nonce <nonce>', 'Nonce for the transaction (optional)', parseInt)
     .option('--token <token>', 'Token to send (e.g. USDC). This is a convenient way to specify the token without needing the contract address, but only works for well-known, common tokens. Use --tokenAddress for more obscure tokens.')
     .option('--tokenAddress <address>', 'Token contract address to send (takes precedence over --token)')
@@ -73,6 +73,12 @@ export function command() {
       if (opts.tag != null) {
         opts.destinationTag = opts.tag;
       }
+      if (Number(opts.fee != null) + Number(opts.feeRate != null) + Number(opts.feeLevel != null) > 1) {
+        throw new Error('Specify only one of --fee, --feeRate, or --feeLevel.');
+      }
+      if (!opts.feeLevel && !opts.fee && !opts.feeRate) {
+        opts.feeLevel = 'normal';
+      }
     });
 }
 
@@ -82,10 +88,20 @@ export async function createTransaction(
   const { wallet, opts } = args;
   let { status } = args;
   const { chain, network } = wallet.client.credentials;
+  const txType = wallet.isEvm() ? Number(opts.txType ?? 2) : (wallet.isXrp() ? opts.txType : undefined);
 
   if (wallet.isReadOnly()) {
     throw new Error('Read-only wallets cannot create transactions');
   }
+
+  if (Number(opts.fee != null) + Number(opts.feeRate != null) + Number(opts.feeLevel != null) > 1) {
+    throw new Error('Specify only one of fee, feeRate, or feeLevel.');
+  }
+
+  if (wallet.isEvm() &&txType === 2 && (Number(opts.feeRate != null) + Number(opts.priorityFeeRate != null) === 1)) {
+    throw new Error('Specify both feeRate and priorityFeeRate together.');
+  }
+
 
   if (opts.flags) {
     if (!wallet.isXrp()) {
@@ -195,12 +211,10 @@ export async function createTransaction(
     throw new UserCancelled();
   }
 
-  const txType = wallet.isEvm() ? Number(opts.txType ?? 2) : (wallet.isXrp() ? opts.txType : undefined);
-
   // TODO make this configurable if user selects "custom" fee level
   let priorityFee: number;
   if (txType == 2) {
-    priorityFee = opts.priorityFeeRate ?? await wallet.client.getPriorityFeeEstimate({ chain, network, percentile: 50 });
+    priorityFee = opts.priorityFeeRate ? Utils.gweiToWei(opts.priorityFeeRate) : await wallet.client.getPriorityFeeEstimate({ chain, network, percentile: 50 });
   }
 
   const feeLevels = await wallet.client.getFeeLevels(chain, network, { txType });
@@ -233,14 +247,23 @@ export async function createTransaction(
         if (isNaN(val) || val <= 0) {
           return `Please enter a valid fee rate greater than 0 ${feeUnits}`;
         }
+        if (wallet.isEvm() && txType === 2 && Utils.gweiToWei(val) < priorityFee) {
+          return `Max gas price must be greater than or equal to the priority fee rate (${Utils.displayFeeRate(chain, priorityFee)})`;
+        }
         return; // valid value
       }
     });
     if (prompt.isCancel(customFeeRate)) {
       throw new UserCancelled();
     }
-    if (BWCUtils.isUtxoChain(chain)) {
+  }
+  
+  // Convert custom fee rate to BWS-expected units
+  if (customFeeRate) {
+    if (wallet.isUtxo()) {
       customFeeRate = Math.round(Number(customFeeRate) * 1000).toString(); // convert to sats/KB
+    } else if (wallet.isEvm()) {
+      customFeeRate = Utils.gweiToWei(customFeeRate).toString(); // convert gwei to wei
     }
   }
 
@@ -262,16 +285,13 @@ export async function createTransaction(
     destinationTag: wallet.isXrp() ? opts.destinationTag : undefined
   };
 
-  if (wallet.isEvm() && txpParams.txType == '2') {
-    if (customFeeRate != null) {
-      txpParams.feeLevel = undefined;
-      txpParams.feePerKb = undefined;
-      txpParams.fee = undefined;
-      txpParams.maxGasFee = Number(customFeeRate);
-    } else {
-      txpParams.maxGasFee = undefined;
-    }
-    txpParams.priorityGasFee = priorityFee != null ? Number(priorityFee) : undefined;
+  if (wallet.isEvm() && txType == 2 && customFeeRate != null) {
+    // If custom fee rate is specified for type 2 tx, ensure we don't send conflicting fee parameters
+    txpParams.feeLevel = undefined;
+    txpParams.feePerKb = undefined;
+    txpParams.fee = undefined;
+    txpParams.maxGasFee = Number(customFeeRate);
+    txpParams.priorityGasFee = Number(priorityFee);
   }
 
   let txp: Txp = await wallet.client.createTxProposal({
@@ -289,7 +309,7 @@ export async function createTransaction(
   }
   if (wallet.isEvm()) {
     txp.gasLimit && lines.push(`Gas Limit: ${BigInt(txp.gasLimit)}`);
-    txp.gasPrice && lines.push(`Gas Price: ${Utils.displayFeeRate(chain, txp.gasPrice)}`);
+    txp.gasPrice && lines.push(`${txType == 2 ? 'Max ' : ''}Gas Price: ${Utils.displayFeeRate(chain, txp.gasPrice)}`);
     txp.priorityGasFee && lines.push(`Max Priority Fee: ${Utils.displayFeeRate(chain, txp.priorityGasFee)}`);
     lines.push(`Type: ${txp.txType || 0}`);
     lines.push(`Nonce: ${txp.nonce != null ? BigInt(txp.nonce): '(next available)'}`);
