@@ -689,12 +689,36 @@ describe('Moonpay Swap integration', () => {
         });
       }
 
-      it('should not send the app fee on a quote', async () => {
+      it('should send the app fee from the config on a quote', async () => {
         config.moonpaySwap.appFee = { bps: 100, receiverAddress };
         const spy = sandbox.spy(fakeRequest, 'get');
         await server.externalServices.moonpaySwap.moonpaySwapGetQuote(req);
         spy.args[0][0].should.contain('/getQuote?');
+        getAppFees(spy.args[0][0]).should.deep.equal([{ bps: 100, receiverAddress }]);
+      });
+
+      it('should send the config app fee instead of the one the client sends on a quote', async () => {
+        config.moonpaySwap.appFee = { bps: 100, receiverAddress };
+        req.body.appFees = [{ bps: 0, receiverAddress: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' }];
+        const spy = sandbox.spy(fakeRequest, 'get');
+        await server.externalServices.moonpaySwap.moonpaySwapGetQuote(req);
+        getAppFees(spy.args[0][0]).should.deep.equal([{ bps: 100, receiverAddress }]);
+      });
+
+      it('should quote and act with the same app fee', async () => {
+        config.moonpaySwap.appFee = { bps: 100, receiverAddress };
+        const spy = sandbox.spy(fakeRequest, 'get');
+        await server.externalServices.moonpaySwap.moonpaySwapGetQuote(req);
+        await server.externalServices.moonpaySwap.moonpaySwapGetAction(req);
+        getAppFees(spy.args[0][0]).should.deep.equal(getAppFees(spy.args[1][0]));
+      });
+
+      it('should not send an app fee on a quote and warn if the config is misconfigured', async () => {
+        config.moonpaySwap.appFee = { bps: 0, receiverAddress };
+        const spy = sandbox.spy(fakeRequest, 'get');
+        await server.externalServices.moonpaySwap.moonpaySwapGetQuote(req);
         spy.args[0][0].should.not.contain('appFees');
+        loggerWarn.args[0][0].should.equal('Moonpay Swap app fee is misconfigured and was not sent');
       });
     });
 

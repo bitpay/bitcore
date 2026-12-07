@@ -419,7 +419,8 @@ const Config = (): any => {
     //     api: 'https://api-v2.swaps.xyz/api',
     //     apiKey: 'moonpay_swap_production_api_key_here'
     //   },
-    //   // Fee BitPay takes on every swap, sent to swaps.xyz on getAction. bps is in basis points (100 = 1%).
+    //   // Fee BitPay takes on every swap, sent to swaps.xyz on getQuote and getAction. bps is in basis
+    //   // points (100 = 1%).
     //   // receiverAddress is the EVM address paid the fee. Unset, no fee is sent and swaps.xyz
     //   // charges the fee set for the application in its console
     //   appFee: {

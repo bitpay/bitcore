@@ -98,8 +98,9 @@ export class MoonpaySwapService {
   }
 
   // The app fee comes from config.moonpaySwap.appFee only: what the client sends is ignored.
-  // swaps.xyz takes it on getAction only, and pays it to an EVM address. Without a valid fee in the
-  // config nothing is sent, and swaps.xyz charges the fee set for the application in its console
+  // It is sent on both getQuote and getAction, so the quoted amount is priced with the same fee the
+  // swap executes at. swaps.xyz pays it to an EVM address. Without a valid fee in the config nothing
+  // is sent, and swaps.xyz charges the fee set for the application in its console
   private getAppFees(): string | undefined {
     const appFee = config.moonpaySwap?.appFee;
     if (!appFee?.receiverAddress) return undefined;
@@ -112,6 +113,11 @@ export class MoonpaySwapService {
       return undefined;
     }
     return JSON.stringify([{ bps, receiverAddress }]);
+  }
+
+  private withAppFees(qs: string): string {
+    const appFees = this.getAppFees();
+    return appFees ? qs + '&' + new URLSearchParams({ appFees }).toString() : qs;
   }
 
   // amount is in base units and slippage in basis points
@@ -338,7 +344,7 @@ export class MoonpaySwapService {
       return Promise.reject(new ClientError("Moonpay Swap's request has invalid arguments"));
     }
 
-    const qs = this.getQueryString(req.body, QUOTE_PARAMS);
+    const qs = this.withAppFees(this.getQueryString(req.body, QUOTE_PARAMS));
     return this.moonpaySwapRequest('get', keys, `/getQuote?${qs}`, {
       failedMsg: 'Failed to get Moonpay Swap quote',
       emptyMsg: 'Moonpay Swap did not return a quote',
@@ -373,9 +379,7 @@ export class MoonpaySwapService {
     }
 
     req.body.actionType = 'swap-action';
-    let qs = this.getQueryString(req.body, ACTION_PARAMS);
-    const appFees = this.getAppFees();
-    if (appFees) qs += '&' + new URLSearchParams({ appFees }).toString();
+    const qs = this.withAppFees(this.getQueryString(req.body, ACTION_PARAMS));
     return this.moonpaySwapRequest('get', keys, `/getAction?${qs}`, {
       failedMsg: 'Failed to get Moonpay Swap transaction',
       emptyMsg: 'Moonpay Swap did not return a transaction',
