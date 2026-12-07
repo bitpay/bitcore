@@ -275,7 +275,7 @@ describe('Transaction', function() {
         await assert.rejects(parse([...REQUIRED, '--fee', 'abc']), /Invalid fee specified\./);
       });
 
-      it('should reject a non-numeric --priorityFeeRate', async function() {
+      it('should reject a non-finite --priorityFeeRate', async function() {
         await assert.rejects(parse([...REQUIRED, '--priorityFeeRate', 'Infinity']), /Invalid priority fee rate specified\./);
       });
 
