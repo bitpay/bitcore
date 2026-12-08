@@ -1862,7 +1862,6 @@ describe('Transak integration', () => {
   });
 
   describe('#transakHandleWebhook', () => {
-    const accessTokenSecret = 'transakAccessTokenSecret1';
     let body;
 
     function buildTransakJwt(payload, secret) {
@@ -1873,18 +1872,13 @@ describe('Transak integration', () => {
       return `${signingInput}.${signature}`;
     }
 
-    function fakeRefreshTokenRequest(secret) {
-      return {
-        post: (_url, _opts, cb) => cb(null, {
-          body: { data: { accessToken: secret, expiresAt: Math.floor(Date.now() / 1000) + 7 * 24 * 3600 } }
-        }),
-      };
-    }
+    const signedReq = (secret: string) => ({
+      headers: {},
+      body: { data: buildTransakJwt({ webhookData: { id: 'order1', updatedAt: '2024-01-01T00:05:00.000Z' }, eventID: 'ORDER_COMPLETED' }, secret) }
+    });
 
     beforeEach(() => {
-      TransakService['webhookAccessTokens'] = {};
-      TransakService['webhookAccessTokenRefreshes'] = {};
-      server.externalServices.transak.request = fakeRefreshTokenRequest(accessTokenSecret);
+      server.externalServices.transak.request = fakeRequest;
       const webhookData = {
         id: 'order1',
         status: 'COMPLETED',
@@ -1898,7 +1892,7 @@ describe('Transak integration', () => {
         walletAddress: 'bc1qxyz',
         userId: 'user1'
       };
-      body = { data: buildTransakJwt({ webhookData, eventID: 'ORDER_COMPLETED' }, accessTokenSecret) };
+      body = { data: buildTransakJwt({ webhookData, eventID: 'ORDER_COMPLETED' }, PARTNER_TOKEN) };
       req = { headers: {}, body };
     });
 
@@ -1920,64 +1914,47 @@ describe('Transak integration', () => {
       event.env.should.equal('production');
     });
 
-    it('should cache the access token and not call refresh-token again on a second webhook', async () => {
-      let callCount = 0;
-      server.externalServices.transak.request = {
-        post: (_url, _opts, cb) => {
-          callCount++;
-          return cb(null, { body: { data: { accessToken: accessTokenSecret, expiresAt: Math.floor(Date.now() / 1000) + 7 * 24 * 3600 } } });
-        },
-      };
-      await server.externalServices.transak.transakHandleWebhook(req);
-      const firstCallCount = callCount;
-      firstCallCount.should.be.greaterThan(0);
-      await server.externalServices.transak.transakHandleWebhook(req);
-      callCount.should.equal(firstCallCount);
-    });
-
-    it('should share the cached access token across TransakService instances', async () => {
-      await server.externalServices.transak.transakHandleWebhook(req);
+    it('should verify with the partner token shared with the other Transak requests', async () => {
+      await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
       const otherInstance = new TransakService(server.storage, server.lock);
-      let callCount = 0;
-      otherInstance.request = {
-        post: () => {
-          callCount++;
-        },
-      };
+      otherInstance.request = fakeRequest;
       const { event } = await otherInstance.transakHandleWebhook(req);
-      event.externalId.should.equal('order1');
-      callCount.should.equal(0);
+      event.env.should.equal('production');
+      refreshCalls.length.should.equal(1);
     });
 
-    it('should share a single in-flight refresh between concurrent webhooks', async () => {
-      let callCount = 0;
-      const pending: Array<() => void> = [];
-      server.externalServices.transak.request = {
-        post: (_url, opts, cb) => {
-          callCount++;
-          should.exist(opts.timeout);
-          pending.push(() => cb(null, { body: { data: { accessToken: accessTokenSecret, expiresAt: Math.floor(Date.now() / 1000) + 7 * 24 * 3600 } } }));
-        },
-      };
-      const first = server.externalServices.transak.transakHandleWebhook(req);
-      const second = server.externalServices.transak.transakHandleWebhook(req);
-      const callsBeforeResolving = callCount;
-      for (const resolve of pending) {
-        resolve();
-      }
-      await Promise.all([first, second]);
-      callsBeforeResolving.should.equal(2); // one per env, not one per webhook
-      callCount.should.equal(2);
+    it('should resolve env to sandbox when the sandbox partner token verifies', async () => {
+      tokens = ['productionToken', 'sandboxToken'];
+      const { event } = await server.externalServices.transak.transakHandleWebhook(signedReq('sandboxToken'));
+      event.env.should.equal('sandbox');
+      refreshCalls.length.should.equal(2);
     });
 
-    it('should throw if the JWT signature does not match', async () => {
-      req.body = { data: buildTransakJwt({ webhookData: { id: 'order1' }, eventID: 'ORDER_COMPLETED' }, 'wrongSecret') };
-      try {
-        await server.externalServices.transak.transakHandleWebhook(req);
-        should.fail('should have thrown');
-      } catch (err) {
-        err.message.should.equal('Transak webhook signature verification failed');
+    it('should refresh once and verify when the delivery is signed with a newer partner token', async () => {
+      delete config.transak.sandbox;
+      tokens = ['staleToken', 'freshToken'];
+      await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
+      await updatePartnerTokenCache({ $set: { 'result.fetchedAt': Date.now() - 60 * 60 * 1000 } });
+      const { event } = await server.externalServices.transak.transakHandleWebhook(signedReq('freshToken'));
+      event.env.should.equal('production');
+      refreshCalls.length.should.equal(2);
+    });
+
+    it('should throw if the JWT signature does not match, without refreshing a recently fetched token', async () => {
+      for (let i = 0; i < 3; i++) {
+        try {
+          await server.externalServices.transak.transakHandleWebhook(signedReq('wrongSecret'));
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal('Transak webhook signature verification failed');
+        }
       }
+      refreshCalls.length.should.equal(2);
+    });
+
+    it('should not send an empty x-user-ip when refreshing the partner token', async () => {
+      await server.externalServices.transak.transakHandleWebhook(req);
+      should.not.exist(refreshCalls[0].opts.headers['x-user-ip']);
     });
 
     it('should throw if the JWT data field is missing', async () => {
@@ -1990,10 +1967,8 @@ describe('Transak integration', () => {
       }
     });
 
-    it('should throw a retryable error if refresh-token fails for both envs', async () => {
-      server.externalServices.transak.request = {
-        post: (_url, _opts, cb) => cb(new Error('network error'), null),
-      };
+    it('should throw a retryable error if the partner token cannot be fetched', async () => {
+      refreshStatus = 500;
       try {
         await server.externalServices.transak.transakHandleWebhook(req);
         should.fail('should have thrown');
@@ -2004,10 +1979,12 @@ describe('Transak integration', () => {
     });
 
     it('should throw a retryable error if the token of the signing env could not be fetched', async () => {
+      tokens = ['sandboxToken'];
       server.externalServices.transak.request = {
-        post: (url, _opts, cb) => url.startsWith(config.transak.production.api)
+        ...fakeRequest,
+        post: (url, opts, cb) => url.startsWith(config.transak.production.api)
           ? cb(new Error('network error'), null)
-          : cb(null, { body: { data: { accessToken: 'sandboxAccessToken', expiresAt: Math.floor(Date.now() / 1000) + 7 * 24 * 3600 } } }),
+          : fakeRequest.post(url, opts, cb),
       };
       try {
         await server.externalServices.transak.transakHandleWebhook(req);
