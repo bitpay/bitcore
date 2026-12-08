@@ -386,6 +386,81 @@ describe('V8', () => {
     });
   });
 
+  describe('#getTxidsInBlock', () => {
+    const blockHash = 'a'.repeat(64);
+    const firstPage = Array.from({ length: 10_000 }, (_, index) => ({
+      txid: index.toString(16).padStart(64, '0')
+    }));
+    const lastTxid = 'f'.repeat(64);
+    let get: sinon.SinonStub;
+    let explorer: V8;
+
+    beforeEach(() => {
+      get = sinon.stub();
+      explorer = new V8({
+        chain: 'btc',
+        network: 'livenet',
+        url: 'http://dummy',
+        request: { get } as unknown as typeof request
+      });
+    });
+
+    it('returns a short page in one request', done => {
+      get.resolves([{ txid: lastTxid }]);
+
+      explorer.getTxidsInBlock(blockHash, (err, txids) => {
+        should.not.exist(err);
+        txids.should.deep.equal([lastTxid]);
+        get.callCount.should.equal(1);
+        done();
+      });
+    });
+
+    it('returns transaction ids from every page of the same block', done => {
+      get.onFirstCall().resolves(firstPage);
+      get.onSecondCall().resolves([{ txid: lastTxid }]);
+
+      explorer.getTxidsInBlock(blockHash, (err, txids) => {
+        should.not.exist(err);
+        txids.should.deep.equal([...firstPage.map(tx => tx.txid), lastTxid]);
+        get.callCount.should.equal(2);
+        get.firstCall.args[1].qs.should.include({ blockHash, paging: 'txid', direction: 1, limit: 10_000 });
+        get.secondCall.args[1].qs.should.include({
+          blockHash,
+          paging: 'txid',
+          direction: 1,
+          limit: 10_000,
+          since: firstPage.at(-1).txid
+        });
+        done();
+      });
+    });
+
+    it('returns a later request failure without returning a partial block', done => {
+      const error = new Error('Block lookup failed');
+      get.onFirstCall().resolves(firstPage);
+      get.onSecondCall().rejects(error);
+
+      explorer.getTxidsInBlock(blockHash, (err, txids) => {
+        err.should.equal(error);
+        should.not.exist(txids);
+        done();
+      });
+    });
+
+    it('rejects a later page that fails to advance the cursor', done => {
+      get.onFirstCall().resolves(firstPage);
+      get.onSecondCall().resolves([firstPage.at(-1)]);
+
+      explorer.getTxidsInBlock(blockHash, (err, txids) => {
+        should.exist(err);
+        should.not.exist(txids);
+        get.callCount.should.equal(2);
+        done();
+      });
+    });
+  });
+
   describe('#broadcast', () => {
     it('should broadcast a TX', (done) => {
       class BroadcastOk {
