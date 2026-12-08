@@ -4051,6 +4051,26 @@ export class API extends EventEmitter {
     return this.request.post('/v1/service/moonpay/revokeActiveSession', data);
   }
 
+  async moonpaySwapGetPaths(data) {
+    return this.request.post('/v1/service/moonpaySwap/getPaths', data);
+  }
+
+  async moonpaySwapGetQuote(data) {
+    return this.request.post('/v1/service/moonpaySwap/getQuote', data);
+  }
+
+  async moonpaySwapGetAction(data) {
+    return this.request.post('/v1/service/moonpaySwap/getAction', data);
+  }
+
+  async moonpaySwapGetStatus(data) {
+    return this.request.post('/v1/service/moonpaySwap/getStatus', data);
+  }
+
+  async moonpaySwapRegisterTxs(data) {
+    return this.request.post('/v1/service/moonpaySwap/registerTxs', data);
+  }
+
   async rampGetQuote(data) {
     return this.request.post('/v1/service/ramp/quote', data);
   }
@@ -4117,6 +4137,66 @@ export class API extends EventEmitter {
 
   async transakGetOrderDetails(data) {
     return this.request.post('/v1/service/transak/orderDetails', data);
+  }
+
+  async transakHeadlessSendOtp(data) {
+    return this.request.post('/v1/service/transak/headless/sendOtp', data);
+  }
+
+  async transakHeadlessVerifyOtp(data) {
+    return this.request.post('/v1/service/transak/headless/verifyOtp', data);
+  }
+
+  async transakHeadlessRefreshToken(data) {
+    return this.request.post('/v1/service/transak/headless/refreshToken', data);
+  }
+
+  async transakHeadlessLogout(data) {
+    return this.request.post('/v1/service/transak/headless/logout', data);
+  }
+
+  async transakHeadlessGetUserDetails(data) {
+    return this.request.post('/v1/service/transak/headless/userDetails', data);
+  }
+
+  async transakHeadlessGetQuote(data) {
+    return this.request.post('/v1/service/transak/headless/quote', data);
+  }
+
+  async transakHeadlessGetKycRequirement(data) {
+    return this.request.post('/v1/service/transak/headless/kycRequirement', data);
+  }
+
+  async transakHeadlessGetUserLimits(data) {
+    return this.request.post('/v1/service/transak/headless/userLimits', data);
+  }
+
+  async transakHeadlessGetActiveOrders(data) {
+    return this.request.post('/v1/service/transak/headless/activeOrders', data);
+  }
+
+  async transakHeadlessCancelOrder(data) {
+    return this.request.post('/v1/service/transak/headless/cancelOrder', data);
+  }
+
+  async transakHeadlessGetSavedCards(data) {
+    return this.request.post('/v1/service/transak/headless/savedCards', data);
+  }
+
+  async transakHeadlessCreateTransactionSession(data) {
+    return this.request.post('/v1/service/transak/headless/transactionSession', data);
+  }
+
+  async transakHeadlessCreateKycSession(data) {
+    return this.request.post('/v1/service/transak/headless/kycSession', data);
+  }
+
+  async transakHeadlessCreateOrder(data) {
+    return this.request.post('/v1/service/transak/headless/order', data);
+  }
+
+  async transakHeadlessGetOrderDetails(data) {
+    return this.request.post('/v1/service/transak/headless/orderDetails', data);
   }
 
   async changellyGetPairsParams(data) {

@@ -13,6 +13,13 @@ interface RouteContext {
 export function registerNotificationRoutes(router: express.Router, context: RouteContext) {
   const { getServerWithAuth, logDeprecated, returnError } = context;
 
+  function subscriptionResponse(req: express.Request, res: express.Response) {
+    return (err?: Error) => {
+      if (err) return returnError(err, res, req);
+      res.json({ ok: true });
+    };
+  }
+
   router.post('/v1/login/', (req, res) => {
     getServerWithAuth(req, res, server => {
       server.login({}, (err, session) => {
@@ -57,34 +64,20 @@ export function registerNotificationRoutes(router: express.Router, context: Rout
 
   router.post('/v1/pushnotifications/subscriptions/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsSubscribe(req.body, (err, response) => {
-        if (err) return returnError(err, res, req);
-        res.json(response);
-      });
+      server.pushNotificationsSubscribe(req.body, subscriptionResponse(req, res));
     });
   });
 
   router.post('/v2/pushnotifications/subscriptions/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsBrazeSubscribe(req.body, (err, response) => {
-        if (err) return returnError(err, res, req);
-        res.json(response);
-      });
+      server.pushNotificationsBrazeSubscribe(req.body, subscriptionResponse(req, res));
     });
   });
 
   router.delete('/v1/pushnotifications/subscriptions/', (req, res) => {
     logDeprecated(req);
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsUnsubscribe(
-        {
-          token: 'dummy'
-        },
-        (err, response) => {
-          if (err) return returnError(err, res, req);
-          res.json(response);
-        }
-      );
+      server.pushNotificationsUnsubscribe({ token: 'dummy' }, subscriptionResponse(req, res));
     });
   });
 
@@ -93,10 +86,7 @@ export function registerNotificationRoutes(router: express.Router, context: Rout
       token: req.params['token']
     };
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsUnsubscribe(opts, (err, response) => {
-        if (err) return returnError(err, res, req);
-        res.json(response);
-      });
+      server.pushNotificationsUnsubscribe(opts, subscriptionResponse(req, res));
     });
   });
 
@@ -105,19 +95,13 @@ export function registerNotificationRoutes(router: express.Router, context: Rout
       externalUserId: req.params['externalUserId']
     };
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsBrazeUnsubscribe(opts, (err, response) => {
-        if (err) return returnError(err, res, req);
-        res.json(response);
-      });
+      server.pushNotificationsBrazeUnsubscribe(opts, subscriptionResponse(req, res));
     });
   });
 
   router.post('/v1/txconfirmations/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.txConfirmationSubscribe(req.body, (err, response) => {
-        if (err) return returnError(err, res, req);
-        res.json(response);
-      });
+      server.txConfirmationSubscribe(req.body, subscriptionResponse(req, res));
     });
   });
 
@@ -126,10 +110,7 @@ export function registerNotificationRoutes(router: express.Router, context: Rout
       txid: req.params['txid']
     };
     getServerWithAuth(req, res, server => {
-      server.txConfirmationUnsubscribe(opts, (err, response) => {
-        if (err) return returnError(err, res, req);
-        res.json(response);
-      });
+      server.txConfirmationUnsubscribe(opts, subscriptionResponse(req, res));
     });
   });
 }

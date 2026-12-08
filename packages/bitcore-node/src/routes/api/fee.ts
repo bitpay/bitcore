@@ -1,15 +1,18 @@
 import express, { Request, Response } from 'express';
+import { LRUCache } from 'lru-cache';
 import config from '../../config';
 import logger from '../../logger';
 import { ChainStateProvider } from '../../providers/chain-state';
-import { QueryType } from '../../types/Api';
 import { IUtxoNetworkConfig } from '../../types/Config';
 import { FeeMode } from '../../types/namespaces/ChainStateProvider';
 import { CacheTimes } from '../middleware';
 import { CacheMiddleware } from '../middleware';
 
 const router = express.Router({ mergeParams: true });
-const feeCache = {};
+const feeCache = new LRUCache<string, { fee: { feerate: number; blocks: number }; date: number }>({ max: 6000 });
+// Only Solana uses the signature count; its MAX_SIGNATURES_PER_PACKET is 12.
+// https://solana.com/developers/docs/core/constants-reference#transactions
+const MAX_SOL_SIGNATURES = 12;
 
 const feeModes = {
   BTC: ['CONSERVATIVE', 'ECONOMICAL'],
@@ -17,42 +20,57 @@ const feeModes = {
 };
 
 router.get('/:target', CacheMiddleware(CacheTimes.Second), async (req: Request, res: Response) => {
-  let { chain, network } = req.params;
-  const { target } = req.params;
-  let { mode } = req.query as { mode?: FeeMode };
-  const { txType, signatures } = req.query as QueryType;
-  
-  if (!chain || !network) {
-    return res.status(400).send('Missing required param');
-  }
-
-  chain = chain.toUpperCase();
-  network = network.toLowerCase();
-  mode = mode?.toUpperCase() as FeeMode;
-  const numSignatures = Number(signatures) || 1;
-  const targetNum = Number(target);
-  if (targetNum < 0 || targetNum > 100) {
-    return res.status(400).send('invalid target specified');
-  }
-  if (!mode) {
-    mode = (config.chains[chain]?.[network] as IUtxoNetworkConfig)?.defaultFeeMode;
-  } else if (!feeModes[chain]) {
-    mode = undefined;
-  } else if (!feeModes[chain]?.includes(mode)) {
-    return res.status(400).send('invalid mode specified');
-  }
-  if (txType && txType.toString() != '2') {
-    return res.status(400).send('invalid txType specified');
-  }
-  let feeCacheKey = `${chain}:${network}:${target}`;
-  feeCacheKey += `${mode ? ':' + mode : ''}`;
-  feeCacheKey += `${txType ? ':type' + txType : ''}`;
-  feeCacheKey += `${signatures ? ':' + numSignatures : ''}`;
-  const cachedFee = feeCache[feeCacheKey];
-  if (cachedFee && cachedFee.date > Date.now() - 10 * 1000) {
-    return res.json(cachedFee.fee);
-  }
   try {
+    let { chain, network } = req.params;
+    const { target } = req.params;
+    const { mode: requestedMode, txType, signatures } = req.query;
+
+    if (requestedMode !== undefined && typeof requestedMode !== 'string') {
+      return res.status(400).send('invalid mode specified');
+    }
+    if (txType !== undefined && typeof txType !== 'string') {
+      return res.status(400).send('invalid txType specified');
+    }
+    if (signatures !== undefined && typeof signatures !== 'string') {
+      return res.status(400).send('invalid signatures specified');
+    }
+
+    if (!chain || !network) {
+      return res.status(400).send('Missing required param');
+    }
+
+    chain = chain.toUpperCase();
+    network = network.toLowerCase();
+    let mode = requestedMode?.toUpperCase() as FeeMode | undefined;
+    let numSignatures = 1;
+    if (chain === 'SOL' && signatures) {
+      numSignatures = Number(signatures);
+      if (!Number.isInteger(numSignatures) || numSignatures < 1 || numSignatures > MAX_SOL_SIGNATURES) {
+        return res.status(400).send('invalid signatures specified');
+      }
+    }
+    const targetNum = Number(target);
+    if (!target.trim() || !Number.isInteger(targetNum) || targetNum < 0 || targetNum > 100) {
+      return res.status(400).send('invalid target specified');
+    }
+    if (!mode) {
+      mode = (config.chains[chain]?.[network] as IUtxoNetworkConfig)?.defaultFeeMode;
+    } else if (!feeModes[chain]) {
+      mode = undefined;
+    } else if (!feeModes[chain]?.includes(mode)) {
+      return res.status(400).send('invalid mode specified');
+    }
+    if (txType && txType !== '2') {
+      return res.status(400).send('invalid txType specified');
+    }
+    let feeCacheKey = `${chain}:${network}:${targetNum}`;
+    feeCacheKey += `${mode ? ':' + mode : ''}`;
+    feeCacheKey += `${txType ? ':type' + txType : ''}`;
+    feeCacheKey += `:${numSignatures}`;
+    const cachedFee = feeCache.get(feeCacheKey);
+    if (cachedFee && cachedFee.date > Date.now() - 10 * 1000) {
+      return res.json(cachedFee.fee);
+    }
     const fee = await ChainStateProvider.getFee({ chain, network, target: targetNum, mode, txType, signatures: numSignatures });
     if (!fee) {
       return res.status(404).send('not available right now');
@@ -62,7 +80,7 @@ router.get('/:target', CacheMiddleware(CacheTimes.Second), async (req: Request, 
     if (chain === 'LTC' && fee.feerate && fee.feerate < 0.00001) {
       fee.feerate = 0.00001;
     }
-    feeCache[feeCacheKey] = { fee, date: Date.now() };
+    feeCache.set(feeCacheKey, { fee, date: Date.now() });
     return res.json(fee);
   } catch (err: any) {
     logger.error('Fee Error: %o', err?.stack || err?.message || err || '(unknown)');

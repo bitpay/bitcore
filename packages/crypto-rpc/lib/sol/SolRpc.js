@@ -3,8 +3,9 @@ import { SolKit, SolanaProgram, Utils } from '@bitpay-labs/crypto-wallet-core';
 import { pipe } from '@solana/functional';
 import bs58 from 'bs58';
 import { SOL_ERROR_MESSAGES } from './error_messages.js';
+import { createSolanaHttpTransport } from './http-transport.js';
 import { addressesByLookupTableAddress } from './lookup-tables.js';
-import { parseInstructions } from './transaction-parser.js';
+import { parseInstructions, parseJsonParsedInstructions } from './transaction-parser.js';
 
 const {
   ComputeBudget: SolComputeBudget,
@@ -23,10 +24,15 @@ export class SolRpc {
    * @param {string} config.protocol - The network protocol (e.g., 'http', 'https', 'wss'). - remove on review agreement
    * @param {string} config.host - The host URL or IP address.
    * @param {number} [config.port] - The port number
+   * @param {Function} [config.fetch] - fetch implementation for HTTP RPC requests (defaults to node-fetch)
+   * @param {number} [config.timeout] - HTTP RPC request timeout in ms (defaults to 300000, 0 disables)
    * @param {number} [config.wsPort] - The WS port number
+   * @param {boolean|string} [config.includeInnerInstructions] - Default for getTransaction's includeInnerInstructions.
+   *   Only true or 'true' enable it; anything else (including 'false' or unset) is false.
    */
   constructor(config) {
     this.config = config;
+    this.includeInnerInstructions = [true, 'true'].includes(config.includeInnerInstructions);
     let { rpcPort } = this.config;
     const { protocol, host, port, wsPort: rpcSubscriptionsPort } = this.config;
     rpcPort = rpcPort || port;
@@ -43,7 +49,11 @@ export class SolRpc {
   }
 
   initRpcConnection() {
-    return SolKit.createSolanaRpc(this.rpcUrl);
+    // node-fetch instead of native fetch: Node 24's fetch leaks sockets under sustained RPC load
+    return SolKit.createSolanaRpcFromTransport(createSolanaHttpTransport(this.rpcUrl, {
+      fetch: this.config.fetch,
+      timeout: this.config.timeout
+    }));
   }
 
   initRpcSubscriptions() {
@@ -460,8 +470,10 @@ export class SolRpc {
    * 
    * @param {Object} params - Parameters for retrieving the transaction.
    * @param {string} params.txid - The transaction ID of the transaction to retrieve.
+   * @param {boolean} [params.includeInnerInstructions] - Also return innerInstructions, which costs a second (jsonParsed)
+   *   fetch for a tx that has any. Defaults to the client's includeInnerInstructions config, which defaults to false.
    */
-  async getTransaction({ txid }) {
+  async getTransaction({ txid, includeInnerInstructions = this.includeInnerInstructions }) {
     if (!txid || !this.isBase58(txid)) {
       return null;
     }
@@ -483,9 +495,25 @@ export class SolRpc {
     parsedTransaction.blockTime = Number(blockTime);
     parsedTransaction.slot = Number(slot);
 
-    if (lookupTablesUsed && !accountsLoaded) {
-      const parsedTx = await this.rpc.getTransaction(SolKit.signature(txid), { ...this._versionedConfig, encoding: 'jsonParsed' }).send();
+    // Only the jsonParsed encoding parses inner instructions (instructions run by another program), and it's also where
+    // a lookup-table tx's accounts come from when loadedAddresses couldn't be used, so fetch it at most once for both.
+    // Inner instructions are opt-in so callers that don't read them (bitcore-node) don't pay for the second fetch.
+    const hasInnerInstructions = Array.isArray(meta?.innerInstructions) && meta.innerInstructions.length > 0;
+    const needsInnerInstructions = includeInnerInstructions && hasInnerInstructions;
+    const needsLookupTableAccounts = lookupTablesUsed && !accountsLoaded;
+    const parsedTx = (needsInnerInstructions || needsLookupTableAccounts)
+      ? await this.rpc.getTransaction(SolKit.signature(txid), { ...this._versionedConfig, encoding: 'jsonParsed' }).send()
+      : null;
+    if (needsInnerInstructions && parsedTx?.meta?.innerInstructions?.length !== meta.innerInstructions.length) {
+      // The jsonParsed response is missing or disagrees with the base64 one on inner instructions. Returning what it
+      // has would read as fewer or no inner instructions and hide transfers made through another program
+      throw new Error(SOL_ERROR_MESSAGES.INNER_INSTRUCTIONS_UNAVAILABLE);
+    }
+    if (includeInnerInstructions) {
+      parsedTransaction.innerInstructions = this.#parseInnerInstructions(parsedTx?.meta?.innerInstructions);
+    }
 
+    if (needsLookupTableAccounts) {
       return {
         ...parsedTransaction,
         meta: parsedTx.meta,
@@ -496,6 +524,45 @@ export class SolRpc {
     return {
       ...parsedTransaction,
       meta
+    };
+  }
+
+  #parseInnerInstructions(jsonParsedInnerInstructions) {
+    const parsedInnerInstructions = {};
+    if (!Array.isArray(jsonParsedInnerInstructions) || jsonParsedInnerInstructions.length === 0) {
+      return parsedInnerInstructions;
+    }
+
+    for (const innerInstructionGroup of jsonParsedInnerInstructions) {
+      const parsedInstructionGroup = parseJsonParsedInstructions(innerInstructionGroup.instructions ?? []);
+      for (const [instructionKey, values] of Object.entries(parsedInstructionGroup)) {
+        if (!parsedInnerInstructions[instructionKey]) {
+          parsedInnerInstructions[instructionKey] = [];
+        }
+
+        for (const value of values) {
+          parsedInnerInstructions[instructionKey].push(this.#addInnerInstructionContext({
+            value,
+            topLevelInstructionIndex: innerInstructionGroup.index
+          }));
+        }
+      }
+    }
+
+    return parsedInnerInstructions;
+  }
+
+  #addInnerInstructionContext({ value, topLevelInstructionIndex }) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return {
+        topLevelInstructionIndex,
+        ...value
+      };
+    }
+
+    return {
+      topLevelInstructionIndex,
+      value
     };
   }
 

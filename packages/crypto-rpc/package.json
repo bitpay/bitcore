@@ -1,6 +1,6 @@
 {
   "name": "@bitpay-labs/crypto-rpc",
-  "version": "11.11.7",
+  "version": "11.11.9",
   "description": "A Normalized RPC Interface for Cryptocurrencies",
   "main": "index.js",
   "type": "module",
@@ -28,12 +28,15 @@
   "dependencies": {
     "@bitpay-labs/crypto-wallet-core": "^11.11.5",
     "@solana-program/address-lookup-table": "0.16.0",
+    "@solana/fast-stable-stringify": "8.6.0",
     "@solana/functional": "8.6.0",
+    "@solana/rpc-spec-types": "8.6.0",
     "bitcoind-rpc": "0.9.1",
     "bs58": "^5.0.0",
     "commander": "2.8.1",
     "dogecoind-rpc": "0.8.1",
     "lightning": "10.0.1",
+    "node-fetch": "2.7.0",
     "promptly": "0.2.0"
   },
   "devDependencies": {

@@ -109,11 +109,15 @@ export class EVMRouter {
   private getAaveUserAccountData(router: Router) {
     router.get(`/api/${this.chain}/:network/aave/account/:address`, async (req, res) => {
       const { address, network } = req.params;
-      const requestedVersion = String(req.query.version || 'v3').toLowerCase();
-      const error = this.validateAaveRequest(requestedVersion, network, address);
-      if (error) { res.status(400).send(error); return; }
-
       try {
+        const { version } = req.query;
+        if (version !== undefined && typeof version !== 'string') {
+          res.status(400).send('Unsupported Aave version');
+          return;
+        }
+        const requestedVersion = (version || 'v3').toLowerCase();
+        const error = this.validateAaveRequest(requestedVersion, network, address);
+        if (error) { res.status(400).send(error); return; }
         const accountData = await this.csp.getAaveUserAccountData({ network, address, version: requestedVersion as AaveVersion });
         res.json(accountData);
       } catch (err: any) {
@@ -126,11 +130,15 @@ export class EVMRouter {
   private getAaveReserveData(router: Router) {
     router.get(`/api/${this.chain}/:network/aave/reserve/:asset`, async (req, res) => {
       const { network, asset } = req.params;
-      const requestedVersion = String(req.query.version || 'v3').toLowerCase();
-      const error = this.validateAaveRequest(requestedVersion, network, asset);
-      if (error) { res.status(400).send(error); return; }
-
       try {
+        const { version } = req.query;
+        if (version !== undefined && typeof version !== 'string') {
+          res.status(400).send('Unsupported Aave version');
+          return;
+        }
+        const requestedVersion = (version || 'v3').toLowerCase();
+        const error = this.validateAaveRequest(requestedVersion, network, asset);
+        if (error) { res.status(400).send(error); return; }
         const data = await this.csp.getAaveReserveData({ network, asset, version: requestedVersion as AaveVersion });
         res.json(data);
       } catch (err: any) {
@@ -143,11 +151,15 @@ export class EVMRouter {
   private getAaveReserveTokensAddresses(router: Router) {
     router.get(`/api/${this.chain}/:network/aave/reserve-tokens/:asset`, async (req, res) => {
       const { network, asset } = req.params;
-      const requestedVersion = String(req.query.version || 'v3').toLowerCase();
-      const error = this.validateAaveRequest(requestedVersion, network, asset);
-      if (error) { res.status(400).send(error); return; }
-
       try {
+        const { version } = req.query;
+        if (version !== undefined && typeof version !== 'string') {
+          res.status(400).send('Unsupported Aave version');
+          return;
+        }
+        const requestedVersion = (version || 'v3').toLowerCase();
+        const error = this.validateAaveRequest(requestedVersion, network, asset);
+        if (error) { res.status(400).send(error); return; }
         const data = await this.csp.getAaveReserveTokensAddresses({ network, asset, version: requestedVersion as AaveVersion });
         res.json(data);
       } catch (err: any) {
