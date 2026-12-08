@@ -63,6 +63,23 @@ describe('Fee route', function() {
     });
   });
 
+  it('drops txType unless it is 2 on an EVM chain so quotes are shared', async () => {
+    await request.get('/api/ETH/regtest/fee/3?txType=0').expect(200);
+    expect(getFee.lastCall.args[0].txType).to.equal(undefined);
+    await request.get('/api/ETH/regtest/fee/3').expect(200); // txType=0
+    expect(getFee.callCount).to.equal(1); // ETH txType=0 and none share cache key, so only 1 call to getFee
+    getFee.resetHistory();
+    await request.get('/api/BTC/regtest/fee/3?txType=2').expect(200);
+    expect(getFee.lastCall.args[0].txType).to.equal(undefined);
+    await request.get('/api/BTC/regtest/fee/3?txType=0').expect(200);
+    expect(getFee.lastCall.args[0].txType).to.equal(undefined);
+    expect(getFee.callCount).to.equal(1); // txType is dropped for BTC, so cache hit on 2nd call
+    getFee.resetHistory();
+    await request.get('/api/ETH/regtest/fee/3?txType=2').expect(200);
+    expect(getFee.callCount).to.equal(1); // ETH txType=2 is a new cache key
+    expect(getFee.lastCall.args[0].txType).to.equal('2');
+  });
+
   it('shares non-Solana quotes regardless of the scalar signature count', async () => {
     for (const chain of ['BTC', 'ETH']) {
       for (const signatures of ['', '13', '0', 'abc']) {

@@ -77,7 +77,7 @@ export class ArcChain extends EthChain {
       throw new ClientError('Arc gas price must be at least 20 gwei');
     }
     // Reserve the fee actually encoded in the transaction, including type-2 caps.
-    const fee = gasPrice * fees.gasLimit;
+    const fee = fees.fee ?? (gasPrice * fees.gasLimit);
     if (opts.sendMax && Number(opts.txType) === 2) {
       const balance = await util.promisify(server.getBalance).call(server, {});
       if (balance.availableAmount <= fee) throw Errors.INSUFFICIENT_FUNDS_FOR_FEE;

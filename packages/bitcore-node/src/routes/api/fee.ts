@@ -32,7 +32,7 @@ router.get('/:target', CacheMiddleware(CacheTimes.Second), async (req: Request, 
     }
     if (txType && !['0', '2'].includes(txType)) {
       return res.status(400).send('invalid txType specified');
-    } else if (txType && txType !== '2' && !Utils.isEvmChain(chain)) {
+    } else if (txType && (txType !== '2' || !Utils.isEvmChain(chain))) {
       txType = undefined; // Unset to prevent cache duplication. Only txType=2 should be cached
     }
     if (signatures !== undefined && typeof signatures !== 'string') {
