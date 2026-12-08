@@ -154,14 +154,14 @@ describe('Webhook routes', function() {
       response.status.calledOnceWithExactly(200).should.equal(true);
     });
 
-    it('should answer 400 and not store the event if verification fails', async function() {
+    it('should answer 400 with a generic error and not store the event if verification fails', async function() {
       const { router, server, request, response } = setup();
-      server.externalServices.moonpay.moonpayHandleWebhook.throws(new Error('MoonPay webhook signature verification failed'));
+      server.externalServices.moonpay.moonpayHandleWebhook.throws(new Error('MoonPay webhook secret not configured'));
 
       await post(router, path, request, response);
 
       response.status.calledOnceWithExactly(400).should.equal(true);
-      response.json.calledOnceWithExactly({ error: 'MoonPay webhook signature verification failed' }).should.equal(true);
+      response.json.calledOnceWithExactly({ error: 'Invalid webhook' }).should.equal(true);
       server.storage.storeOnrampWebhookEvent.called.should.equal(false);
       trackEvent.called.should.equal(false);
     });
@@ -175,7 +175,7 @@ describe('Webhook routes', function() {
       await post(router, '/v1/service/transak/webhook', request, response);
 
       response.status.calledOnceWithExactly(503).should.equal(true);
-      response.json.calledOnceWithExactly({ error: 'Transak webhook access token unavailable' }).should.equal(true);
+      response.json.calledOnceWithExactly({ error: 'Webhook temporarily unavailable' }).should.equal(true);
       server.storage.storeOnrampWebhookEvent.called.should.equal(false);
     });
 
@@ -188,6 +188,7 @@ describe('Webhook routes', function() {
       await post(router, path, request, response);
 
       response.status.calledOnceWithExactly(400).should.equal(true);
+      response.json.calledOnceWithExactly({ error: 'Invalid webhook' }).should.equal(true);
       trackEvent.called.should.equal(false);
     });
 

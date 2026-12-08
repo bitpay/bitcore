@@ -39,10 +39,10 @@ async function handleWebhook(
   } catch (err) {
     logger.error(`[webhook:${partner}] Failed to process payload: %o`, err);
     if ((err as any)?.retryable) {
-      return res.status(503).json({ error: (err as Error).message });
+      return res.status(503).json({ error: 'Webhook temporarily unavailable' });
     }
     // Return 400 so partner knows the payload was rejected (e.g. bad signature)
-    return res.status(400).json({ error: (err as Error).message });
+    return res.status(400).json({ error: 'Invalid webhook' });
   }
 
   try {
@@ -61,7 +61,7 @@ async function handleWebhook(
       } catch (err) {
         logger.error(`[webhook:${partner}] Failed to store event: %o`, err);
         if ((err as any)?.invalidPayload) {
-          return res.status(400).json({ error: (err as Error).message });
+          return res.status(400).json({ error: 'Invalid webhook' });
         }
         return res.status(503).json({ error: 'Webhook storage temporarily unavailable' });
       }
