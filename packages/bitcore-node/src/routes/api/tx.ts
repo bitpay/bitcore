@@ -1,7 +1,7 @@
 import { Request, Response, Router } from 'express';
 import logger from '../../logger';
 import { ICoin } from '../../models/coin';
-import { ITransaction } from '../../models/transaction';
+import { ITransaction, TransactionStorage } from '../../models/transaction';
 import { ChainStateProvider } from '../../providers/chain-state';
 import { StreamTransactionsParams } from '../../types/namespaces/ChainStateProvider';
 import { logStreamFailure, respondWithError, streamJsonArray } from '../apiUtils';
@@ -10,6 +10,28 @@ import { CacheTimes, SetCache } from '../middleware';
 const router = Router({ mergeParams: true });
 const MAX_TRANSACTIONS_PER_REQUEST = 10_000;
 
+function isBlockHeight(value: string) {
+  return /^-?\d+$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
+function isValidPaginationCursor(paging: string | undefined, since: string) {
+  if (paging === '_id') {
+    return /^[0-9a-f]{24}$/i.test(since);
+  }
+  const field = TransactionStorage.allowedPaging.find(({ key }) => key === paging);
+  switch (field?.type) {
+    case 'number':
+      return isBlockHeight(since);
+    case 'date':
+      return Number.isFinite(Date.parse(since));
+    case 'string':
+      return since.length > 0;
+    default:
+      // Storage ignores the cursor without a supported paging field.
+      return true;
+  }
+}
+
 router.get('/', async function(req: Request, res: Response) {
   try {
     let { chain, network } = req.params;
@@ -17,22 +39,27 @@ router.get('/', async function(req: Request, res: Response) {
     if (!chain || !network) {
       return res.status(400).send('Missing required param');
     }
-    if (blockHash === undefined && blockHeight === undefined) {
-      return res.status(400).send('Must provide blockHash or blockHeight');
+    chain = chain.toUpperCase();
+    network = network.toLowerCase();
+    const isSolana = chain === 'SOL';
+    if (blockHeight === undefined) {
+      if (isSolana) {
+        return res.status(400).send('Must provide blockHeight for Solana');
+      }
+      if (blockHash === undefined) {
+        return res.status(400).send('Must provide blockHash or blockHeight');
+      }
     }
-    if (blockHash !== undefined && (typeof blockHash !== 'string' || !/^(?:0x)?[0-9a-f]{64}$/i.test(blockHash))) {
+    if (blockHash !== undefined && (typeof blockHash !== 'string' ||
+        (!isSolana && !/^(?:0x)?[0-9a-f]{64}$/i.test(blockHash)))) {
       return res.status(400).send('Invalid blockHash');
     }
     let parsedBlockHeight: number | undefined;
     if (blockHeight !== undefined) {
-      if (typeof blockHeight !== 'string' || !/^-?\d+$/.test(blockHeight)) {
+      if (typeof blockHeight !== 'string' || !isBlockHeight(blockHeight)) {
         return res.status(400).send('Invalid blockHeight');
       }
-
-      parsedBlockHeight = parseInt(blockHeight, 10);
-      if (!Number.isSafeInteger(parsedBlockHeight)) {
-        return res.status(400).send('Invalid blockHeight');
-      }
+      parsedBlockHeight = Number(blockHeight);
     }
 
     let boundedLimit: number | undefined;
@@ -48,19 +75,24 @@ router.get('/', async function(req: Request, res: Response) {
 
       boundedLimit = Math.min(parsedLimit, MAX_TRANSACTIONS_PER_REQUEST);
     }
-    if ([since, direction, paging].some(value => value !== undefined && typeof value !== 'string')) {
+    if ((since !== undefined && typeof since !== 'string') ||
+        (direction !== undefined && typeof direction !== 'string') ||
+        (paging !== undefined && typeof paging !== 'string')) {
       return res.status(400).send('Invalid pagination parameters');
     }
+    // Solana selects the block by slot, even when a hash is supplied.
+    const hasBlockHashFilter = !isSolana && blockHash !== undefined;
     // Storage merges pagination conditions into the query, so protect the selected block.
-    if (since !== undefined && ((paging === 'blockHash' && blockHash !== undefined) ||
+    if (since !== undefined && ((paging === 'blockHash' && hasBlockHashFilter) ||
         (paging === 'blockHeight' && blockHeight !== undefined))) {
       return res.status(400).send('Pagination must use a field other than the block filter');
     }
+    if (since !== undefined && !isValidPaginationCursor(paging, since)) {
+      return res.status(400).send('Invalid pagination cursor');
+    }
 
-    chain = chain.toUpperCase();
-    network = network.toLowerCase();
     // Solana uses a smaller default because it fetches each transaction separately.
-    const defaultLimit = chain === 'SOL' ? undefined : MAX_TRANSACTIONS_PER_REQUEST;
+    const defaultLimit = isSolana ? undefined : MAX_TRANSACTIONS_PER_REQUEST;
     const payload: StreamTransactionsParams = {
       chain,
       network,
@@ -70,7 +102,7 @@ router.get('/', async function(req: Request, res: Response) {
     if (parsedBlockHeight !== undefined) {
       payload.args.blockHeight = parsedBlockHeight;
     }
-    if (blockHash !== undefined) {
+    if (hasBlockHashFilter) {
       payload.args.blockHash = blockHash;
     }
     const stream = await ChainStateProvider.streamTransactions(payload);

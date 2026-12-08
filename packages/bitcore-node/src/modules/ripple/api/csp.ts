@@ -324,9 +324,9 @@ export class RippleStateProvider extends InternalStateProvider implements IChain
   async streamTransactions(params: StreamTransactionsParams) {
     const client = await this.getClient(params.network);
     const { blockHash, blockHeight, limit } = params.args;
-    const { ledger } = await client.getBlock({ hash: blockHash, index: blockHeight, transactions: true });
+    const block = await client.getBlock({ hash: blockHash, index: blockHeight, transactions: true });
     const readable = new Readable({ objectMode: true });
-    const txs = ledger.transactions || [];
+    const txs = block === null ? [] : (block.ledger.transactions || []);
     this.streamTxs(limit === undefined ? txs : txs.slice(0, limit), readable);
     readable.push(null);
     return readable;

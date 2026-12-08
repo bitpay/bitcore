@@ -420,6 +420,19 @@ describe('Tx Routes', function() {
     expect(hashResult.body).to.deep.equal(hashTransactions.slice(0, 1));
   });
 
+  it('should return an empty transaction list for an unavailable XRP ledger', async function() {
+    const blockHeight = 113;
+    const client = new XrpRpc({ protocol: 'ws', host: '127.0.0.1', port: 6996 });
+    const ledgerRequest = sandbox.stub(client, 'asyncRequest');
+    ledgerRequest.withArgs('ledger', sinon.match({ ledger_index: blockHeight }))
+      .rejects(Object.assign(new Error('Ledger not found'), { data: { error: 'lgrNotFound' } }));
+    sandbox.stub(RippleStateProvider.prototype, 'getClient').resolves(client);
+
+    const result = await request.get('/api/XRP/testnet/tx').query({ blockHeight }).expect(200);
+    expect(result.body).to.deep.equal([]);
+    expect(ledgerRequest.calledOnce).to.equal(true);
+  });
+
   it('should get transaction on /api/BTC/regtest/tx/:txId', done => {
     const txid = '0e62f0e3f97a410a8c362cdaf2d7ab5dda9ab10e628b2f7d18184d50269c4b5d'; // defined in transactions array
     request.get(`/api/BTC/regtest/tx/${txid}`)
@@ -562,6 +575,24 @@ describe('Tx Routes', function() {
         expect(stream.called).to.equal(false);
       });
 
+      it('validates the cursor against the selected paging field before querying the provider', async function() {
+        const stream = sandbox.stub(ChainStateProvider, 'streamTransactions')
+          .callsFake(async () => Readable.from([]));
+        for (const query of [
+          { paging: '_id', since: 'invalid-id' },
+          { paging: 'blockHeight', since: '1.5' },
+          { paging: 'blockTimeNormalized', since: 'invalid-date' }
+        ]) {
+          await supertest(errorApp).get(url).query({ blockHash, ...query }).expect(400);
+        }
+        expect(stream.called).to.equal(false);
+
+        await supertest(errorApp).get(url)
+          .query({ blockHash, paging: '_id', since: 'a'.repeat(24) })
+          .expect(200);
+        expect(stream.calledOnce).to.equal(true);
+      });
+
       it('caps large limits and preserves the Solana provider default', async function() {
         const stream = sandbox.stub(ChainStateProvider, 'streamTransactions')
           .callsFake(async () => Readable.from([]));
@@ -575,6 +606,23 @@ describe('Tx Routes', function() {
 
         await supertest(errorApp).get('/SOL/regtest/tx/').query({ blockHeight: 1 }).expect(200);
         expect(stream.lastCall.args[0].args.limit).to.equal(undefined);
+      });
+
+      it('uses the Solana slot when the request also contains a Base58 block hash', async function() {
+        const stream = sandbox.stub(ChainStateProvider, 'streamTransactions')
+          .callsFake(async () => Readable.from([]));
+        const solanaUrl = '/SOL/regtest/tx/';
+        const solanaHash = '11111111111111111111111111111111';
+
+        const block = { blockHeight: 1, blockHash: solanaHash };
+        for (const query of [block, { ...block, paging: 'blockHash', since: solanaHash }]) {
+          await supertest(errorApp).get(solanaUrl).query(query).expect(200);
+          expect(stream.lastCall.args[0].args).to.have.property('blockHeight', 1);
+          expect(stream.lastCall.args[0].args).not.to.have.property('blockHash');
+        }
+
+        await supertest(errorApp).get(solanaUrl).query({ blockHash: solanaHash }).expect(400);
+        expect(stream.calledTwice).to.equal(true);
       });
 
       it('should return 503 for AllProvidersUnavailableError', async function () {
