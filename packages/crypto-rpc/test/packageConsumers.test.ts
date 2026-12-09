@@ -21,6 +21,9 @@ const deepPaths: { [subpath: string]: string } = {
   'lib/xrp/XrpRpc': 'XrpRpc',
 };
 
+// The ABI as it sits in the source tree, to compare against what the package serves
+const erc20Abi = JSON.parse(fs.readFileSync(path.join(packageRoot, 'lib', 'erc20', 'erc20.json'), 'utf8'));
+
 // The specifiers are kept out of TypeScript's sight so these stay plain runtime module lookups
 const importEsm = (specifier: string): Promise<any> => import(specifier);
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -75,6 +78,12 @@ describe('package consumers', function() {
         expect(suffixed[exportName]).to.equal(bare[exportName]);
       });
     }
+
+    it('serves the ERC20 ABI as JSON', async function() {
+      const specifier = `${PKG}/lib/erc20/erc20.json`;
+      const mod = await import(specifier, { with: { type: 'json' } });
+      expect(mod.default).to.deep.equal(erc20Abi);
+    });
 
     for (const [chain, config] of Object.entries(offlineConfigs)) {
       it(`constructs a ${chain} client and returns it from get()`, async function() {
@@ -136,6 +145,11 @@ describe('package consumers', function() {
         expect(require.resolve(`${PKG}/${subpath}`)).to.equal(path.join(packageRoot, 'ts_build', `${subpath}.js`));
       });
     }
+
+    it('serves the ERC20 ABI as JSON', function() {
+      expect(requireCjs(`${PKG}/lib/erc20/erc20.json`)).to.deep.equal(erc20Abi);
+      expect(require.resolve(`${PKG}/lib/erc20/erc20.json`)).to.equal(path.join(packageRoot, 'ts_build', 'lib', 'erc20', 'erc20.json'));
+    });
 
     it('constructs a client and returns it from get()', function() {
       const { CryptoRpc } = requireCjs(PKG);
