@@ -106,7 +106,7 @@ describe('SPLTxProvider createAta', () => {
       'TransferChecked',
       'SetComputeUnitPrice',
       'SetComputeUnitLimit',
-      SolMemo.MEMO_PROGRAM_ADDRESS
+      SolMemo.LEGACY_MEMO_PROGRAM_ADDRESS_V3
     ]);
   });
 

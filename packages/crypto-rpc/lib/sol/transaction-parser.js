@@ -9,6 +9,10 @@ const {
 
 const solTokenProgramAddress = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 
+// The Memo program has been deployed at several addresses (v1, v3, v4), and senders use all of them, so a
+// memo is recognized under any of them rather than only the package's current default.
+const isMemoProgram = (programAddress) => SolMemo.SUPPORTED_MEMO_PROGRAM_ADDRESSES.includes(programAddress);
+
 export const instructionKeys = {
   TRANSFER_SOL: 'transferSol',
   TRANSFER_CHECKED_TOKEN: 'transferCheckedToken',
@@ -61,7 +65,7 @@ const parseInstruction = (instruction) => {
   try {
     if (instruction.programAddress === SolSystem.SYSTEM_PROGRAM_ADDRESS) {
       return parseSystemProgramInstruction(instruction);
-    } else if (instruction.programAddress === SolMemo.MEMO_PROGRAM_ADDRESS) {
+    } else if (isMemoProgram(instruction.programAddress)) {
       return parseMemoProgramInstruction(instruction);
     } else if (instruction.programAddress === SolToken.ASSOCIATED_TOKEN_PROGRAM_ADDRESS) {
       return parseAssociatedTokenProgramInstruction(instruction);
@@ -91,7 +95,7 @@ const parseJsonParsedInstruction = (instruction) => {
   try {
     if (instruction.programId === SolSystem.SYSTEM_PROGRAM_ADDRESS) {
       return parseJsonParsedSystemProgramInstruction(instruction);
-    } else if (instruction.programId === SolMemo.MEMO_PROGRAM_ADDRESS) {
+    } else if (isMemoProgram(instruction.programId)) {
       return parseJsonParsedMemoProgramInstruction(instruction);
     } else if (instruction.programId === SolToken.ASSOCIATED_TOKEN_PROGRAM_ADDRESS) {
       return parseJsonParsedAssociatedTokenProgramInstruction(instruction);
@@ -145,7 +149,7 @@ const parseSystemProgramInstruction = (instruction) => {
 
 const parseMemoProgramInstruction = (instruction) => {
   const parsedInstruction = {};
-  const parsedMemoInstruction = SolMemo.parseAddMemoInstruction({ ...instruction }); // Only one instruction with MEMO_PROGRAM_ADDRESS
+  const parsedMemoInstruction = SolMemo.parseAddMemoInstruction({ ...instruction });
   parsedInstruction.key = instructionKeys.MEMO;
   parsedInstruction.value = parsedMemoInstruction.data;
   return parsedInstruction;

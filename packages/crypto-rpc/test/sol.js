@@ -1942,20 +1942,28 @@ describe('SOL Tests', () => {
         expect(advanceNonce).to.have.property('nonceAuthority').that.is.a('string');
       });
 
-      it('parses memo instructions', () => {
-        const mockMemo = 'Test memo content';
-        const mockInstruction = {
-          programAddress: SolMemo.MEMO_PROGRAM_ADDRESS,
-          accounts: [{ address: mockSenderAddress, role: 0 }],
-          data: new TextEncoder().encode(mockMemo)
-        };
+      it('parses memo instructions from every Memo program version', () => {
+        // v1, v3 and v4; senders use all of them, and CWC builds with v3
+        expect(SolMemo.SUPPORTED_MEMO_PROGRAM_ADDRESSES).to.include.members([
+          SolMemo.LEGACY_MEMO_PROGRAM_ADDRESS_V1,
+          SolMemo.LEGACY_MEMO_PROGRAM_ADDRESS_V3,
+          SolMemo.MEMO_PROGRAM_ADDRESS
+        ]);
+        for (const programAddress of SolMemo.SUPPORTED_MEMO_PROGRAM_ADDRESSES) {
+          const mockMemo = `Test memo content for ${programAddress}`;
+          const mockInstruction = {
+            programAddress,
+            accounts: [{ address: mockSenderAddress, role: 0 }],
+            data: new TextEncoder().encode(mockMemo)
+          };
 
-        const result = parseInstructions([mockInstruction]);
-        expect(result).to.have.property(instructionKeys.MEMO);
-        expect(result[instructionKeys.MEMO]).to.be.an('array').with.length(1);
+          const result = parseInstructions([mockInstruction]);
+          expect(result, programAddress).to.not.have.property(instructionKeys.UNKNOWN);
+          expect(result[instructionKeys.MEMO]).to.be.an('array').with.length(1);
 
-        const memo = result[instructionKeys.MEMO][0];
-        expect(memo).to.have.property('memo', mockMemo);
+          const memo = result[instructionKeys.MEMO][0];
+          expect(memo).to.have.property('memo', mockMemo);
+        }
       });
 
       it('parses compute budget limit instructions', () => {

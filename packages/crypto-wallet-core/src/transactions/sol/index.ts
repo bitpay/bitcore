@@ -84,9 +84,12 @@ export class SOLTxProvider {
           transferInstructions.push(SolComputeBudget.getSetComputeUnitLimitInstruction({ units: computeUnits }));
         }
         if (memo) {
+          // Pinned to the v3 Memo program, which @solana-program/memo's default moved off of in 0.16. BWS rebuilds
+          // this transaction to apply the client's signature, so the client and BWS must build the same memo
+          // instruction, and memo readers (invoice matching, exchanges) may only recognize the v3 address.
           const memoInstruction = SolComputeMemo.getAddMemoInstruction({
             memo
-          });
+          }, { programAddress: SolComputeMemo.LEGACY_MEMO_PROGRAM_ADDRESS_V3 });
           transferInstructions.push(memoInstruction);
         }
         const transferTxMessage = SolKit.appendTransactionMessageInstructions(
