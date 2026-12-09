@@ -148,12 +148,13 @@ describe('Fee route', function() {
     this.timeout(30000);
     // Use valid inputs and the real HTTP/cache boundary rather than mocking LRU eviction.
     const paths: string[] = [];
-    for (const network of ['mainnet', 'testnet', 'devnet']) {
+    // Need >6000 paths to exhaust the cache size (max 6000). (6 * 101 * 12 = 7272)
+    for (const network of ['mainnet', 'testnet', 'devnet', 'regtest', 'local', 'staging']) {
+      // Route caps the target at 100
       for (let target = 0; target <= 100; target++) {
+        // SOL accepts at most 12 signatures
         for (let signatures = 1; signatures <= 12; signatures++) {
-          for (const txType of ['', '&txType=2']) {
-            paths.push(`/api/SOL/${network}/fee/${target}?signatures=${signatures}${txType}`);
-          }
+          paths.push(`/api/SOL/${network}/fee/${target}?signatures=${signatures}`);
         }
       }
     }
