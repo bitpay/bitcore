@@ -84,16 +84,12 @@ export class Erc20Rpc extends EthRpc {
     }
   }
 
-  // TODO: EthRpc's decodeRawTransaction is sync and
-  // sendRawTransaction reads .txid off its result to handle "already known"
-  // errors. This async override makes that read undefined for tokens.
-  // @ts-expect-error async override of a sync base method; kept to preserve behavior
-  async decodeRawTransaction({ rawTx }: { rawTx: string }): Promise<Erc20DecodedTransaction> {
-    const decodedEthTx: Erc20DecodedTransaction = await super.decodeRawTransaction({ rawTx });
+  decodeRawTransaction({ rawTx }: { rawTx: string }): Erc20DecodedTransaction {
+    const decodedEthTx: Erc20DecodedTransaction = super.decodeRawTransaction({ rawTx });
     if (decodedEthTx.data) {
       try {
         const erc20Interface = new ethers.Interface(erc20);
-        decodedEthTx.decodedData = await erc20Interface.parseTransaction({ data: decodedEthTx.data });
+        decodedEthTx.decodedData = erc20Interface.parseTransaction({ data: decodedEthTx.data });
       } catch {
         decodedEthTx.decodedData = undefined;
       }
