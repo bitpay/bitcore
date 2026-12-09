@@ -124,6 +124,26 @@ describe('SOL createTx with createAta', function() {
   it('should reject createAta on a native SOL transfer', async function() {
     await expectClientError(txOpts({ toAddress: RECIPIENT }, { tokenAddress: undefined }), 'createAta is only supported for SPL token transfers');
   });
+
+  it('should not store a proposal whose transaction is over the size limit', async function() {
+    // 12 recipients, the most Creates allowed and a long memo: within every per-output rule, but too big to send
+    const outputs = await Promise.all(Array.from({ length: 12 }, async (_, i) => {
+      const owner = (await SolKit.generateKeyPairSigner()).address;
+      const toAddress = await CWCUtils.Sol.deriveAta({ owner, mint: USDC_MINT });
+      return { toAddress, amount: 10000, ...(i < Defaults.SOL_MAX_CREATE_ATA_PER_TX ? { createAta: { owner, rentLamports: RENT } } : {}) };
+    }));
+    try {
+      await call('createTx', { ...txOpts(), outputs, memo: 'm'.repeat(300) });
+      throw new Error('expected createTx to fail');
+    } catch (err) {
+      err.code.should.equal('TX_MAX_SIZE_EXCEEDED');
+    }
+
+    const pending = await call('getPendingTxs', {});
+    pending.should.be.empty;
+    const balance = await call('getBalance', {});
+    balance.lockedAmount.should.equal(Defaults.MIN_SOL_BALANCE);
+  });
 });
 
 describe('createTx with createAta on a non-SOL wallet', function() {

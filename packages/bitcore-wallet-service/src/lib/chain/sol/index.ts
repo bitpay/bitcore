@@ -246,7 +246,15 @@ export class SolChain implements IChain {
 
   checkTx(txp) {
     try {
-      this.getBitcoreTx(txp);
+      const tx = this.getBitcoreTx(txp);
+      // CWC compiles a transaction of any size, and an oversized one is only rejected at broadcast. By then
+      // the proposal has locked its fee and any createAta rent, so measure it here instead. Unsigned
+      // signatures are encoded as zero bytes, so the size is final.
+      for (const rawTx of tx.uncheckedSerialize()) {
+        if (Buffer.from(rawTx, 'base64').length > SolKit.LEGACY_TRANSACTION_SIZE_LIMIT) {
+          return Errors.TX_MAX_SIZE_EXCEEDED;
+        }
+      }
     } catch (ex) {
       logger.debug('Error building Bitcore transaction: %o', ex);
       return ex;
@@ -310,6 +318,9 @@ export class SolChain implements IChain {
     // Only the SPL build path (see getBitcoreTx) adds the Create; any other path would drop it silently.
     if (!opts.tokenAddress || opts.payProUrl || opts.isTokenSwap) {
       throw new ClientError('createAta is only supported for SPL token transfers');
+    }
+    if (outputs.length > Defaults.SOL_MAX_CREATE_ATA_PER_TX) {
+      throw new ClientError(`createAta is limited to ${Defaults.SOL_MAX_CREATE_ATA_PER_TX} outputs per proposal`);
     }
     const atas = new Set<string>();
     for (const output of outputs) {

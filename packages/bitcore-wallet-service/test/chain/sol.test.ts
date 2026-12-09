@@ -2,10 +2,12 @@
 
 import * as chai from 'chai';
 import sinon from 'sinon';
-import { SolanaProgram, SolKit } from '@bitpay-labs/crypto-wallet-core';
+import { SolanaProgram, SolKit, Utils } from '@bitpay-labs/crypto-wallet-core';
 import { ChainService } from '../../src/lib/chain';
+import { SolChain } from '../../src/lib/chain/sol';
 import { Defaults } from '../../src/lib/common/defaults';
 import { ClientError } from '../../src/lib/errors/clienterror';
+import { Errors } from '../../src/lib/errors/errordefinitions';
 import { TxProposal } from '../../src/lib/model/txproposal';
 
 const should = chai.should();
@@ -337,6 +339,61 @@ describe('Chain SOL', function() {
     });
   });
 
+  describe('#checkTx', function() {
+    // IChain declares checkTx(server, txp), but SolChain's takes only the proposal
+    const sol = ChainService.get('sol') as SolChain;
+    const MAX_RECIPIENTS = 12; // CWC's MAX_TRANSFERS
+    const MEMO_64 = 'm'.repeat(64);
+    let owners: string[];
+    let atas: string[];
+    let nonceAccount: string;
+
+    before(async function() {
+      owners = await Promise.all(Array.from({ length: MAX_RECIPIENTS }, async () => (await SolKit.generateKeyPairSigner()).address));
+      atas = await Promise.all(owners.map(owner => Utils.Sol.deriveAta({ owner, mint: USDC_MINT })));
+      nonceAccount = (await SolKit.generateKeyPairSigner()).address;
+    });
+
+    // An unsigned SPL proposal to every recipient, the first `creates` of which have their ATA created.
+    const splTxp = ({ creates, memo, nonce }: { creates: number; memo?: string; nonce?: boolean }) => ({
+      chain: 'sol',
+      from: SENDER,
+      fromAta: SENDER_ATA,
+      tokenAddress: USDC_MINT,
+      decimals: 6,
+      priorityFee: 1000,
+      computeUnits: 400000,
+      memo,
+      ...(nonce
+        ? { nonce: 'GtV1Hb3FvP3HURHAsj8mGwEqCumvP3pv3i6CVCzYNj3d', nonceAddress: nonceAccount }
+        : { blockHash: 'GtV1Hb3FvP3HURHAsj8mGwEqCumvP3pv3i6CVCzYNj3d', blockHeight: 531575 }),
+      outputs: atas.map((toAddress, i) => ({
+        toAddress,
+        amount: '10000',
+        ...(i < creates ? { createAta: { owner: owners[i], rentLamports: RENT } } : {})
+      })),
+      getCurrentSignatures: () => []
+    });
+
+    it('should pass the most Creates allowed with the most recipients, a compute unit limit and a 64-byte memo', function() {
+      should.not.exist(sol.checkTx(splTxp({ creates: Defaults.SOL_MAX_CREATE_ATA_PER_TX, memo: MEMO_64 })));
+    });
+
+    it('should reject a transaction over the size limit', function() {
+      // 12 recipients with 8 Creates: each Create adds about 42 bytes
+      sol.checkTx(splTxp({ creates: 8 })).should.equal(Errors.TX_MAX_SIZE_EXCEEDED);
+    });
+
+    it('should reject an oversized transaction within the createAta limit', function() {
+      // A durable nonce adds an AdvanceNonce instruction and two accounts
+      sol.checkTx(splTxp({ creates: Defaults.SOL_MAX_CREATE_ATA_PER_TX, memo: MEMO_64, nonce: true })).should.equal(Errors.TX_MAX_SIZE_EXCEEDED);
+    });
+
+    it('should reject an oversized transaction without createAta', function() {
+      sol.checkTx(splTxp({ creates: 0, memo: 'm'.repeat(400) })).should.equal(Errors.TX_MAX_SIZE_EXCEEDED);
+    });
+  });
+
   describe('#validateCreateAta', function() {
     const solWallet = { chain: 'sol', network: 'livenet' } as any;
     const createAta = (overrides = {}) => ({ owner: RECIPIENT, rentLamports: RENT, ...overrides });
@@ -404,6 +461,19 @@ describe('Chain SOL', function() {
     it('should reject creating the same ATA twice in one proposal', async function() {
       const output = { toAddress: RECIPIENT_ATA, amount: '1', createAta: createAta() };
       await expectReject(splOpts([output, { ...output }]), 'createAta can only create each associated token account once');
+    });
+
+    it('should limit the number of createAta outputs per proposal', async function() {
+      const max = Defaults.SOL_MAX_CREATE_ATA_PER_TX;
+      const outputs = await Promise.all(Array.from({ length: max + 1 }, async () => {
+        const owner = (await SolKit.generateKeyPairSigner()).address;
+        const toAddress = await Utils.Sol.deriveAta({ owner, mint: USDC_MINT });
+        return { toAddress, amount: '1', createAta: createAta({ owner }) };
+      }));
+      await validate(splOpts(outputs.slice(0, max)));
+      // Outputs without createAta don't count
+      await validate(splOpts([...outputs.slice(0, max), { toAddress: RECIPIENT_ATA, amount: '1' }]));
+      await expectReject(splOpts(outputs), `createAta is limited to ${max} outputs per proposal`);
     });
   });
 });
