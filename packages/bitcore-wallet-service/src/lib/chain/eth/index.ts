@@ -271,7 +271,7 @@ export class EthChain implements IChain {
       }
       if (fixedFee != null) {
         // This is used for sendmax
-        gasPrice = feePerKb = Number((fixedFee / (inGasLimit || defaultGasLimit)).toFixed());
+        gasPrice = feePerKb = Math.floor(fixedFee / (inGasLimit || defaultGasLimit));
       }
       fee += feePerKb * output.gasLimit;
     }
@@ -314,7 +314,7 @@ export class EthChain implements IChain {
     if (Number(txType) === 2 && Common.Utils.isNumber(opts.feePerKb)) {
       feePerKb = opts.feePerKb;
     }
-    return { feePerKb, gasPrice, gasLimit, maxGasFee, priorityGasFee, fee };
+    return { feePerKb, gasPrice, gasLimit, maxGasFee, priorityGasFee, fee: fixedFee ?? fee };
   }
 
   isPrePublishRawBound(txp: TxProposal) {

@@ -6646,6 +6646,27 @@ describe('Wallet service', function() {
       feeLevels.called.should.be.false;
     });
 
+    it('should keep the requested fee when the estimated gas limit is above 21000', async function() {
+      sinon.stub(server, 'estimateGas').resolves(23984);
+      await util.promisify(server.createAddress).call(server, {});
+      await helpers.stubUtxos(server, wallet, [0.001]);
+      const fee = 546604800000;
+      const txOpts = {
+        outputs: [{
+          toAddress: '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A',
+          amount: 1e15 - fee,
+        }],
+        fee,
+      };
+      const tx = await util.promisify(server.createTx).call(server, txOpts);
+      tx.outputs[0].gasLimit.should.equal(23984);
+      tx.fee.should.equal(fee);
+      tx.gasPrice.should.equal(22790393);
+      (tx.gasPrice * tx.outputs[0].gasLimit).should.be.at.most(fee);
+      const [raw] = tx.getRawTx();
+      CWC.ethers.Transaction.from(raw).gasPrice.should.equal(22790393n);
+    });
+
     it('should allow to create a TX with multiple outputs and set the correct fee', function(done) {
       helpers.stubFeeLevels({});
       server.createAddress({}, from => {
@@ -12114,8 +12135,8 @@ describe('Wallet service', function() {
             should.exist(err);
             err.should.be.instanceof(ClientError);
             err.code.should.equal('INSUFFICIENT_ETH_FEE');
-            err.message.should.equal('Your linked ETH wallet does not have enough ETH for fee. RequiredFee: 3999999999999990000');
-            err.messageData.should.deep.equal({ requiredFee: 3999999999999990000 });
+            err.message.should.equal('Your linked ETH wallet does not have enough ETH for fee. RequiredFee: 4000000000000000000');
+            err.messageData.should.deep.equal({ requiredFee: 4000000000000000000 });
             server.getBalance({ tokenAddress: txOpts.tokenAddress }, function(err, tokenBalance) {
               should.not.exist(err);
               tokenBalance.totalAmount.should.equal(2 * ts);
@@ -12190,8 +12211,8 @@ describe('Wallet service', function() {
             should.exist(err);
             err.should.be.instanceof(ClientError);
             err.code.should.equal('INSUFFICIENT_MATIC_FEE');
-            err.message.should.equal('Your linked POLYGON wallet does not have enough MATIC for fee. RequiredFee: 3999999999999990000');
-            err.messageData.should.deep.equal({ requiredFee: 3999999999999990000 });
+            err.message.should.equal('Your linked POLYGON wallet does not have enough MATIC for fee. RequiredFee: 4000000000000000000');
+            err.messageData.should.deep.equal({ requiredFee: 4000000000000000000 });
             server.getBalance({ tokenAddress: txOpts.tokenAddress }, function(err, tokenBalance) {
               should.not.exist(err);
               tokenBalance.totalAmount.should.equal(2 * ts);
