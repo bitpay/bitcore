@@ -18,13 +18,15 @@
  * --skip-bump skips steps 1-5 and goes straight to publishing (and pushing).
  */
 
-const { spawnSync } = require('node:child_process');
-const fs = require('node:fs');
-const path = require('node:path');
-const readline = require('node:readline/promises');
-const { parseArgs } = require('node:util');
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
-const ROOT = __dirname;
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 const HELP = `Usage: ./publish [options]

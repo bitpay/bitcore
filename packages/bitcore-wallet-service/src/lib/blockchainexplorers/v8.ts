@@ -659,19 +659,41 @@ export class V8 {
   }
 
   getTxidsInBlock(blockHash: string, cb) {
-    const url = this.baseUrl + '/tx/?blockHash=' + blockHash;
-    this.request
-      .get(url, {})
-      .then(ret => {
-        try {
-          ret = JSON.parse(ret);
-          const res = ret.map(x => x.txid);
-          return cb(null, res);
-        } catch {
-          return cb(new Error('Could not get height from block explorer'));
+    const url = this.baseUrl + '/tx/';
+    const limit = 10_000;
+
+    const getTxids = async () => {
+      const txids: string[] = [];
+      let since: string | undefined;
+
+      // Bitcore Node caps each response. Read every page so the confirmation monitor
+      // can match subscriptions against the whole block.
+      while (true) {
+        const page = await this.request.get(url, {
+          qs: { blockHash, limit, paging: 'txid', direction: 1, since },
+          json: true
+        });
+        if (!Array.isArray(page) || page.length > limit) {
+          throw new Error('Invalid block transaction page');
         }
-      })
-      .catch(cb);
+
+        // The last ID becomes the next cursor, so every ID must advance it.
+        for (const transaction of page) {
+          const txid = transaction?.txid;
+          if (typeof txid !== 'string' || !txid || (since !== undefined && txid <= since)) {
+            throw new Error('Invalid block transaction cursor');
+          }
+          txids.push(txid);
+          since = txid;
+        }
+
+        if (page.length < limit) {
+          return txids;
+        }
+      }
+    };
+
+    getTxids().then(txids => cb(null, txids), cb);
   }
 
   getReserve(cb) {

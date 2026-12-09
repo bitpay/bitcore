@@ -5,6 +5,8 @@ export const Defaults = {
 
   MAX_KEYS: 100,
 
+  MAX_TX_CONFIRMATION_SUBS_PER_REQUEST: 100,
+
   // Time after which a tx proposal can be erased by any copayer. in seconds
   DELETE_LOCKTIME: 600,
 
@@ -350,6 +352,12 @@ export const Defaults = {
 
       max: 10, // start blocking after 200 request
       message: 'Too many request'
+    },
+    transakOtp: {
+      windowMs: 10 * 60 * 1000,
+      delayMs: 0,
+      max: 10,
+      message: 'Too many Transak verification requests, please try again later'
     }
 
     // otherPosts: {

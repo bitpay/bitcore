@@ -7,6 +7,7 @@ import assert from 'assert';
 import sinon from 'sinon';
 import http from 'http';
 import request from 'request';
+import supertest from 'supertest';
 import * as CWC from '@bitpay-labs/crypto-wallet-core';
 import { ChainService } from '../../src/lib/chain/index';
 import config from '../../src/config';
@@ -3475,6 +3476,39 @@ describe('Wallet service', function() {
           }
         );
       }
+
+      it('should reject an access update until the wallet is complete', async function() {
+        const mutate = util.promisify(mutateWalletDoc);
+        const snapshot = util.promisify(snapshotState);
+        const addAccess = util.promisify(ws.addAccess).bind(ws);
+
+        // Keep a valid copayer record and vary only the stored completion status.
+        await mutate(doc => { doc.status = 'pending'; });
+        const before = await snapshot();
+
+        await assert.rejects(addAccess({ ...opts, signature: 'xx' }), { code: 'NOT_AUTHORIZED' });
+        await assert.rejects(addAccess(opts), { code: 'WALLET_NOT_COMPLETE' });
+        (await snapshot()).should.deep.equal(before);
+
+        await mutate(doc => { doc.status = 'complete'; });
+        await addAccess(opts);
+        const updatedWallet = await util.promisify(ws.storage.fetchWallet).call(ws.storage, wallet.id);
+        const updatedLookup = await ws.storage.fetchCopayerLookup(opts.copayerId);
+        updatedWallet.getCopayer(opts.copayerId).requestPubKeys[0].key.should.equal(opts.requestPubKey);
+        updatedLookup.requestPubKeys[0].key.should.equal(opts.requestPubKey);
+      });
+
+      it('should handle an unexpected key update error before persisting', function() {
+        sinon.stub(wallet, 'addCopayerRequestKey').throws(new Error('Unexpected model error'));
+        const store = sinon.spy(ws.storage, 'storeWalletAndUpdateCopayersLookup');
+        const completed = sinon.spy();
+
+        ws._addKeyToCopayer(wallet, wallet.copayers[0], opts, completed);
+
+        completed.calledOnce.should.equal(true);
+        completed.firstCall.args[0].message.should.equal('Internal server error');
+        store.called.should.equal(false);
+      });
 
       it('should return NOT_AUTHORIZED when the target copayer is missing from the wallet', function(done) {
         mutateWalletDoc(doc => {
@@ -11674,6 +11708,9 @@ describe('Wallet service', function() {
     this.timeout(5000);
     let server: WalletService;
     let wallet: Model.Wallet;
+    const txid = 'a'.repeat(64);
+    const evmTxid = '0x' + 'b'.repeat(64);
+    const otherTxid = 'c'.repeat(64);
 
     beforeEach(async function() {
       ({ server, wallet } = await helpers.createAndJoinWallet(2, 3));
@@ -11683,13 +11720,13 @@ describe('Wallet service', function() {
       helpers.getAuthServer(wallet.copayers[0].id).then(function(server) {
         should.exist(server);
         server.txConfirmationSubscribe({
-          txid: '123',
+          txid,
         }, async function(err) {
           should.not.exist(err);
-          const stream = server.storage.streamActiveTxConfirmationSubs(wallet.copayers[0].id, ['123']);
+          const stream = server.storage.streamActiveTxConfirmationSubs(wallet.copayers[0].id, [txid]);
           const txSub = (await stream.next());
           should.exist(txSub);
-          txSub.txid.should.equal('123');
+          txSub.txid.should.equal(txid);
           txSub.isActive.should.be.true;
           done();
         });
@@ -11700,16 +11737,16 @@ describe('Wallet service', function() {
       helpers.getAuthServer(wallet.copayers[0].id).then(function(server) {
         should.exist(server);
         server.txConfirmationSubscribe({
-          txid: '123',
+          txid,
         }, function(err) {
           server.txConfirmationSubscribe({
-            txid: '123',
+            txid,
           }, async function(err) {
             should.not.exist(err);
-            const stream = server.storage.streamActiveTxConfirmationSubs(wallet.copayers[0].id, ['123']);
+            const stream = server.storage.streamActiveTxConfirmationSubs(wallet.copayers[0].id, [txid]);
             let txSub = (await stream.next());
             should.exist(txSub);
-            txSub.txid.should.equal('123');
+            txSub.txid.should.equal(txid);
             txSub = (await stream.next());
             should.not.exist(txSub);
             done();
@@ -11718,32 +11755,124 @@ describe('Wallet service', function() {
       });
     });
 
+    it('acknowledges subscriptions without returning database results', async function() {
+      const app = new ExpressApp();
+      await util.promisify(app.start).call(app, {
+        storage: server.storage,
+        blockchainExplorer: helpers.getBlockchainExplorer(),
+        request: sinon.stub(),
+        disableLogs: true,
+        basePath: config.basePath
+      });
+
+      const client = supertest(app.app);
+      const copayerId = wallet.copayers[0].id;
+      const requestKey = TestData.copayers[0].privKey_1H_0;
+      const subscriptions = [
+        { path: '/v1/txconfirmations/', body: { txid } },
+        { path: '/v2/pushnotifications/subscriptions/', body: { externalUserId: 'test-notification-device' } }
+      ];
+
+      for (const { path, body } of subscriptions) {
+        const signature = helpers.signMessage(`post|${path}|${JSON.stringify(body)}`, requestKey);
+        await client.post(config.basePath + path)
+          .set('x-identity', copayerId)
+          .set('x-signature', signature)
+          .send(body)
+          .expect(200, { ok: true });
+      }
+    });
+
+    it('persists each unique subscription in a batch at the request limit', async function() {
+      const copayerId = wallet.copayers[0].id;
+      const server = await helpers.getAuthServer(copayerId);
+      await util.promisify(server.txConfirmationSubscribe).call(server, {
+        txid: [txid, evmTxid, ...Array(98).fill(txid)],
+        amount: 123
+      });
+
+      const subs = await server.storage.streamActiveTxConfirmationSubs(copayerId, [txid, evmTxid]).toArray();
+      subs.map(sub => sub.txid).should.have.members([txid, evmTxid]);
+      for (const sub of subs) {
+        sub.walletId.should.equal(wallet.id);
+        sub.copayerId.should.equal(copayerId);
+        sub.amount.should.equal(123);
+        sub.isCreator.should.equal(true);
+      }
+    });
+
+    it('completes a batch exactly once after all writes finish', function() {
+      const store = sinon.stub(server.storage, 'storeTxConfirmationSub');
+      const completed = sinon.spy();
+
+      server.txConfirmationSubscribe({ txid: [txid, evmTxid] }, completed);
+      store.firstCall.args[1](null);
+      completed.called.should.equal(false);
+      store.secondCall.args[1](null);
+      completed.calledOnce.should.equal(true);
+      should.not.exist(completed.firstCall.args[0]);
+    });
+
+    it('rejects invalid batches before any subscription is written', async function() {
+      const copayerId = wallet.copayers[0].id;
+      const server = await helpers.getAuthServer(copayerId);
+      for (const input of [[], [txid, null], [txid, 'g'.repeat(64)], [txid, 'a'.repeat(63)], Array(101).fill(txid)]) {
+        const err = await new Promise<ClientError>(resolve => server.txConfirmationSubscribe({ txid: input }, resolve));
+        err.should.be.instanceOf(ClientError);
+        err.code.should.equal('BADREQUEST');
+      }
+
+      (await server.storage.db.collection('tx_confirmation_subs').countDocuments({ copayerId })).should.equal(0);
+    });
+
+    for (const failureIndex of [0, 1]) {
+      it(`can retry a batch after storage fails on write ${failureIndex + 1}`, async function() {
+        const copayerId = wallet.copayers[0].id;
+        const server = await helpers.getAuthServer(copayerId);
+        const txids = [txid, evmTxid, otherTxid];
+        const failure = new Error('Storage unavailable');
+        const store = sinon.stub(server.storage, 'storeTxConfirmationSub').callThrough();
+        store.onCall(failureIndex).yields(failure);
+
+        const err = await new Promise<Error>(resolve => server.txConfirmationSubscribe({ txid: txids }, resolve));
+        err.should.equal(failure);
+        store.callCount.should.equal(failureIndex + 1);
+        const storedBeforeRetry = await server.storage.streamActiveTxConfirmationSubs(copayerId, txids).toArray();
+        storedBeforeRetry.map(sub => sub.txid).should.deep.equal(txids.slice(0, failureIndex));
+
+        store.restore();
+        await util.promisify(server.txConfirmationSubscribe).call(server, { txid: txids });
+        const storedAfterRetry = await server.storage.streamActiveTxConfirmationSubs(copayerId, txids).toArray();
+        storedAfterRetry.map(sub => sub.txid).should.have.members(txids);
+      });
+    }
+
     it('should unsubscribe copayer to the specified tx', async function() {
       const server = await helpers.getAuthServer(wallet.copayers[0].id);
       should.exist(server);
       await util.promisify(server.txConfirmationSubscribe).call(server, {
-        txid: '123',
+        txid,
       });
       await util.promisify(server.txConfirmationSubscribe).call(server, {
-        txid: '456',
+        txid: otherTxid,
       });
       await util.promisify(server.txConfirmationUnsubscribe).call(server, {
-        txid: '123',
+        txid,
       });
 
-      let stream = server.storage.streamActiveTxConfirmationSubs(wallet.copayers[0].id, ['456']);
+      let stream = server.storage.streamActiveTxConfirmationSubs(wallet.copayers[0].id, [otherTxid]);
       let txSub = (await stream.next());
       should.exist(txSub);
-      txSub.txid.should.equal('456');
+      txSub.txid.should.equal(otherTxid);
       const copayer1Server = await helpers.getAuthServer(wallet.copayers[1].id);
       await util.promisify(copayer1Server.txConfirmationUnsubscribe).call(copayer1Server, {
-        txid: '456'
+        txid: otherTxid
       });
 
-      stream = server.storage.streamActiveTxConfirmationSubs(wallet.copayers[0].id, ['456']);
+      stream = server.storage.streamActiveTxConfirmationSubs(wallet.copayers[0].id, [otherTxid]);
       txSub = (await stream.next());
       should.exist(txSub);
-      txSub.txid.should.equal('456');
+      txSub.txid.should.equal(otherTxid);
     });
   });
 
