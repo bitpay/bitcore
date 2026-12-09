@@ -5,7 +5,7 @@ import bs58 from 'bs58';
 import { SOL_ERROR_MESSAGES } from './error_messages';
 import { SolanaHttpFetch, createSolanaHttpTransport } from './http-transport';
 import { LoadedAddresses, addressesByLookupTableAddress } from './lookup-tables';
-import { Instructions, parseInstructions, parseJsonParsedInstructions } from './transaction-parser';
+import { InnerInstructions, Instructions, parseInstructions, parseJsonParsedInstructions } from './transaction-parser';
 
 // crypto-wallet-core's Kit (2.1) and the Kit that @solana-program/* are typed against (2.3) brand addresses and
 // signers differently, so a signer or address from one is a type error in the other. The program builders are
@@ -121,7 +121,7 @@ export interface SolTransaction extends Omit<SolDecodedTransaction, 'lookupTable
   blockTime: number;
   slot: number;
   /** Only when requested; inner instructions carry the index of the top-level instruction they ran under */
-  innerInstructions?: Instructions;
+  innerInstructions?: InnerInstructions;
   /** The raw transaction meta from the node */
   meta: any;
 }
@@ -696,8 +696,8 @@ export class SolRpc {
     };
   }
 
-  #parseInnerInstructions(jsonParsedInnerInstructions: any): Instructions {
-    const parsedInnerInstructions: Instructions = {};
+  #parseInnerInstructions(jsonParsedInnerInstructions: any): InnerInstructions {
+    const parsedInnerInstructions: InnerInstructions = {};
     if (!Array.isArray(jsonParsedInnerInstructions) || jsonParsedInnerInstructions.length === 0) {
       return parsedInnerInstructions;
     }

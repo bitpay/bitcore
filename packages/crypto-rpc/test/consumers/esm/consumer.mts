@@ -6,7 +6,7 @@ import { parseInstructions } from '@bitpay-labs/crypto-rpc/lib/sol/transaction-p
 import { XrpRpc } from '@bitpay-labs/crypto-rpc/lib/xrp/XrpRpc';
 import type { CryptoRpcConfig } from '@bitpay-labs/crypto-rpc';
 import type { EthRpc } from '@bitpay-labs/crypto-rpc/lib/eth/EthRpc.js';
-import type { SolRpc } from '@bitpay-labs/crypto-rpc/lib/sol/SolRpc';
+import type { SolRpc, SolTransaction } from '@bitpay-labs/crypto-rpc/lib/sol/SolRpc';
 
 const config: CryptoRpcConfig = { chain: 'BTC', host: '127.0.0.1', protocol: 'http', port: 8332 };
 const rpc = new CryptoRpc(config);
@@ -21,4 +21,11 @@ let eth: EthRpc | undefined;
 
 const viaIndex: typeof CryptoRpc = CryptoRpcViaIndex;
 
-void [chain, notANumber, message, grouped, xrp, sol, eth, utils.toBI, viaIndex];
+declare const solTx: SolTransaction;
+const topLevelIndex: number | undefined = solTx.innerInstructions?.transferToken?.[0]?.topLevelInstructionIndex;
+// @ts-expect-error inner instructions are optional, so the index may be undefined
+const indexAlwaysSet: number = solTx.innerInstructions?.transferToken?.[0]?.topLevelInstructionIndex;
+// @ts-expect-error a group can be missing, unparsed ones included, so it needs its own check
+const unparsedCount: number | undefined = solTx.innerInstructions?.unparsedTokenProgramInstruction_99.length;
+
+void [chain, notANumber, message, grouped, xrp, sol, eth, utils.toBI, viaIndex, topLevelIndex, indexAlwaysSet, unparsedCount];

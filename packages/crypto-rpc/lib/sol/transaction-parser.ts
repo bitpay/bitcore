@@ -93,7 +93,7 @@ export interface RecoverNestedAssociatedTokenInstruction {
 
 /**
  * Instructions grouped by kind. May also include additional unknown instructions, keyed
- * `unparsed<Program>Instruction_<discriminator>`. Inner instructions carry a `topLevelInstructionIndex` as well.
+ * `unparsed<Program>Instruction_<discriminator>`. Inner instructions use {@link InnerInstructions}.
  */
 export interface Instructions {
   transferSol?: TransferSolInstruction[];
@@ -110,6 +110,17 @@ export interface Instructions {
   unknownInstruction?: any[];
   [key: string]: any[] | undefined;
 }
+
+/**
+ * An inner instruction with the index of the top-level instruction it ran under. A value that is not
+ * an object, such as a jsonParsed memo string, is wrapped as `{ value }`.
+ */
+export type InnerInstruction<T> = (T extends object ? T : { value: T }) & { topLevelInstructionIndex: number };
+
+/** Inner instructions grouped by kind, like {@link Instructions} */
+export type InnerInstructions = {
+  [K in keyof Instructions]: InnerInstruction<NonNullable<Instructions[K]>[number]>[] | undefined;
+};
 
 /** One instruction after parsing: the group it belongs under and what goes in that group */
 export interface ParsedInstruction {
