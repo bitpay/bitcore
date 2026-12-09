@@ -1,8 +1,8 @@
-FROM node:24.22.3-bookworm
+FROM node:26.13.1-trixie
 
 # Pin npm to the exact version recorded in root package.json's
 # packageManager field, the same way CI's use_node step does.
-RUN npm install -g npm@11.19.1
+RUN npm install -g npm@11.20.0
 
 RUN set -x && node -v && npm -v
 

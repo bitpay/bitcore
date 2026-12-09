@@ -3,19 +3,19 @@
   "version": "11.11.9",
   "private": true,
   "engines": {
-    "node": ">=24.22.3 <25"
+    "node": ">=24.22.3 <27"
   },
   "type": "module",
-  "packageManager": "npm@11.19.1",
+  "packageManager": "npm@11.20.0",
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": ">=24.22.3 <25",
+      "version": ">=24.22.3 <27",
       "onFail": "error"
     },
     "packageManager": {
       "name": "npm",
-      "version": "11.19.1",
+      "version": "11.20.0",
       "onFail": "error"
     }
   },
@@ -54,6 +54,7 @@
     "fix:errors": "eslint --fix --quiet .",
     "fix:all": "eslint --fix .",
     "fix": "npm run fix:errors",
+    "prepare": "husky",
     "precommit": "eslint --pass-on-no-patterns --no-warn-ignored $(git diff --name-only --cached --diff-filter=AM)",
     "test:bitcore-build": "npm run test -w @bitpay-labs/bitcore-build --",
     "test:bitcore-cli": "npm run test -w @bitpay-labs/bitcore-cli --",
@@ -89,7 +90,7 @@
     "eslint": "^9.37.0",
     "eslint-plugin-import": "2.32.0",
     "globals": "^16.4.0",
-    "husky": "^2.4.0",
+    "husky": "^9.1.7",
     "lint-staged": "^9.5.0",
     "mocha": "11.7.5",
     "monocart-coverage-reports": "^2.13.0",
@@ -99,11 +100,6 @@
   },
   "dependencies": {
     "typescript": "5.9.3"
-  },
-  "husky": {
-    "hooks": {
-      "pre-commit": "npm run precommit"
-    }
   },
   "allowScripts": {
     "es5-ext": false,

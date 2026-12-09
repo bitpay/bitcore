@@ -12,13 +12,13 @@ describe('FileStorage', function() {
 
   before(function() {
     if (fs.existsSync(TEMP_DIR)) {
-      fs.rmdirSync(TEMP_DIR, { recursive: true });
+      fs.rmSync(TEMP_DIR, { recursive: true });
     }
   });
 
   afterEach(function() {
     if (fs.existsSync(TEMP_DIR)) {
-      fs.rmdirSync(TEMP_DIR, { recursive: true });
+      fs.rmSync(TEMP_DIR, { recursive: true });
     }
   });
 

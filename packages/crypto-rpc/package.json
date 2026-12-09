@@ -14,14 +14,14 @@
   "scripts": {
     "docker:test": "npm run hardhat:compile && npm run hardhat:deploy && npm run hardhat:test && mcr mocha test",
     "docker:test:build": "docker compose build",
-    "docker:test:down": "docker compose down",
+    "docker:test:down": "docker compose down -v",
     "hardhat:compile": "cd blockchain/EVM/ && npx hardhat compile",
     "hardhat:deploy": "cd blockchain/EVM/ && npx hardhat --network geth run ./scripts/waitForTxIndex.js && export HARDHAT_IGNITION_CONFIRM_DEPLOYMENT=false && export HARDHAT_IGNITION_CONFIRM_RESET=false && npx hardhat --network geth ignition deploy ./ignition/modules/all.js --reset",
     "hardhat:clean": "rm -rf blockchain/EVM/artifacts blockchain/EVM/cache",
     "hardhat:test": "npm run hardhat:clean && cd blockchain/EVM/ && npx hardhat test",
     "lint": "eslint .",
-    "test": "docker compose down && docker compose build && docker compose run test_runner",
-    "test:local": "npm run docker:test:down && npm run docker:test:build && docker compose run test_runner"
+    "test": "docker compose down && docker compose build && docker compose run --rm test_runner",
+    "test:local": "npm run docker:test:down && npm run docker:test:build && docker compose run --rm test_runner"
   },
   "author": "Micah Riggan",
   "license": "MIT",
@@ -35,7 +35,7 @@
     "bs58": "^5.0.0",
     "commander": "2.8.1",
     "dogecoind-rpc": "0.8.1",
-    "lightning": "10.0.1",
+    "lightning": "14.1.0",
     "node-fetch": "2.7.0",
     "promptly": "0.2.0"
   },

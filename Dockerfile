@@ -1,21 +1,19 @@
-FROM node:24.22.3-bookworm
+FROM node:26.13.1-trixie
 
 # Install Chrome
 
-RUN echo 'deb http://dl.google.com/linux/chrome/deb/ stable main' > /etc/apt/sources.list.d/chrome.list
-
-RUN wget -q -O - https://dl-ssl.google.com/linux/linux_signing_key.pub | apt-key add -
-
 RUN set -x \
+    && wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
+    && echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main' > /etc/apt/sources.list.d/google-chrome.list \
     && apt-get update \
-    && apt-get install -y \
-        google-chrome-stable
+    && apt-get install -y --no-install-recommends google-chrome-stable \
+    && rm -rf /var/lib/apt/lists/*
 
-ENV CHROME_BIN /usr/bin/google-chrome
+ENV CHROME_BIN=/usr/bin/google-chrome
 
 # Pin npm to the exact version recorded in package.json's packageManager
 # field, the same way CI's use_node step does.
-RUN npm install -g npm@11.19.1
+RUN npm install -g npm@11.20.0
 
 # Log versions
 
