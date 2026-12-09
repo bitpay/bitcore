@@ -76,6 +76,14 @@
     "node-fetch": "2.7.0",
     "promptly": "0.2.0"
   },
+  "peerDependencies": {
+    "typescript": ">=5.3.3"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@nomicfoundation/hardhat-ethers": "^3.0.8",
     "@nomicfoundation/hardhat-ignition-ethers": "^0.15.9",
