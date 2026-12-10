@@ -274,15 +274,20 @@ const Config = (): any => {
     suspendedChains: [],
     staticRoot: '/tmp/static',
     // banxa : {
+    //   webhooksEnabled: false,
     //   sandbox: {
     //     api: 'https://bitpay.banxa-sandbox.com/api',
     //     apiKey: 'banxa_sandbox_api_key_here',
     //     secretKey: 'banxa_sandbox_secret_key_here',
+    //     webhookSecretKey: 'banxa_sandbox_webhook_secret_key_here',
+    //     webhookPath: '/bws/api/v1/service/banxa/webhook',
     //   },
     //   production: {
     //     api: 'https://bitpay.banxa-sandbox.com/api',
     //     apiKey: 'banxa_production_api_key_here',
     //     secretKey: 'banxa_production_secret_key_here',
+    //     webhookSecretKey: 'banxa_production_webhook_secret_key_here',
+    //     webhookPath: '/bws/api/v1/service/banxa/webhook',
     //   },
     //   sandboxWeb: {
     //     api: 'https://bitpay.banxa-sandbox.com/api',
@@ -296,6 +301,7 @@ const Config = (): any => {
     //   },
     // },
     // moonpay: {
+    //   webhooksEnabled: false,
     //   sandbox: {
     //     apiKey: 'moonpay_sandbox_api_key_here',
     //     api: 'https://api.moonpay.dev',
@@ -330,6 +336,7 @@ const Config = (): any => {
     //   }
     // },
     // ramp: {
+    //   webhooksEnabled: false,
     //   webhookCallbackBaseUrl: 'https://bws.bitpay.com/bws/api',
     //   sandbox: {
     //     apiKey: 'ramp_sandbox_api_key_here',
@@ -359,15 +366,18 @@ const Config = (): any => {
     //   }
     // },
     // sardine: {
+    //   webhooksEnabled: false,
     //   sandbox: {
     //     api: 'https://api.sandbox.sardine.ai',
     //     secretKey: 'sardine_sandbox_secret_key_here',
     //     clientId: 'sardine_sandbox_client_id_here',
+    //     webhookSecret: 'sardine_sandbox_webhook_secret_here',
     //   },
     //   production: {
     //     api: 'https://api.sardine.ai/v1',
     //     secretKey: 'sardine_production_secret_key_here',
     //     clientId: 'sardine_production_client_id_here',
+    //     webhookSecret: 'sardine_production_webhook_secret_here',
     //   },
     //   sandboxWeb: {
     //     api: 'https://api.sandbox.sardine.ai',
@@ -381,6 +391,7 @@ const Config = (): any => {
     //   }
     // },
     // simplex: {
+    //   webhooksEnabled: false,
     //   sandbox: {
     //     apiKey: 'simplex_sandbox_api_key_here',
     //     api: 'https://sandbox.test-simplexcc.com',
@@ -450,6 +461,7 @@ const Config = (): any => {
     //   },
     // },
     // transak: {
+    //   webhooksEnabled: false,
     //   sandbox: {
     //     api: 'https://api-stg.transak.com',
     //     widgetApi: 'https://global-stg.transak.com',
