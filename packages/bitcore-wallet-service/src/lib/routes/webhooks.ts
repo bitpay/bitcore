@@ -1,4 +1,5 @@
 import express from 'express';
+import config from '../../config';
 import { brazeService } from '../braze';
 import { logger } from '../logger';
 import { OnrampWebhookEvent } from '../model/onrampWebhookEvent';
@@ -107,87 +108,22 @@ export function registerWebhookRoutes(router: express.Router, context: RouteCont
   const { getServer } = context;
 
   /**
-   * POST /v1/service/simplex/webhook
-   * Simplex payment event webhook. Secured with RS256 JWT in X-Signature-SHA256.
+   * POST /v1/service/:service/webhook
+   * On/off-ramp partner event (banxa, moonpay, ramp, sardine, simplex, transak).
+   * Answered with a 404 unless config.<partner>.webhooksEnabled is set; the
+   * partner service's handleWebhook verifies the signature.
    */
-  router.post('/v1/service/simplex/webhook', (req, res) => {
+  router.post('/v1/service/:service/webhook', (req, res) => {
+    const partner = req.params.service;
+    if (!config[partner]?.webhooksEnabled) {
+      return res.status(404).send();
+    }
     const server = getServer(req, res);
     if (!server) return;
     return handleWebhook(
-      req, res, 'simplex',
-      () => server.externalServices.simplex.simplexHandleWebhook(req),
+      req, res, partner,
+      () => server.externalServices[partner].handleWebhook(req),
       event => server.storage.storeOnrampWebhookEvent({ event })
-    ).catch(err => logger.error('[webhook:simplex] Unhandled error: %o', err));
-  });
-
-  /**
-   * POST /v1/service/moonpay/webhook
-   * MoonPay buy/sell transaction event. Secured with HMAC-SHA256 in moonpay-signature-v2.
-   */
-  router.post('/v1/service/moonpay/webhook', (req, res) => {
-    const server = getServer(req, res);
-    if (!server) return;
-    return handleWebhook(
-      req, res, 'moonpay',
-      () => server.externalServices.moonpay.moonpayHandleWebhook(req),
-      event => server.storage.storeOnrampWebhookEvent({ event })
-    ).catch(err => logger.error('[webhook:moonpay] Unhandled error: %o', err));
-  });
-
-  /**
-   * POST /v1/service/ramp/webhook
-   * Ramp buy (purchase) event. Configured via webhookStatusUrl in the Ramp widget.
-   */
-  router.post('/v1/service/ramp/webhook', (req, res) => {
-    const server = getServer(req, res);
-    if (!server) return;
-    return handleWebhook(
-      req, res, 'ramp',
-      () => server.externalServices.ramp.rampHandleWebhook(req),
-      event => server.storage.storeOnrampWebhookEvent({ event })
-    ).catch(err => logger.error('[webhook:ramp] Unhandled error: %o', err));
-  });
-
-  /**
-   * POST /v1/service/transak/webhook
-   * Transak order event. Payload data field is a HS256 JWT signed with the
-   * Partner Access Token (rotates, cached per env in TransakService).
-   */
-  router.post('/v1/service/transak/webhook', (req, res) => {
-    const server = getServer(req, res);
-    if (!server) return;
-    return handleWebhook(
-      req, res, 'transak',
-      () => server.externalServices.transak.transakHandleWebhook(req),
-      event => server.storage.storeOnrampWebhookEvent({ event })
-    ).catch(err => logger.error('[webhook:transak] Unhandled error: %o', err));
-  });
-
-  /**
-   * POST /v1/service/banxa/webhook
-   * Banxa order status event. Secured with HMAC-SHA256 in Authorization header.
-   */
-  router.post('/v1/service/banxa/webhook', (req, res) => {
-    const server = getServer(req, res);
-    if (!server) return;
-    return handleWebhook(
-      req, res, 'banxa',
-      () => server.externalServices.banxa.banxaHandleWebhook(req),
-      event => server.storage.storeOnrampWebhookEvent({ event })
-    ).catch(err => logger.error('[webhook:banxa] Unhandled error: %o', err));
-  });
-
-  /**
-   * POST /v1/service/sardine/webhook
-   * Sardine order event.
-   */
-  router.post('/v1/service/sardine/webhook', (req, res) => {
-    const server = getServer(req, res);
-    if (!server) return;
-    return handleWebhook(
-      req, res, 'sardine',
-      () => server.externalServices.sardine.sardineHandleWebhook(req),
-      event => server.storage.storeOnrampWebhookEvent({ event })
-    ).catch(err => logger.error('[webhook:sardine] Unhandled error: %o', err));
+    ).catch(err => logger.error(`[webhook:${partner}] Unhandled error: %o`, err));
   });
 }

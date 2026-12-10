@@ -646,7 +646,7 @@ describe('Simplex integration', () => {
     });
   });
 
-  describe('#simplexHandleWebhook', () => {
+  describe('#handleWebhook', () => {
     let body;
 
     beforeEach(() => {
@@ -668,7 +668,7 @@ describe('Simplex integration', () => {
     it('should verify and parse a valid webhook payload', () => {
       const exp = Math.floor(Date.now() / 1000) + 300;
       req.headers['x-signature-sha256'] = buildSimplexJwt(simplexPrivateKey, exp);
-      const { event } = server.externalServices.simplex.simplexHandleWebhook(req);
+      const { event } = server.externalServices.simplex.handleWebhook(req);
       event.partner.should.equal('simplex');
       event.externalId.should.equal('payment1');
       event.status.should.equal('wallet_status_changed');
@@ -684,7 +684,7 @@ describe('Simplex integration', () => {
       const exp = Math.floor(Date.now() / 1000) - 60;
       req.headers['x-signature-sha256'] = buildSimplexJwt(simplexPrivateKey, exp);
       try {
-        server.externalServices.simplex.simplexHandleWebhook(req);
+        server.externalServices.simplex.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Simplex webhook signature verification failed');
@@ -700,7 +700,7 @@ describe('Simplex integration', () => {
       const exp = Math.floor(Date.now() / 1000) + 300;
       req.headers['x-signature-sha256'] = buildSimplexJwt(otherKey, exp);
       try {
-        server.externalServices.simplex.simplexHandleWebhook(req);
+        server.externalServices.simplex.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Simplex webhook signature verification failed');
@@ -709,7 +709,7 @@ describe('Simplex integration', () => {
 
     it('should throw if the signature header is missing while a public key is configured', () => {
       try {
-        server.externalServices.simplex.simplexHandleWebhook(req);
+        server.externalServices.simplex.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Simplex webhook missing X-Signature-SHA256 header');
@@ -719,7 +719,7 @@ describe('Simplex integration', () => {
     it('should throw if the JWT has no exp', () => {
       req.headers['x-signature-sha256'] = buildSimplexJwt(simplexPrivateKey);
       try {
-        server.externalServices.simplex.simplexHandleWebhook(req);
+        server.externalServices.simplex.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Simplex webhook signature verification failed');
@@ -731,7 +731,7 @@ describe('Simplex integration', () => {
       delete config.simplex.sandbox?.publicKeyWebhook;
       req.headers['x-signature-sha256'] = buildSimplexJwt(simplexPrivateKey, Math.floor(Date.now() / 1000) + 300);
       try {
-        server.externalServices.simplex.simplexHandleWebhook(req);
+        server.externalServices.simplex.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Simplex webhook public key not configured');
@@ -741,7 +741,7 @@ describe('Simplex integration', () => {
     it('should return error if simplex is commented in config', () => {
       config.simplex = undefined;
       try {
-        server.externalServices.simplex.simplexHandleWebhook(req);
+        server.externalServices.simplex.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Simplex missing credentials');

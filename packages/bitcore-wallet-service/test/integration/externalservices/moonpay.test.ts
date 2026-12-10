@@ -1007,7 +1007,7 @@ describe('Moonpay integration', () => {
     });
   });
 
-  describe('#moonpayHandleWebhook', () => {
+  describe('#handleWebhook', () => {
     const webhookSecret = 'moonpayWebhookSecret1';
     let body;
 
@@ -1046,7 +1046,7 @@ describe('Moonpay integration', () => {
     it('should verify and parse a valid webhook payload', () => {
       const ts = Date.now();
       req.headers['moonpay-signature-v2'] = moonpaySignatureHeader(webhookSecret, ts, JSON.stringify(body));
-      const { event } = server.externalServices.moonpay.moonpayHandleWebhook(req);
+      const { event } = server.externalServices.moonpay.handleWebhook(req);
       event.partner.should.equal('moonpay');
       event.externalId.should.equal('tx1');
       event.status.should.equal('completed');
@@ -1069,7 +1069,7 @@ describe('Moonpay integration', () => {
       config.moonpay.production.webhookSecretKeyEmbedded = embeddedSecret;
       const ts = Date.now();
       req.headers['moonpay-signature-v2'] = moonpaySignatureHeader(embeddedSecret, ts, JSON.stringify(body));
-      const { event } = server.externalServices.moonpay.moonpayHandleWebhook(req);
+      const { event } = server.externalServices.moonpay.handleWebhook(req);
       event.isEmbedded.should.equal(true);
     });
 
@@ -1077,7 +1077,7 @@ describe('Moonpay integration', () => {
       const ts = Date.now();
       req.headers['moonpay-signature-v2'] = moonpaySignatureHeader('wrongSecret', ts, JSON.stringify(body));
       try {
-        server.externalServices.moonpay.moonpayHandleWebhook(req);
+        server.externalServices.moonpay.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('MoonPay webhook signature verification failed');
@@ -1086,7 +1086,7 @@ describe('Moonpay integration', () => {
 
     it('should throw if the signature header is missing while a secret is configured', () => {
       try {
-        server.externalServices.moonpay.moonpayHandleWebhook(req);
+        server.externalServices.moonpay.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('MoonPay webhook missing Moonpay-Signature-V2 header');
@@ -1098,7 +1098,7 @@ describe('Moonpay integration', () => {
       delete config.moonpay.production.webhookSecretKeyEmbedded;
       signRequest();
       try {
-        server.externalServices.moonpay.moonpayHandleWebhook(req);
+        server.externalServices.moonpay.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('MoonPay webhook secret not configured');
@@ -1109,7 +1109,7 @@ describe('Moonpay integration', () => {
       delete req.body.type;
       signRequest();
       try {
-        server.externalServices.moonpay.moonpayHandleWebhook(req);
+        server.externalServices.moonpay.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('MoonPay webhook missing event type');
@@ -1120,7 +1120,7 @@ describe('Moonpay integration', () => {
       delete req.body.data.id;
       signRequest();
       try {
-        server.externalServices.moonpay.moonpayHandleWebhook(req);
+        server.externalServices.moonpay.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('MoonPay webhook missing transaction id');
@@ -1131,7 +1131,7 @@ describe('Moonpay integration', () => {
       req.body.data.updatedAt = 'not-a-date';
       signRequest();
       try {
-        server.externalServices.moonpay.moonpayHandleWebhook(req);
+        server.externalServices.moonpay.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('MoonPay webhook missing valid updatedAt');
@@ -1141,7 +1141,7 @@ describe('Moonpay integration', () => {
     it('should return error if moonpay is commented in config', () => {
       config.moonpay = undefined;
       try {
-        server.externalServices.moonpay.moonpayHandleWebhook(req);
+        server.externalServices.moonpay.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('MoonPay missing credentials');

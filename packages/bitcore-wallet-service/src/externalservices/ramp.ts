@@ -340,7 +340,7 @@ export class RampService {
    * Buy payload:  { type: 'CREATED'|'RELEASED'|'RETURNED', purchase: RampPurchase }
    * Sell payload: { type: 'CREATED'|'RELEASED'|'EXPIRED', mode: 'OFFRAMP', payload: RampSale }
    */
-  rampHandleWebhook(req): { event: OnrampWebhookEvent } {
+  handleWebhook(req): { event: OnrampWebhookEvent } {
     if (!config.ramp) throw new Error('Ramp missing credentials');
 
     const publicKeys: { key: string; env: string }[] = [

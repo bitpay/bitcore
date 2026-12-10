@@ -287,7 +287,7 @@ export class SardineService {
    * Payload contains order status updates (draft, expired, declined, processing,
    * processed, complete).
    */
-  sardineHandleWebhook(req): { event: OnrampWebhookEvent } {
+  handleWebhook(req): { event: OnrampWebhookEvent } {
     if (!config.sardine) throw new Error('Sardine missing credentials');
 
     const webhookSecrets: { key: string; env: string }[] = [

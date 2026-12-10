@@ -441,7 +441,7 @@ describe('Sardine integration', () => {
     });
   });
 
-  describe('#sardineHandleWebhook', () => {
+  describe('#handleWebhook', () => {
     const webhookSecret = 'sardineWebhookSecret1';
     let body;
 
@@ -466,7 +466,7 @@ describe('Sardine integration', () => {
       const rawBody = JSON.stringify(body);
       const sig = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
       req.headers['x-sardine-signature'] = sig;
-      const { event } = server.externalServices.sardine.sardineHandleWebhook(req);
+      const { event } = server.externalServices.sardine.handleWebhook(req);
       event.partner.should.equal('sardine');
       event.externalId.should.equal('order1');
       event.status.should.equal('Processed');
@@ -489,7 +489,7 @@ describe('Sardine integration', () => {
         externalUserId: 'user2'
       };
       req.headers['x-sardine-signature'] = crypto.createHmac('sha256', webhookSecret).update(JSON.stringify(req.body)).digest('hex');
-      const { event } = server.externalServices.sardine.sardineHandleWebhook(req);
+      const { event } = server.externalServices.sardine.handleWebhook(req);
       event.externalId.should.equal('order2');
       event.eventName.should.equal('complete');
       event.fiatCurrency.should.equal('EUR');
@@ -502,7 +502,7 @@ describe('Sardine integration', () => {
       const sig = crypto.createHmac('sha256', 'wrongSecret').update(rawBody).digest('hex');
       req.headers['x-sardine-signature'] = sig;
       try {
-        server.externalServices.sardine.sardineHandleWebhook(req);
+        server.externalServices.sardine.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Sardine webhook signature verification failed');
@@ -511,7 +511,7 @@ describe('Sardine integration', () => {
 
     it('should throw if the signature header is missing', () => {
       try {
-        server.externalServices.sardine.sardineHandleWebhook(req);
+        server.externalServices.sardine.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Sardine webhook missing X-Sardine-Signature header');
@@ -522,7 +522,7 @@ describe('Sardine integration', () => {
       delete config.sardine.production.webhookSecret;
       req.headers['x-sardine-signature'] = 'some-signature';
       try {
-        server.externalServices.sardine.sardineHandleWebhook(req);
+        server.externalServices.sardine.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Sardine webhook secret not configured');
@@ -532,7 +532,7 @@ describe('Sardine integration', () => {
     it('should return error if sardine is commented in config', () => {
       config.sardine = undefined;
       try {
-        server.externalServices.sardine.sardineHandleWebhook(req);
+        server.externalServices.sardine.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Sardine missing credentials');

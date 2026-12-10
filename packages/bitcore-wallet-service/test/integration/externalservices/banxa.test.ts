@@ -462,7 +462,7 @@ describe('Banxa integration', () => {
     });
   });
 
-  describe('#banxaHandleWebhook', () => {
+  describe('#handleWebhook', () => {
     let body;
     const webhookPath = '/bws/api/v1/service/banxa/webhook';
 
@@ -492,7 +492,7 @@ describe('Banxa integration', () => {
     it('should verify and parse a valid webhook payload', () => {
       const nonce = Date.now().toString();
       req.headers['authorization'] = banxaAuthHeader('secretKey2', 'apiKey2', nonce, JSON.stringify(body));
-      const { event } = server.externalServices.banxa.banxaHandleWebhook(req);
+      const { event } = server.externalServices.banxa.handleWebhook(req);
       event.partner.should.equal('banxa');
       event.externalId.should.equal('order1');
       event.status.should.equal('complete');
@@ -513,7 +513,7 @@ describe('Banxa integration', () => {
       body.metadata = 'user2';
       const nonce = Date.now().toString();
       req.headers['authorization'] = banxaAuthHeader('secretKey2', 'apiKey2', nonce, JSON.stringify(body));
-      const { event } = server.externalServices.banxa.banxaHandleWebhook(req);
+      const { event } = server.externalServices.banxa.handleWebhook(req);
       event.userId.should.equal('user2');
     });
 
@@ -521,14 +521,14 @@ describe('Banxa integration', () => {
       config.banxa.production.webhookSecretKey = 'distinctWebhookSecret';
       const nonce = Date.now().toString();
       req.headers['authorization'] = banxaAuthHeader('distinctWebhookSecret', 'apiKey2', nonce, JSON.stringify(body));
-      const { event } = server.externalServices.banxa.banxaHandleWebhook(req);
+      const { event } = server.externalServices.banxa.handleWebhook(req);
       event.env.should.equal('production');
     });
 
     it('should resolve env to sandbox when the sandbox key matches', () => {
       const nonce = Date.now().toString();
       req.headers['authorization'] = banxaAuthHeader('secretKey1', 'apiKey1', nonce, JSON.stringify(body));
-      const { event } = server.externalServices.banxa.banxaHandleWebhook(req);
+      const { event } = server.externalServices.banxa.handleWebhook(req);
       event.env.should.equal('sandbox');
     });
 
@@ -536,7 +536,7 @@ describe('Banxa integration', () => {
       const nonce = Date.now().toString();
       req.headers['authorization'] = banxaAuthHeader('wrongSecret', 'apiKey2', nonce, JSON.stringify(body));
       try {
-        server.externalServices.banxa.banxaHandleWebhook(req);
+        server.externalServices.banxa.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa webhook signature verification failed');
@@ -545,7 +545,7 @@ describe('Banxa integration', () => {
 
     it('should throw if the Authorization header is missing', () => {
       try {
-        server.externalServices.banxa.banxaHandleWebhook(req);
+        server.externalServices.banxa.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa webhook missing Authorization header');
@@ -556,7 +556,7 @@ describe('Banxa integration', () => {
       config.banxa.production.webhookPath = '/public/banxa/webhook';
       const nonce = Date.now().toString();
       req.headers['authorization'] = banxaAuthHeader('secretKey2', 'apiKey2', nonce, JSON.stringify(body), '/public/banxa/webhook');
-      const { event } = server.externalServices.banxa.banxaHandleWebhook(req);
+      const { event } = server.externalServices.banxa.handleWebhook(req);
       event.env.should.equal('production');
     });
 
@@ -566,7 +566,7 @@ describe('Banxa integration', () => {
       const nonce = Date.now().toString();
       req.headers['authorization'] = banxaAuthHeader('secretKey2', 'apiKey2', nonce, JSON.stringify(body));
       try {
-        server.externalServices.banxa.banxaHandleWebhook(req);
+        server.externalServices.banxa.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa webhook secret not configured');
@@ -576,7 +576,7 @@ describe('Banxa integration', () => {
     it('should return error if banxa is commented in config', () => {
       config.banxa = undefined;
       try {
-        server.externalServices.banxa.banxaHandleWebhook(req);
+        server.externalServices.banxa.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa missing credentials');

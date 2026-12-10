@@ -647,7 +647,7 @@ export class MoonpayService {
    * Signed string: timestamp + '.' + rawBody
    * https://dev.moonpay.com/api-reference/widget/webhooks/signature
    */
-  moonpayHandleWebhook(req): { event: OnrampWebhookEvent } {
+  handleWebhook(req): { event: OnrampWebhookEvent } {
     if (!config.moonpay) throw new Error('MoonPay missing credentials');
 
     const secretKeys: { key: string; isEmbedded: boolean }[] = [

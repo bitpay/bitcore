@@ -1020,7 +1020,7 @@ export class TransakService {
    *
    * Decoded payload docs: https://docs.transak.com/api/public/get-webhooks
    */
-  async transakHandleWebhook(req): Promise<{ event: OnrampWebhookEvent }> {
+  async handleWebhook(req): Promise<{ event: OnrampWebhookEvent }> {
     if (!config.transak) throw new Error('Transak missing credentials');
 
     const jwtToken: string | undefined = req.body?.data;

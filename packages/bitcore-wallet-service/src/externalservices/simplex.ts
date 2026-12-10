@@ -325,7 +325,7 @@ export class SimplexService {
    * Sandbox and production use different public keys, so the environment is
    * determined by which configured key verifies the JWT, not by the request.
    */
-  simplexHandleWebhook(req): { event: OnrampWebhookEvent } {
+  handleWebhook(req): { event: OnrampWebhookEvent } {
     if (!config.simplex) throw new Error('Simplex missing credentials');
 
     const publicKeys: { key: string; env: string }[] = [

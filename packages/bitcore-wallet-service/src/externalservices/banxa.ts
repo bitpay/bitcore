@@ -328,7 +328,7 @@ export class BanxaService {
    * The environment is determined by which configured key verifies the signature
    * (separate URLs/keys per env in the dashboard), not by the request.
    */
-  banxaHandleWebhook(req): { event: OnrampWebhookEvent } {
+  handleWebhook(req): { event: OnrampWebhookEvent } {
     if (!config.banxa) throw new Error('Banxa missing credentials');
 
     const requestPath = `${req.baseUrl || ''}${req.path || ''}`;

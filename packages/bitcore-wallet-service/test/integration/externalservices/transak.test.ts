@@ -1861,7 +1861,7 @@ describe('Transak integration', () => {
     });
   });
 
-  describe('#transakHandleWebhook', () => {
+  describe('#handleWebhook', () => {
     let body;
 
     function buildTransakJwt(payload, secret) {
@@ -1897,7 +1897,7 @@ describe('Transak integration', () => {
     });
 
     it('should verify and parse a valid webhook payload', async () => {
-      const { event } = await server.externalServices.transak.transakHandleWebhook(req);
+      const { event } = await server.externalServices.transak.handleWebhook(req);
       event.partner.should.equal('transak');
       event.externalId.should.equal('order1');
       event.status.should.equal('COMPLETED');
@@ -1918,14 +1918,14 @@ describe('Transak integration', () => {
       await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
       const otherInstance = new TransakService(server.storage, server.lock);
       otherInstance.request = fakeRequest;
-      const { event } = await otherInstance.transakHandleWebhook(req);
+      const { event } = await otherInstance.handleWebhook(req);
       event.env.should.equal('production');
       refreshCalls.length.should.equal(1);
     });
 
     it('should resolve env to sandbox when the sandbox partner token verifies', async () => {
       tokens = ['productionToken', 'sandboxToken'];
-      const { event } = await server.externalServices.transak.transakHandleWebhook(signedReq('sandboxToken'));
+      const { event } = await server.externalServices.transak.handleWebhook(signedReq('sandboxToken'));
       event.env.should.equal('sandbox');
       refreshCalls.length.should.equal(2);
     });
@@ -1935,7 +1935,7 @@ describe('Transak integration', () => {
       tokens = ['staleToken', 'freshToken'];
       await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
       await updatePartnerTokenCache({ $set: { 'result.fetchedAt': Date.now() - 60 * 60 * 1000 } });
-      const { event } = await server.externalServices.transak.transakHandleWebhook(signedReq('freshToken'));
+      const { event } = await server.externalServices.transak.handleWebhook(signedReq('freshToken'));
       event.env.should.equal('production');
       refreshCalls.length.should.equal(2);
     });
@@ -1943,7 +1943,7 @@ describe('Transak integration', () => {
     it('should throw if the JWT signature does not match, without refreshing a recently fetched token', async () => {
       for (let i = 0; i < 3; i++) {
         try {
-          await server.externalServices.transak.transakHandleWebhook(signedReq('wrongSecret'));
+          await server.externalServices.transak.handleWebhook(signedReq('wrongSecret'));
           should.fail('should have thrown');
         } catch (err) {
           err.message.should.equal('Transak webhook signature verification failed');
@@ -1953,14 +1953,14 @@ describe('Transak integration', () => {
     });
 
     it('should not send an empty x-user-ip when refreshing the partner token', async () => {
-      await server.externalServices.transak.transakHandleWebhook(req);
+      await server.externalServices.transak.handleWebhook(req);
       should.not.exist(refreshCalls[0].opts.headers['x-user-ip']);
     });
 
     it('should throw if the JWT data field is missing', async () => {
       req.body = {};
       try {
-        await server.externalServices.transak.transakHandleWebhook(req);
+        await server.externalServices.transak.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Transak webhook missing JWT data field');
@@ -1970,7 +1970,7 @@ describe('Transak integration', () => {
     it('should throw a retryable error if the partner token cannot be fetched', async () => {
       refreshStatus = 500;
       try {
-        await server.externalServices.transak.transakHandleWebhook(req);
+        await server.externalServices.transak.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Transak webhook access token unavailable');
@@ -1987,7 +1987,7 @@ describe('Transak integration', () => {
           : fakeRequest.post(url, opts, cb),
       };
       try {
-        await server.externalServices.transak.transakHandleWebhook(req);
+        await server.externalServices.transak.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.retryable.should.equal(true);
@@ -1997,7 +1997,7 @@ describe('Transak integration', () => {
     it('should return error if transak is commented in config', async () => {
       config.transak = undefined;
       try {
-        await server.externalServices.transak.transakHandleWebhook(req);
+        await server.externalServices.transak.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Transak missing credentials');

@@ -752,7 +752,7 @@ describe('Ramp integration', () => {
     });
   });
 
-  describe('#rampHandleWebhook', () => {
+  describe('#handleWebhook', () => {
     beforeEach(() => {
       config.ramp.production.webhookSigningKey = rampWebhookPublicKey;
       config.ramp.sandbox.webhookSigningKey = rampWebhookPublicKey;
@@ -776,7 +776,7 @@ describe('Ramp integration', () => {
       };
       const signature = signRampBody(body, rampWebhookPrivateKey);
       req = { headers: { 'x-body-signature': signature }, query: { userId: 'user1' }, body };
-      const { event } = server.externalServices.ramp.rampHandleWebhook(req);
+      const { event } = server.externalServices.ramp.handleWebhook(req);
       event.partner.should.equal('ramp');
       event.externalId.should.equal('purchase1');
       event.status.should.equal('RELEASED');
@@ -809,7 +809,7 @@ describe('Ramp integration', () => {
       };
       const signature = signRampBody(body, rampWebhookPrivateKey);
       req = { headers: { 'x-body-signature': signature }, query: {}, body };
-      const { event } = server.externalServices.ramp.rampHandleWebhook(req);
+      const { event } = server.externalServices.ramp.handleWebhook(req);
       event.externalId.should.equal('sale1');
       event.fiatAmount.should.equal(100);
       event.fiatCurrency.should.equal('USD');
@@ -829,7 +829,7 @@ describe('Ramp integration', () => {
       const signature = signRampBody(body, otherKey);
       req = { headers: { 'x-body-signature': signature }, query: {}, body };
       try {
-        server.externalServices.ramp.rampHandleWebhook(req);
+        server.externalServices.ramp.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Ramp webhook signature verification failed');
@@ -839,7 +839,7 @@ describe('Ramp integration', () => {
     it('should throw if the X-Body-Signature header is missing', () => {
       req = { headers: {}, query: {}, body: { type: 'RELEASED', purchase: { id: 'purchase1' } } };
       try {
-        server.externalServices.ramp.rampHandleWebhook(req);
+        server.externalServices.ramp.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Ramp webhook missing X-Body-Signature header');
@@ -850,7 +850,7 @@ describe('Ramp integration', () => {
       delete config.ramp.production.webhookSigningKey;
       const body = { type: 'RELEASED', purchase: { id: 'purchase1', status: 'RELEASED', updatedAt: '2024-01-01T00:05:00.000Z' } };
       req = { headers: { 'x-body-signature': signRampBody(body, rampWebhookPrivateKey) }, query: {}, body };
-      const { event } = server.externalServices.ramp.rampHandleWebhook(req);
+      const { event } = server.externalServices.ramp.handleWebhook(req);
       event.env.should.equal('sandbox');
     });
 
@@ -860,7 +860,7 @@ describe('Ramp integration', () => {
       const body = { type: 'RELEASED', purchase: { id: 'purchase1' } };
       req = { headers: { 'x-body-signature': signRampBody(body, rampWebhookPrivateKey) }, query: {}, body };
       try {
-        server.externalServices.ramp.rampHandleWebhook(req);
+        server.externalServices.ramp.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Ramp webhook signing key not configured');
@@ -871,7 +871,7 @@ describe('Ramp integration', () => {
       config.ramp = undefined;
       req = { headers: {}, query: {}, body: {} };
       try {
-        server.externalServices.ramp.rampHandleWebhook(req);
+        server.externalServices.ramp.handleWebhook(req);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Ramp missing credentials');
