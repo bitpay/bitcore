@@ -569,4 +569,59 @@ describe('Utils', function() {
       res.should.deep.equal([1, 2, 3]);
     });
   });
+
+  describe('#range', function() {
+    it('should include the start and exclude the end', function() {
+      Utils.range(1, 5).should.deep.equal([1, 2, 3, 4]);
+      Utils.range(0, 3).should.deep.equal([0, 1, 2]);
+    });
+
+    it('should return a single element for a range of length 1', function() {
+      Utils.range(3, 4).should.deep.equal([3]);
+    });
+
+    it('should return an empty array when start equals end', function() {
+      Utils.range(0, 0).should.deep.equal([]);
+      Utils.range(5, 5).should.deep.equal([]);
+    });
+
+    it('should support negative numbers', function() {
+      Utils.range(-2, 2).should.deep.equal([-2, -1, 0, 1]);
+    });
+
+    it('should step by the given step when it divides the range evenly', function() {
+      Utils.range(0, 10, 2).should.deep.equal([0, 2, 4, 6, 8]);
+    });
+
+    it('should include the last step that is still before the end', function() {
+      Utils.range(1, 10, 2).should.deep.equal([1, 3, 5, 7, 9]);
+      Utils.range(1, 4, 3).should.deep.equal([1]);
+      Utils.range(0, 10, 3).should.deep.equal([0, 3, 6, 9]);
+    });
+
+    it('should support fractional steps', function() {
+      Utils.range(0, 1, 0.25).should.deep.equal([0, 0.25, 0.5, 0.75]);
+    });
+
+    it('should count down from start when start is greater than end', function() {
+      Utils.range(5, 1).should.deep.equal([5, 4, 3, 2]);
+      Utils.range(1, -2).should.deep.equal([1, 0, -1]);
+    });
+
+    it('should count down by the given step when start is greater than end', function() {
+      Utils.range(10, 0, 2).should.deep.equal([10, 8, 6, 4, 2]);
+      Utils.range(10, 0, 3).should.deep.equal([10, 7, 4, 1]);
+    });
+
+    it('should throw on a step that is not positive', function() {
+      (() => Utils.range(1, 5, 0)).should.throw('step must be a positive number');
+      (() => Utils.range(1, 5, -1)).should.throw('step must be a positive number');
+    });
+
+    it('should generate the fee level sample points used by getFeeLevels', function() {
+      // getFeeLevels samples each level's nbBlocks plus FEE_LEVELS_FALLBACK (2) slower targets
+      Utils.range(1, 1 + 2 + 1).should.deep.equal([1, 2, 3]);
+      Utils.range(24, 24 + 2 + 1).should.deep.equal([24, 25, 26]);
+    });
+  });
 });
