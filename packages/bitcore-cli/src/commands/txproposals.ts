@@ -103,7 +103,7 @@ export async function getTxProposals(
 
     
     if (action === ViewAction.ACCEPT) {
-      txps[i] = await wallet.signAndBroadcastTxp({ txp });
+      txps[i] = await wallet.signAndBroadcastTxp({ txp, refreshBlockhash: true });
       txp = txps[i];
       if (txp.status === 'broadcasted') {
         prompt.log.success(`Broadcasted txid: ${Utils.colorText(txp.txid, 'green')}`);

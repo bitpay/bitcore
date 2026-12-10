@@ -2,8 +2,10 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { isDeepStrictEqual } from 'util';
 import {
   API,
+  Errors as BWCErrors,
   Utils as BWCUtils,
   Credentials,
   Encryption,
@@ -11,7 +13,8 @@ import {
   Key,
   type Network,
   TssKey,
-  Txp
+  Txp,
+  Verifier
 } from '@bitpay-labs/bitcore-wallet-client';
 import {
   BitcoreLib,
@@ -631,20 +634,26 @@ export class Wallet implements IWallet {
 
   async signTxp(args: {
     txp: Txp;
-  }): Promise<string[]> {
-    const { txp } = args;
+    refreshBlockhash?: boolean;
+  }): Promise<{ txp: Txp; signatures: string[] }> {
+    let { txp } = args;
     if (!this.client) {
       await this.getClient({ mustExist: true });
     }
 
     const password = await this.getWalletPassword();
+    // Solana blockhashes have quick expiry: 150 blocks (about 30 seconds)
+    if (args.refreshBlockhash && this.isSvm()) {
+      txp = await this.refreshSolanaProposalForSigning(txp);
+    }
     if (this.#walletData.key instanceof TssKey.TssKey) {
-      return this._signTxpTss({ txp, password });
+      const signatures = await this._signTxpTss({ txp, password });
+      return { txp, signatures };
     }
 
     const rootPath = this.client.getRootPath();
-    const sigs = await this.#walletData.key.sign(rootPath, txp, password);
-    return sigs;
+    const signatures = await this.#walletData.key.sign(rootPath, txp, password);
+    return { txp, signatures };
   }
 
   async _signTxpTss(args: {
@@ -704,10 +713,9 @@ export class Wallet implements IWallet {
 
   async signAndBroadcastTxp(args: {
     txp: Txp;
+    refreshBlockhash?: boolean;
   }) {
-    const { txp } = args;
-
-    const signatures = await this.signTxp({ txp });
+    const { txp, signatures } = await this.signTxp(args);
     try {
       const signedTxp = await this.client.pushSignatures(txp, signatures);
       if (signedTxp.actions.filter(a => a.type === 'accept').length < signedTxp.requiredSignatures) {
@@ -855,6 +863,39 @@ export class Wallet implements IWallet {
 
     const flags: xrpl.AccountInfoAccountFlags = await this.client.getAccountFlags({ account: 0 });
     return flags;
+  }
+
+  private async refreshSolanaProposalForSigning(txp: Txp): Promise<Txp> {
+    if (this.chain !== 'sol' || txp.chain !== 'sol'
+      || txp.status !== 'pending' || txp.requiredSignatures !== 1
+      || !txp.refreshOnPublish || !txp.blockHash || txp.nonceAddress
+      || txp.actions?.some(action => action.type === 'accept')) {
+      return txp;
+    }
+
+    const { credentials } = this.client;
+    if (!Verifier.checkTxProposalSignature(credentials, txp)) {
+      throw new BWCErrors.SERVER_COMPROMISED();
+    }
+
+    const reviewedRaw = BWCUtils.buildTx(txp).uncheckedSerialize();
+    const refreshed = await this.client.publishTxProposal({ txp });
+    if (refreshed.id !== txp.id || refreshed.walletId !== txp.walletId
+      || refreshed.creatorId !== txp.creatorId || refreshed.chain !== txp.chain
+      || refreshed.network !== txp.network || refreshed.payProUrl !== txp.payProUrl
+      || refreshed.status !== 'pending' || refreshed.requiredSignatures !== 1
+      || refreshed.actions?.some(action => action.type === 'accept')
+      || !refreshed.blockHash || refreshed.nonceAddress
+      || !Verifier.checkTxProposalSignature(credentials, refreshed)) {
+      throw new BWCErrors.SERVER_COMPROMISED();
+    }
+
+    // Rebuild with the reviewed blockhash to check that the signing payload only changed its lifetime.
+    const refreshedRaw = BWCUtils.buildTx({ ...refreshed, blockHash: txp.blockHash }).uncheckedSerialize();
+    if (!isDeepStrictEqual(reviewedRaw, refreshedRaw)) {
+      throw new BWCErrors.SERVER_COMPROMISED();
+    }
+    return refreshed;
   }
 
   async updatePassword(currentPassword: string, newPassword: string, opts?: { silent?: boolean }) {
