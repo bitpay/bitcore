@@ -181,10 +181,15 @@ export async function getTxProposals(
         ? Utils.renderAmount(currency, txp.amount, tokenObj) + ` + ${Utils.renderAmount(nativeCurrency, txp.fee)}`
         : Utils.renderAmount(currency, BigInt(txp.amount) + BigInt(txp.fee))
       }`);
-      txp.gasPrice && lines.push(`Gas Price: ${Utils.displayFeeRate(chain, txp.gasPrice)}`);
-      txp.gasLimit && lines.push(`Gas Limit: ${BigInt(txp.gasLimit)}`);
-      txp.feePerKb && lines.push(`Fee Rate: ${Utils.displayFeeRate(chain, txp.feePerKb)}`);
-      txp.nonce != null && lines.push(`Nonce: ${BigInt(txp.nonce)}`);
+      if (wallet.isEvm()) {
+        txp.gasLimit && lines.push(`Gas Limit: ${BigInt(txp.gasLimit)}`);
+        txp.gasPrice && lines.push(`Gas Price: ${Utils.displayFeeRate(chain, txp.gasPrice)}`);
+        txp.priorityGasFee && lines.push(`Max Priority Fee: ${Utils.displayFeeRate(chain, txp.priorityGasFee)}`);
+        lines.push(`Type: ${txp.txType || 0}`);
+        lines.push(`Nonce: ${txp.nonce != null ? BigInt(txp.nonce): '(next available)'}`);
+      } else {
+        txp.feePerKb && lines.push(`Fee Rate: ${Utils.displayFeeRate(chain, txp.feePerKb)}`);
+      }
       lines.push(`Status: ${txp.status}`);
       lines.push(`Creator: ${txp.creatorName}`);
       lines.push(`Created: ${Utils.formatDate(txp.createdOn * 1000)}`);

@@ -347,20 +347,19 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
   }
 
   async getPriorityFee(params): Promise<{ feerate: number }> {
-    let { network } = params;
-    const { percentile } = params;
+    let { network, percentile } = params;
     const chain = this.chain;
-    const priorityFeePercentile = percentile || 15;
+    percentile = percentile == null ? 15 : percentile;
     if (network === 'livenet') {
       network = 'mainnet';
     }
-    const cacheKey = `getFee-${chain}-${network}-priorityFee-${priorityFeePercentile}`;
+    const cacheKey = `getFee-${chain}-${network}-priorityFee-${percentile}`;
 
     return CacheStorage.getGlobalOrRefresh(
       cacheKey,
       async () => {
         const { rpc } = await this.getWeb3(network);
-        const feerate = await rpc.estimateMaxPriorityFee({ percentile: priorityFeePercentile });
+        const feerate = await rpc.estimateMaxPriorityFee({ percentile });
         return { feerate: Number(feerate) };
       },
       CacheStorage.Times.Minute

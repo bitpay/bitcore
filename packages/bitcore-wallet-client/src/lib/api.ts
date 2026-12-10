@@ -8,7 +8,7 @@ import Bip38 from 'bip38';
 import { singleton } from 'preconditions';
 import * as Uuid from 'uuid';
 import { BulkClient } from './bulkclient';
-import { Constants, Encryption, Utils } from './common';
+import { Constants, Defaults, Encryption, Utils } from './common';
 import { Credentials } from './credentials';
 import { Errors } from './errors';
 import { Key, PasswordMaybe } from './key';
@@ -912,15 +912,24 @@ export class API extends EventEmitter {
    * Get current fee levels for the specified network
    * @param {string} chain 'btc' (default) or 'bch'
    * @param {string} network 'livenet' (default) or 'testnet'
+   * @param {object} [opts] Optional parameters
+   * @param {number|string} [opts.txType] Transaction type for fee calculation
    * @param {function} [cb] DEPRECATED: Callback function in the standard form (err, levels)
    * @returns {object} An object with fee level information
    */
   async getFeeLevels(
     chain,
     network,
+    opts?: {
+      txType?: number | string;
+    },
     /** @deprecated */
     cb?: (err?: Error, levels?: any) => void
   ) {
+    if (typeof opts === 'function') {
+      cb = opts;
+      opts = {};
+    }
     if (cb) {
       log.warn('DEPRECATED: getFeeLevels will remove callback support in the future.');
     }
@@ -929,7 +938,15 @@ export class API extends EventEmitter {
       $.checkArgument(chain || Constants.CHAINS.includes(chain));
       $.checkArgument(network || ['livenet', 'testnet'].includes(network));
 
-      const { body: result } = await this.request.get(`/v2/feelevels/?coin=${chain || 'btc'}&network=${network || 'livenet'}`);
+      const qs = [
+        `chain=${chain || 'btc'}`,
+        `network=${network || 'livenet'}`
+      ];
+      if (opts?.txType) {
+        qs.push(`txType=${opts.txType}`);
+      }
+
+      const { body: result } = await this.request.get(`/v2/feelevels?${qs.join('&')}`);
       if (cb) { cb(null, result); }
       return result;
     } catch (err) {
@@ -3112,6 +3129,28 @@ export class API extends EventEmitter {
   }
 
   /**
+   * EVM type-2 (EIP-1559) transactions only.
+   * Returns the estimated priority fee (in Gwei) for a given chain, network, and percentile.
+   */
+  async getPriorityFeeEstimate(
+    opts: {
+      /** Chain name (e.g. 'eth') */
+      chain: string;
+      /** Network name (e.g. 'livenet', 'testnet', etc.) */
+      network: string;
+      /** Percentile for the priority fee estimate (e.g. 50 for the median) */
+      percentile?: number;
+    }
+  ): Promise<number> {
+    const qs = [];
+    qs.push(`chain=${opts.chain}`);
+    qs.push(`network=${opts.network}`);
+    qs.push(`percentile=${opts.percentile ?? Defaults.DEFAULT_PRIORITY_PERCENTILE}`);
+    const { body: priorityFee } = await this.request.get<number>(`/v1/priorityFee?${qs.join('&')}`);
+    return priorityFee;
+  }
+
+  /**
    * Returns nonce
    */
   async getNonce(
@@ -4439,6 +4478,9 @@ export interface Txp {
   feeLevel: string;
   feePerKb: number | string;
   gasLimit?: number;
+  gasPrice?: number;
+  priorityGasFee?: number;
+  txType?: number | string;
   from?: string;
   hasUnconfirmedInputs?: boolean;
   id: string;

@@ -338,16 +338,11 @@ export const blockchainExplorerMock = {
   setFeeLevels: levels => {
     blockchainExplorerMock.feeLevels = levels;
   },
-  estimateFee: (nbBlocks, cb) => {
-    const levels = {};
-    for (const nb of nbBlocks) {
-      const feePerKb = blockchainExplorerMock.feeLevels[nb];
-      levels[nb] = typeof feePerKb === 'number' ? feePerKb / 1e8 : -1;
+  estimateFee: (opts, cb) => {
+    if (opts.nbBlocks) {
+      const feePerKb = blockchainExplorerMock.feeLevels[opts.nbBlocks];
+      return cb(null, typeof feePerKb === 'number' ? feePerKb / 1e8 : -1);
     }
-
-    return cb(null, levels);
-  },
-  estimateFeeV2: (opts, cb) => {
     return cb(null, 20000);
   },
   estimatePriorityFee: (opts, cb) => {
