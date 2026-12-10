@@ -196,7 +196,7 @@ export class PushNotificationsService {
       logger.debug('Should send notification: ' + should);
       if (!should) return cb();
 
-      this._getRecipientsList(notification, notifType, (err, recipientsList) => {
+      this._getRecipientsList(notification, notifType, (err, recipientsList, wallet) => {
         if (err) return cb(err);
 
         async.waterfall(
@@ -223,10 +223,12 @@ export class PushNotificationsService {
                 const walletId = sjcl.codec.hex.fromBits(sjcl.hash.sha256.hash(notification.walletId || sub.walletId));
                 const copayerId = sjcl.codec.hex.fromBits(sjcl.hash.sha256.hash(sub.copayerId));
                 const notification_type = notification.type;
-                // chain and network are needed for NewBlock notifications
-                const chain = notification?.data?.chain || notification?.data?.coin;
+                // Global notifications (e.g. NewBlock) carry chain and network in their data.
+                // Wallet notifications (tx proposals, incoming txs...) usually don't, so take them from the wallet.
+                const chain = notification?.data?.chain || notification?.data?.coin || wallet?.chain;
                 const coin = chain; // backwards compatibility
-                const network = notification?.data?.network ? Utils.getNetworkName(chain, notification.data.network) : null;
+                const notificationNetwork = notification?.data?.network || wallet?.network;
+                const network = notificationNetwork ? Utils.getNetworkName(chain, notificationNetwork) : null;
                 const txid = typeof notification?.data?.txid === 'string' ? notification.data.txid : null;
 
                 if (sub.token) {
@@ -275,7 +277,10 @@ export class PushNotificationsService {
                     title,
                     body
                   };
-                  const custom_uri = `bitpay://wallet?walletId=${walletId}&tokenAddress=${tokenAddress}&multisigContractAddress=${multisigContractAddress}&copayerId=${copayerId}&coin=${coin}&chain=${chain}&network=${network}&notification_type=${notification_type}&txid=${txid}&title=${title}&body=${body}`;
+                  let custom_uri = `bitpay://wallet?walletId=${walletId}&tokenAddress=${tokenAddress}&multisigContractAddress=${multisigContractAddress}&copayerId=${copayerId}&coin=${coin}&chain=${chain}&network=${network}&notification_type=${notification_type}&txid=${txid}`;
+                  // Silent (data only) notifications have no text: leave title and body out instead of sending "undefined"
+                  if (title != null) custom_uri += `&title=${title}`;
+                  if (body != null) custom_uri += `&body=${body}`;
                   notificationData = {
                     external_user_ids: [sub.externalUserId],
                     messages: {
@@ -421,7 +426,7 @@ export class PushNotificationsService {
             };
           })
         );
-        return cb(null, recipientsList);
+        return cb(null, recipientsList, wallet);
       });
     });
   }

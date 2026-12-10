@@ -57,7 +57,7 @@ Full in-repo reproduction (requires this branch with the fix removed):
 
 ```sh
 rm packages/crypto-rpc/blockchain/EVM/package.json
-docker build --no-cache -t crypto-rpc-npx-bug -f packages/crypto-rpc/test/docker/Dockerfile-test .
+docker build --no-cache -t crypto-rpc-npx-bug -f packages/crypto-rpc/test/docker/test.Dockerfile .
 docker run --rm --entrypoint sh crypto-rpc-npx-bug -c 'cd blockchain/EVM && npx hardhat compile'
 git checkout -- packages/crypto-rpc/blockchain/EVM/package.json
 ```

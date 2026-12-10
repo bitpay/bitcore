@@ -1136,7 +1136,13 @@ export class WalletService implements IWalletService {
   }
 
   _addKeyToCopayer(wallet: Wallet, copayer: Copayer, opts, cb) {
-    wallet.addCopayerRequestKey(copayer.id, opts.requestPubKey, opts.signature, opts.restrictions, opts.name);
+    try {
+      wallet.addCopayerRequestKey(copayer.id, opts.requestPubKey, opts.signature, opts.restrictions, opts.name);
+    } catch (err) {
+      logger.error('Error adding copayer request key:', err);
+      return cb(new Error('Internal server error'));
+    }
+
     this.storage.storeWalletAndUpdateCopayersLookup(wallet, err => {
       if (err) return cb(err);
 
@@ -1179,6 +1185,7 @@ export class WalletService implements IWalletService {
         }
 
         if (copayer.requestPubKeys.length > Defaults.MAX_KEYS) return cb(Errors.TOO_MANY_KEYS);
+        if (!wallet.isComplete()) return cb(Errors.WALLET_NOT_COMPLETE);
 
         this._addKeyToCopayer(wallet, copayer, opts, cb);
       });
@@ -5361,13 +5368,25 @@ export class WalletService implements IWalletService {
   /**
    * Subscribe this copayer to the specified tx to get a notification when the tx confirms.
    * @param {Object} opts
-   * @param {string} opts.txid - The txid of the tx to be notified of.
+   * @param {string|string[]} opts.txid - A 64-digit hex transaction ID with an optional 0x prefix, or a bounded array of IDs.
    */
   txConfirmationSubscribe(opts, cb) {
     if (!checkRequired(opts, ['txid'], cb)) return;
 
     const txids = Array.isArray(opts.txid) ? opts.txid : [opts.txid];
+    if (!txids.length || txids.length > Defaults.MAX_TX_CONFIRMATION_SUBS_PER_REQUEST) {
+      return cb(new ClientError(`Provide between 1 and ${Defaults.MAX_TX_CONFIRMATION_SUBS_PER_REQUEST} transaction IDs.`));
+    }
+
+    const uniqueTxids = new Set<string>();
     for (const txid of txids) {
+      if (typeof txid !== 'string' || !/^(?:0x)?[0-9a-f]{64}$/i.test(txid)) {
+        return cb(new ClientError('Invalid transaction ID.'));
+      }
+      uniqueTxids.add(txid);
+    }
+
+    async.eachSeries([...uniqueTxids], (txid, next) => {
       const sub = TxConfirmationSub.create({
         copayerId: this.copayerId,
         walletId: this.walletId,
@@ -5376,8 +5395,8 @@ export class WalletService implements IWalletService {
         isCreator: true
       });
 
-      this.storage.storeTxConfirmationSub(sub, cb);
-    }
+      this.storage.storeTxConfirmationSub(sub, next);
+    }, cb);
   }
 
   /**
