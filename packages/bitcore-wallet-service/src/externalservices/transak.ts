@@ -87,9 +87,16 @@ const ORDER_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 
 const HEADLESS_PAYMENT_CATEGORIES = ['credit_debit_card', 'apple_pay', 'google_pay'];
 
-// Transak's error message, if any, for logs. Never the whole body.
+// Transak's error message, if any, for logs. Never the whole body. A body that
+// is not JSON (e.g. a Cloudflare block page) is described by its headers.
 function transakErrorDetail(data): string {
-  const message = data?.body?.error?.message ?? data?.body?.message;
+  if (data?.body == null || typeof data.body !== 'object') {
+    const contentType = data?.headers?.['content-type'];
+    const server = data?.headers?.server;
+    if (!contentType && !server) return '';
+    return ` (non-JSON response${contentType ? `, content-type: ${contentType}` : ''}${server ? `, server: ${server}` : ''})`;
+  }
+  const message = data.body.error?.message ?? data.body.message;
   if (message == null) return '';
   const text = typeof message === 'string' ? message : JSON.stringify(message);
   return ` (${text.slice(0, 200)})`;
@@ -757,10 +764,11 @@ export class TransakService {
       opts.errorMessage
     );
     const success = data.statusCode >= 200 && data.statusCode < 300;
-    if (!success) {
+    const isJsonBody = !!data.body && typeof data.body === 'object';
+    if (!success || !isJsonBody) {
       logger.warn(`Transak request failed with status code ${data.statusCode}: ${WIDGET_API + opts.path}${transakErrorDetail(data)}`);
     }
-    if (!data.body || typeof data.body !== 'object') {
+    if (!isJsonBody) {
       throw new ClientError(opts.errorMessage);
     }
     return data.body;
