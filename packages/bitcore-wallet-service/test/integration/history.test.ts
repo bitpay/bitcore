@@ -14,7 +14,7 @@ import HugeTxs from './hugetx';
 import * as TestData from '../testdata';
 import helpers from './helpers';
 import { WalletService } from '../../src/lib/server';
-import { Wallet } from '../../src/lib/model';
+import { TxProposal, Wallet } from '../../src/lib/model';
 
 log.debug = log.verbose;
 const should = chai.should();
@@ -1054,6 +1054,41 @@ describe('History', function() {
         });
         done();
       });
+    });
+
+    it('should report the nonce of the last signed raw of a multi-transaction ETH proposal', async function() {
+      const fullySignedTxid = '0xf992febe3257518c00c09ae96cafe988dfe5b625bbf5515b679807f650f58e88';
+      const partlySignedTxid = '0xf71539aec2e47751206fa03386c1cd6f4eb88cc077a67fb78434ce68f3e8c341';
+      helpers.stubHistory(null, null, TestData.historyETH.map(tx => ({ ...tx, nonce: 0 })));
+      const storeProposal = async (txid, raw) => {
+        const txp = TxProposal.create({
+          walletId: wallet.id,
+          coin: 'eth',
+          chain: 'eth',
+          network: 'sepolia',
+          outputs: [{
+            toAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+            amount: 0,
+          }, {
+            toAddress: '0x5217493257fCbF209580342E6929e20d2AC914f1',
+            amount: 0,
+          }],
+          feePerKb: 100e2,
+          creatorId: wallet.copayers[0].id,
+          nonce: 56,
+        });
+        txp.status = 'broadcasted';
+        txp.txid = txid;
+        txp.raw = raw;
+        txp.createdOn = 1574695599;
+        await util.promisify(storage.storeTx).call(storage, wallet.id, txp);
+      };
+      await storeProposal(fullySignedTxid, ['0xapprove', '0xpay']);
+      await storeProposal(partlySignedTxid, ['0xapprove']);
+
+      const txs = await util.promisify(server.getTxHistory).call(server, {});
+      txs.find(tx => tx.txid === fullySignedTxid).nonce.should.equal(57);
+      txs.find(tx => tx.txid === partlySignedTxid).nonce.should.equal(56);
     });
 
     it.skip('should set lowFees atribute for sub-superEconomy level fees on unconfirmed txs', function(done) {
