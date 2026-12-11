@@ -195,24 +195,24 @@ describe('BigInt', function() {
 
     it('should throw on division by zero', function() {
       expect(() => BI.div(1n, 0n)).to.throw('Division by zero');
-      expect(() => BI.divToFloat(1n, 0)).to.throw('Division by zero');
-      expect(() => BI.divToFloat(1n, '0')).to.throw('Division by zero');
-      expect(() => BI.divToFloat(1n, '0x0')).to.throw('Division by zero');
-      expect(() => BI.divToFloat(1n, '0o0')).to.throw('Division by zero');
+      expect(() => BI.div(1n, 0)).to.throw('Division by zero');
+      expect(() => BI.div(1n, '0')).to.throw('Division by zero');
+      expect(() => BI.div(1n, '0x0')).to.throw('Division by zero');
+      expect(() => BI.div(1n, '0o0')).to.throw('Division by zero');
     });
 
     it('should throw on invalid numerator', function() {
-      expect(() => BI.divToFloat('', 3n)).to.throw('Invalid numerator');
-      expect(() => BI.divToFloat(null, 3n)).to.throw('Invalid numerator');
-      expect(() => BI.divToFloat(undefined, 3n)).to.throw('Invalid numerator');
-      expect(() => BI.divToFloat('invalid', 3n)).to.throw('Invalid numerator');
+      expect(() => BI.div('', 3n)).to.throw('Invalid numerator');
+      expect(() => BI.div(null, 3n)).to.throw('Invalid numerator');
+      expect(() => BI.div(undefined, 3n)).to.throw('Invalid numerator');
+      expect(() => BI.div('invalid', 3n)).to.throw('Invalid numerator');
     });
 
     it('should throw on invalid denominator', function() {
-      expect(() => BI.divToFloat(1n, '')).to.throw('Invalid denominator');
-      expect(() => BI.divToFloat(1n, null)).to.throw('Invalid denominator');
-      expect(() => BI.divToFloat(1n, undefined)).to.throw('Invalid denominator');
-      expect(() => BI.divToFloat(1n, 'invalid')).to.throw('Invalid denominator');
+      expect(() => BI.div(1n, '')).to.throw('Invalid denominator');
+      expect(() => BI.div(1n, null)).to.throw('Invalid denominator');
+      expect(() => BI.div(1n, undefined)).to.throw('Invalid denominator');
+      expect(() => BI.div(1n, 'invalid')).to.throw('Invalid denominator');
     });
 
     it('should maintain large number precision', function() {
@@ -233,6 +233,100 @@ describe('BigInt', function() {
       const denominator = '2';
       const result = 61728394506172839450617283945n; // 29 digits
       expect(BI.div(numerator, denominator)).to.equal(result);
+    });
+
+    it('should round half up when opts or opts.round is not given', function() {
+      expect(BI.div(20n, 3n, null)).to.equal(7n);
+      expect(BI.div(20n, 3n, {})).to.equal(7n);
+      expect(BI.div(1n, 2n, {})).to.equal(1n);
+    });
+
+    it('should drop the fractional part with round: floor', function() {
+      expect(BI.div(20n, 3n, { round: 'floor' })).to.equal(6n); // 6.666... => 6
+      expect(BI.div(1n, 2n, { round: 'floor' })).to.equal(0n); // 0.5 => 0
+      expect(BI.div(9n, 3n, { round: 'floor' })).to.equal(3n);
+    });
+
+    it('should round up with round: ceil', function() {
+      expect(BI.div(20n, 3n, { round: 'ceil' })).to.equal(7n); // 6.666... => 7
+      expect(BI.div(1n, 2n, { round: 'ceil' })).to.equal(1n); // 0.5 => 1
+      expect(BI.div(9n, 3n, { round: 'ceil' })).to.equal(3n);
+    });
+  });
+
+  describe('avgCeil', function() {
+    it('should return a bigint', function() {
+      expect(BI.avgCeil([1n, 2n, 3n])).to.be.a('bigint');
+    });
+
+    it('should return the average of bigints', function() {
+      expect(BI.avgCeil([10n, 20n, 30n])).to.equal(20n);
+    });
+
+    it('should round a half average up', function() {
+      expect(BI.avgCeil([1n, 2n])).to.equal(2n); // 1.5 => 2
+    });
+
+    it('should accept mixed BigInt-like values', function() {
+      expect(BI.avgCeil([1, '2', 3n])).to.equal(2n);
+    });
+
+    it('should return 0n for an empty array', function() {
+      expect(BI.avgCeil([])).to.equal(0n);
+    });
+
+    it('should throw if the input is not an array', function() {
+      expect(() => BI.avgCeil(null)).to.throw('Input must be an array');
+    });
+  });
+
+  describe('abs', function() {
+    it('should return the absolute value of a bigint', function() {
+      expect(BI.abs(-5n)).to.equal(5n);
+      expect(BI.abs(5n)).to.equal(5n);
+      expect(BI.abs(0n)).to.equal(0n);
+    });
+
+    it('should return the absolute value of a number as a number', function() {
+      expect(BI.abs(-5)).to.equal(5);
+      expect(BI.abs(5)).to.equal(5);
+    });
+
+    it('should throw on a non BigInt-like value', function() {
+      expect(() => BI.abs(null)).to.throw('Input must be a BigInt-like value');
+      expect(() => BI.abs(NaN)).to.throw('Input must be a BigInt-like value');
+    });
+  });
+
+  describe('sortAsc', function() {
+    it('should sort bigints in ascending order', function() {
+      expect(BI.sortAsc([3n, 1n, 2n])).to.deep.equal([1n, 2n, 3n]);
+    });
+
+    it('should sort numbers in ascending order', function() {
+      expect(BI.sortAsc([3, 10, 2])).to.deep.equal([2, 3, 10]);
+    });
+
+    it('should sort the array in place', function() {
+      const arr = [3n, 1n, 2n];
+      expect(BI.sortAsc(arr)).to.equal(arr);
+      expect(arr).to.deep.equal([1n, 2n, 3n]);
+    });
+  });
+
+  describe('sortDesc', function() {
+    it('should sort bigints in descending order', function() {
+      expect(BI.sortDesc([1n, 3n, 2n])).to.deep.equal([3n, 2n, 1n]);
+    });
+
+    it('should sort numbers in descending order', function() {
+      expect(BI.sortDesc([2, 10, 3])).to.deep.equal([10, 3, 2]);
+    });
+
+    it('should sort the array in place', function() {
+      const arr = [1n, 3n, 2n];
+      expect(BI.sortDesc(arr)).to.equal(arr);
+      expect(arr).to.deep.equal([3n, 2n, 1n]);
     });
   });
 
