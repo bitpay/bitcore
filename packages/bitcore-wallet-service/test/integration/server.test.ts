@@ -4852,6 +4852,28 @@ describe('Wallet service', function() {
         });
 
         describe('Validations', function() {
+          if (coin === 'btc') {
+            it('should reject malformed outputs before locking and accept a corrected proposal', async function() {
+              const createTx = util.promisify(server.createTx).bind(server);
+              const fetchTx = util.promisify(server.storage.fetchTx).bind(server.storage);
+              const runLocked = sinon.spy(server, '_runLocked');
+              const txProposalId = 'output-validation';
+              const opts = { txProposalId, feePerKb: 123e2 };
+              const output = { toAddress: addressStr, amount: 8000 };
+
+              for (const outputs of [[], output, ['invalid'], [{ ...output, toAddress: 1 }], [{ ...output, amount: {} }]]) {
+                await assert.rejects(createTx({ ...opts, outputs }), { code: 'BADREQUEST' });
+                sinon.assert.notCalled(runLocked);
+              }
+              assert.equal(await fetchTx(wallet.id, txProposalId), undefined);
+
+              await helpers.stubUtxos(server, wallet, [1, 2], { coin });
+              const proposal = await createTx({ ...opts, outputs: [output] });
+              assert.equal(proposal.id, txProposalId);
+              assert.equal((await fetchTx(wallet.id, txProposalId)).id, txProposalId);
+            });
+          }
+
           it('should fail to create a tx without outputs', function(done) {
             helpers.stubUtxos(server, wallet, [1, 2]).then(function() {
               const txOpts = Object.assign({
