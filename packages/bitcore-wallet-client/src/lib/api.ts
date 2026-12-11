@@ -4476,6 +4476,7 @@ export interface Txp {
     version: string;
     walletId: string;
   };
+  blockHash?: string; // SOL
   createdOn: number;
   creatorId: string;
   creatorName?: string; // might be an encrypted object
@@ -4509,6 +4510,7 @@ export interface Txp {
   encryptedMessage?: string; // is set equal to `message` before decryption in processTxps()
   network: string;
   nonce?: number | string;
+  nonceAddress?: string; // SOL
   deferNonce?: boolean;
   note?: Note;
   outputOrder: Array<number>;
@@ -4520,6 +4522,7 @@ export interface Txp {
     createAta?: { owner: string; tokenProgram?: string; rentLamports: number | string };
   }>;
   payProUrl?: string;
+  refreshOnPublish?: boolean;
   replaceTxByFee?: boolean;
   requiredRejections: number;
   requiredSignatures: number;
@@ -4534,7 +4537,6 @@ export interface Txp {
 };
 
 export interface PublishedTxp extends Txp {
-  blockHash?: string;
   blockHeight?: number;
   category?: string;
   computeUnits?: number; // ?
@@ -4550,7 +4552,6 @@ export interface PublishedTxp extends Txp {
   multiSendContractAddress?: string;
   multisigContractAddress?: string;
   multiTx?: boolean; //
-  nonceAddress?: string; // SOL
   priorityFee?: number;
   priorityGasFee?: number;
   proposalSignature: string;
