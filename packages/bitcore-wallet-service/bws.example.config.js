@@ -121,6 +121,20 @@ module.exports = {
     pushServerUrl: 'https://fcm.googleapis.com/fcm',
     authorizationKey: 'You_have_to_put_something_here'
   },
+  // Price alerts run by default. Set workerEnabled to false for API-only operation.
+  priceAlertsOpts: {
+    enabled: true,
+    workerEnabled: true,
+    pollIntervalMs: 60000,
+    maxSourceAgeMs: 300000,
+    coinGeckoBatchSize: 100, // maximum 515
+    brazeTimeoutMs: 10000,
+    brazeConcurrency: 2,
+    maxEnabledRules: 50,
+    campaignId: '',
+    appleMessageVariationId: '',
+    androidMessageVariationId: ''
+  },
   fiatRateServiceOpts: {
     defaultProvider: 'BitPay',
     fetchInterval: 5 // in minutes
