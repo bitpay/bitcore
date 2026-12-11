@@ -99,6 +99,16 @@ let messageBroker: MessageBroker;
 let fiatRateService: FiatRateService;
 let serviceVersion: string;
 
+/**
+ * Passes ClientErrors through. Logs anything else and replaces it with a generic error, so
+ * storage and other internal details do not reach the client.
+ */
+function toClientError(action: string, err) {
+  if (!err || err instanceof ClientError) return err;
+  logger.error(`Error ${action}:`, err);
+  return new Error('Internal server error');
+}
+
 interface IAddress {
   coin: string;
   chain: string;
@@ -1140,8 +1150,7 @@ export class WalletService implements IWalletService {
     try {
       wallet.addCopayerRequestKey(copayer.id, opts.requestPubKey, opts.signature, opts.restrictions, opts.name);
     } catch (err) {
-      logger.error('Error adding copayer request key:', err);
-      return cb(new Error('Internal server error'));
+      return cb(err);
     }
 
     this.storage.storeWalletAndUpdateCopayersLookup(wallet, err => {
@@ -1167,6 +1176,9 @@ export class WalletService implements IWalletService {
    * @param {string} opts.name  (name for the new access)
    */
   addAccess(opts, cb) {
+    const reply = cb;
+    cb = (err, result?) => reply(toClientError('adding access', err), result);
+
     if (!checkRequired(opts, ['copayerId', 'requestPubKey', 'signature'], cb)) return;
     // These are stored on the copayer's new request key as given.
     for (const field of ['requestPubKey', 'signature']) {
@@ -1257,6 +1269,9 @@ export class WalletService implements IWalletService {
     opts: JoinWalletOpts,
     cb: (err: ClientError | null, result?: { copayerId: string | null; wallet: Wallet }) => void
   ) {
+    const reply = cb;
+    cb = (err, result?) => reply(toClientError('joining wallet', err), result);
+
     // xPubKey is the canonical copayer identity in the current protocol. Alternate public-key
     // fields are ancillary metadata; supporting an xPubKey-less copayer requires a versioned
     // end-to-end identity protocol rather than a local identity fallback.
@@ -1375,10 +1390,7 @@ export class WalletService implements IWalletService {
       this.storage.fetchWallet(opts.walletId, (err, wallet) => {
         // This runs inside a storage callback: an error thrown by onWallet would be unhandled
         // and exit the process, and the wallet lock would stay held. Answer it here instead.
-        onWallet(err, wallet).catch(err => {
-          logger.error('Error joining wallet:', err);
-          cb(new Error('Internal server error'));
-        });
+        onWallet(err, wallet).catch(err => cb(err));
       });
     });
   }
