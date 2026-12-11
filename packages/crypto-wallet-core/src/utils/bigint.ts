@@ -88,8 +88,8 @@ export function divToFloat(numerator: BigIntLike, denominator: BigIntLike, preci
  * @param {BigIntLike} numerator
  * @param {BigIntLike} denominator
  * @param {object} [opts]
- * @param {'ceil'|'floor'} [opts.round] 'ceil' rounds any fractional part up and 'floor' drops it. Without it the
- *   result is rounded half up.
+ * @param {'ceil'|'floor'} [opts.round] 'ceil' rounds up and 'floor' rounds down, toward positive and negative
+ *   infinity. Without it the result is rounded half up.
  * @returns {bigint} Rounded BigInt
  */
 export function div(numerator: BigIntLike, denominator: BigIntLike, opts?: { round?: 'ceil' | 'floor' } | null): bigint {
@@ -104,14 +104,22 @@ export function div(numerator: BigIntLike, denominator: BigIntLike, opts?: { rou
   nRight = nRight.padEnd(precision, '0');
 
   const scaledNumerator = BigInt(nLeft + nRight);
-  const quotient = (scaledNumerator / BigInt(denominator)).toString();
-  let roundOne = BigInt(Math.round(Number('.' + quotient.slice(-precision))));
-  if (opts.round === 'ceil') {
-    // Any remainder rounds up, including one past the precision digits kept in the quotient
-    roundOne = scaledNumerator % BigInt(denominator) !== 0n || BigInt(quotient.slice(-precision)) > 0n ? 1n : 0n;
-  } else if (opts.round === 'floor') {
-    roundOne = 0n;
+  if (opts.round === 'ceil' || opts.round === 'floor') {
+    // BigInt division truncates toward zero, so a remainder moves the result up for 'ceil' only when it is
+    // positive and down for 'floor' only when it is negative
+    const scaledDenominator = BigInt(denominator) * 10n ** BigInt(precision);
+    const truncated = scaledNumerator / scaledDenominator;
+    if (scaledNumerator % scaledDenominator === 0n) {
+      return truncated;
+    }
+    const isPositive = (scaledNumerator < 0n) === (scaledDenominator < 0n);
+    if (opts.round === 'ceil') {
+      return isPositive ? truncated + 1n : truncated;
+    }
+    return isPositive ? truncated : truncated - 1n;
   }
+  const quotient = (scaledNumerator / BigInt(denominator)).toString();
+  const roundOne = BigInt(Math.round(Number('.' + quotient.slice(-precision))));
   return BigInt(quotient.slice(0, -precision)) + roundOne;
 };
 

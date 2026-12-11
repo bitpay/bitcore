@@ -259,6 +259,32 @@ describe('BigInt', function() {
       expect(BI.div(10n ** 19n + 1n, 10n ** 19n, { round: 'ceil' })).to.equal(2n); // remainder past 18 digits
       expect(BI.div(10n, 3n)).to.equal(3n); // the default still rounds half up
     });
+
+    it('should round negative results toward positive infinity with round: ceil', function() {
+      expect(BI.div(-10n, 3n, { round: 'ceil' })).to.equal(-3n); // -3.333... => -3
+      expect(BI.div(10n, -3n, { round: 'ceil' })).to.equal(-3n);
+      expect(BI.div(-10n, -3n, { round: 'ceil' })).to.equal(4n); // 3.333... => 4
+      expect(BI.div('-1.5', 1n, { round: 'ceil' })).to.equal(-1n);
+      expect(BI.div(-1n, 3n, { round: 'ceil' })).to.equal(0n);
+      expect(BI.div(-9n, 3n, { round: 'ceil' })).to.equal(-3n);
+    });
+
+    it('should round negative results toward negative infinity with round: floor', function() {
+      expect(BI.div(-10n, 3n, { round: 'floor' })).to.equal(-4n); // -3.333... => -4
+      expect(BI.div(10n, -3n, { round: 'floor' })).to.equal(-4n);
+      expect(BI.div(-10n, -3n, { round: 'floor' })).to.equal(3n); // 3.333... => 3
+      expect(BI.div('-1.5', 1n, { round: 'floor' })).to.equal(-2n);
+      expect(BI.div(-1n, 3n, { round: 'floor' })).to.equal(-1n);
+      expect(BI.div(-9n, 3n, { round: 'floor' })).to.equal(-3n);
+    });
+
+    it('should round decimal strings with round: ceil and floor', function() {
+      expect(BI.div('1.5', 1n, { round: 'ceil' })).to.equal(2n);
+      expect(BI.div('1.5', 1n, { round: 'floor' })).to.equal(1n);
+      expect(BI.div('1.0000000000000000001', 1n, { round: 'ceil' })).to.equal(2n); // more than 18 decimals
+      expect(BI.div(1n, 10n ** 19n, { round: 'ceil' })).to.equal(1n);
+      expect(BI.div(0n, 5n, { round: 'ceil' })).to.equal(0n);
+    });
   });
 
   describe('avgCeil', function() {
@@ -273,6 +299,7 @@ describe('BigInt', function() {
     it('should round a fractional average up', function() {
       expect(BI.avgCeil([1n, 2n])).to.equal(2n); // 1.5 => 2
       expect(BI.avgCeil([1n, 1n, 2n])).to.equal(2n); // 1.333... => 2
+      expect(BI.avgCeil([-1n, -2n])).to.equal(-1n); // -1.5 => -1
     });
 
     it('should accept mixed BigInt-like values', function() {
