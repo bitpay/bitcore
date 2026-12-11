@@ -38,9 +38,9 @@ export function sToBigInt(value: number | string): bigint {
 /**
  * Math.max() for a mixed array of BigInts, Numbers, and Strings
  * @param {Array<T = BigIntLike>} arr Array of T (T by default can be a mix of BigInts, Numbers, and/or Strings)
- * @returns {T = BigIntLike} Returns the max entry
+ * @returns {T = BigIntLike} Returns the max entry, or undefined if the array is empty
  */
-export function max<T = BigIntLike>(arr: Array<T>): T {
+export function max<T = BigIntLike>(arr: Array<T>): T | undefined {
   if (!Array.isArray(arr)) throw new Error('Input must be an array');
   if (!arr.every(isBigIntLike)) throw new Error('Array must contain only BigInt-like values');
   return arr.reduce((max, cur) => cur > max ? cur : max, arr[0]);
@@ -50,9 +50,9 @@ export function max<T = BigIntLike>(arr: Array<T>): T {
 /**
  * Math.min() for a mixed array of BigInts, Numbers, and Strings
  * @param {Array<T = BigIntLike>} arr Array of T (T by default can be a mix of BigInts, Numbers, and/or Strings)
- * @returns {T = BigIntLike} Returns the min entry
+ * @returns {T = BigIntLike} Returns the min entry, or undefined if the array is empty
  */
-export function min<T = BigIntLike>(arr: Array<T>): T {
+export function min<T = BigIntLike>(arr: Array<T>): T | undefined {
   if (!Array.isArray(arr)) throw new Error('Input must be an array');
   if (!arr.every(isBigIntLike)) throw new Error('Array must contain only BigInt-like values');
   return arr.reduce((min, cur) => cur < min ? cur : min, arr[0]);

@@ -844,7 +844,7 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
       throw new Error('Cannot scan more than 10000 blocks at a time. Please limit your search with startBlock and endBlock');
     }
 
-    windowSize = Utils.BI.min<bigint>([windowSize, endBlock - startBlock]);
+    windowSize = Utils.BI.min<bigint>([windowSize, endBlock - startBlock]) as bigint;
     const tokenTransfers: Partial<Web3Types.TransactionInfo>[] = [];
     while (windowSize >= 0n) {
       const [sent, received] = await Promise.all([
@@ -861,7 +861,7 @@ export class BaseEVMStateProvider extends InternalStateProvider implements IChai
       ]);
       tokenTransfers.push(...this.convertTokenTransfers([...sent, ...received]));
       endBlock -= windowSize + 1n;
-      windowSize = Utils.BI.min<bigint>([windowSize, endBlock - startBlock]);
+      windowSize = Utils.BI.min<bigint>([windowSize, endBlock - startBlock]) as bigint;
     }
     return tokenTransfers;
   }
