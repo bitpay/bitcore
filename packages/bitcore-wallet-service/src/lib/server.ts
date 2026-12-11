@@ -615,11 +615,19 @@ export class WalletService implements IWalletService {
     let pubKey;
 
     // Validate before applying defaults or calling helpers that assume strings.
-    // Ids are also used in storage queries, where an object would act as a query operator.
-    for (const field of ['chain', 'coin', 'network', 'id', 'tssKeyId', 'tssKeygenCopayerId']) {
+    // Ids are also used in storage queries, where an object would act as a query operator,
+    // and the remaining fields are stored on the wallet as given.
+    for (const field of [
+      'chain', 'coin', 'network', 'id', 'tssKeyId', 'tssKeygenCopayerId',
+      'name', 'hardwareSourcePublicKey', 'clientDerivedPublicKey'
+    ]) {
       if (opts[field] != null && typeof opts[field] !== 'string') {
         return cb(new ClientError(`Invalid ${field}`));
       }
+    }
+    // A string or array would pass the TSS version range check by coercion.
+    if (opts.tssVersion != null && typeof opts.tssVersion !== 'number') {
+      return cb(new ClientError('Invalid tssVersion'));
     }
 
     opts.coin = opts.coin || Defaults.COIN;

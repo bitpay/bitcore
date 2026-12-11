@@ -538,6 +538,25 @@ describe('Wallet service', function() {
         (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
       });
 
+      it('should reject wrongly typed stored fields without storing a wallet', async function() {
+        for (const [field, value] of [
+          ['name', { a: 1 }],
+          ['name', ['my wallet']],
+          ['hardwareSourcePublicKey', { $regex: '.*' }],
+          ['clientDerivedPublicKey', ['key']],
+          ['tssVersion', '1.3'],
+          ['tssVersion', [1.3]]
+        ] as const) {
+          const response = await postWallet({ [field]: value });
+          response.statusCode.should.equal(400);
+          response.body.should.deep.equal({ code: 'BADREQUEST', message: `Invalid ${field}` });
+        }
+        (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+
+        const response = await postWallet({ hardwareSourcePublicKey: TestData.keyPair.pub });
+        response.statusCode.should.equal(200);
+      });
+
       it('should reject non-integer copayer counts without storing a wallet', async function() {
         for (const counts of [{ m: '1', n: 1 }, { m: 1, n: '1' }, { m: 1.5, n: 2 }, { m: [1], n: [1] }]) {
           const response = await postWallet(counts);
