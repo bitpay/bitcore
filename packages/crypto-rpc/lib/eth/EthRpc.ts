@@ -1,6 +1,6 @@
 import EventEmitter from 'events';
 import util from 'util';
-import { Web3, type Web3Types, ethers } from '@bitpay-labs/crypto-wallet-core';
+import { Utils, Web3, type Web3Types, ethers } from '@bitpay-labs/crypto-wallet-core';
 import promptly from 'promptly';
 import * as utils from '../utils';
 import { chainConfig } from './chains';
@@ -356,10 +356,10 @@ export class EthRpc {
       return defaultEstimate as bigint;
     }
     if (percentileFees.length === 1) {
-      return utils.BI.max([toBI(percentileFees[0]), defaultEstimate]) as bigint;
+      return Utils.BI.max([toBI(percentileFees[0]), defaultEstimate]) as bigint;
     }
     const estimate = this._calculateFeeEstimate(percentileFees);
-    return utils.BI.max([estimate, defaultEstimate]) as bigint;
+    return Utils.BI.max([estimate, defaultEstimate]) as bigint;
   }
 
   /**
@@ -484,7 +484,7 @@ export class EthRpc {
         percentileValue = cache.get(block.number)![percentileKey];
       } else {
         const _fees = getFees ? getFees(block.transactions) : block.transactions.map((tx) => tx.gasPrice);
-        const feesSorted = utils.BI.sortDesc(_fees);
+        const feesSorted = Utils.BI.sortDesc(_fees);
         percentileValue = feesSorted[Math.floor(feesSorted.length * (percentile / 100)) - Math.floor(percentile / 100)];
       }
       if (percentileValue == null) {
@@ -510,12 +510,10 @@ export class EthRpc {
    * @returns {bigint} The calculated fee estimate.
    */
   _calculateFeeEstimate(fees: EthNumberLike[]): bigint {
-    // The BI helpers accept and return any BigInt-like value; here every
-    // input is a bigint, so the results are too.
-    const shortAverage = utils.BI.avgCeil(fees.slice(0, fees.length / 2)) as bigint;
-    const longAverage = utils.BI.avgCeil(fees) as bigint;
-    const divergence = utils.BI.abs(shortAverage - longAverage) as bigint;
-    return (utils.BI.max([shortAverage, longAverage]) as bigint) + divergence;
+    const shortAverage = Utils.BI.avgCeil(fees.slice(0, fees.length / 2));
+    const longAverage = Utils.BI.avgCeil(fees);
+    const divergence = Utils.BI.abs(shortAverage - longAverage);
+    return (Utils.BI.max([shortAverage, longAverage]) as bigint) + divergence;
   }
 
   /**
