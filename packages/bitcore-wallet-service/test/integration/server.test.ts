@@ -11380,6 +11380,57 @@ describe('Wallet service', function() {
       txp = txs[0];
     });
 
+    it('should remove the TSS signing session of every raw of an account-chain proposal', async function() {
+      const evmTxp = Model.TxProposal.create({
+        walletId: wallet.id,
+        coin: 'eth',
+        chain: 'eth',
+        network: 'livenet',
+        outputs: [{
+          toAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+          amount: 0
+        }, {
+          toAddress: '0x5217493257fCbF209580342E6929e20d2AC914f1',
+          amount: 0
+        }],
+        inputs: [{ path: 'm/0/0' }],
+        feePerKb: 100e2,
+        creatorId: wallet.copayers[0].id,
+      });
+      evmTxp.status = 'pending';
+      await util.promisify(server.storage.storeTx).call(server.storage, wallet.id, evmTxp);
+      const removeTssSigSession = sinon.spy(server.storage, 'removeTssSigSession');
+
+      await util.promisify(server.removePendingTx).call(server, { txProposalId: evmTxp.id });
+
+      removeTssSigSession.args.map(([arg]) => arg.id).should.deep.equal([`${evmTxp.id}:input0`, `${evmTxp.id}:input1`]);
+    });
+
+    it('should remove the TSS signing session of every input of a UTXO proposal', async function() {
+      await helpers.stubUtxos(server, wallet, [1, 2]);
+      const utxoTxp = await helpers.createAndPublishTx(server, {
+        outputs: [{
+          toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',
+          amount: 2.5e8
+        }],
+        feePerKb: 100e2,
+      }, TestData.copayers[0].privKey_1H_0);
+      const removeTssSigSession = sinon.spy(server.storage, 'removeTssSigSession');
+
+      await util.promisify(server.removePendingTx).call(server, { txProposalId: utxoTxp.id });
+
+      removeTssSigSession.args.map(([arg]) => arg.id).should.deep.equal([`${utxoTxp.id}:input0`, `${utxoTxp.id}:input1`]);
+    });
+
+    it('should return the error if the proposal cannot be removed', async function() {
+      sinon.stub(server.storage, 'removeTx').yields(new Error('db down'));
+      const removeTssSigSession = sinon.spy(server.storage, 'removeTssSigSession');
+
+      await assert.rejects(util.promisify(server.removePendingTx).call(server, { txProposalId: txp.id }), { message: 'db down' });
+
+      removeTssSigSession.called.should.equal(false);
+    });
+
     it('should allow creator to remove an unsigned TX', function(done) {
       server.removePendingTx({
         txProposalId: txp.id
