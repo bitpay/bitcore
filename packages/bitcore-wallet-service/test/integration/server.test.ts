@@ -1814,6 +1814,90 @@ describe('Wallet service', function() {
       });
     });
 
+    describe('wrongly typed or failing joins', function() {
+      async function join(server: WalletService, opts) {
+        return new Promise<{ err: any; result: any }>(resolve => {
+          server.joinWallet(opts, (err, result) => resolve({ err, result }));
+        });
+      }
+
+      it('should reject wrongly typed copayer fields without adding a copayer', async function() {
+        const server = new WalletService();
+        const walletId = await util.promisify(server.createWallet).call(server, {
+          name: 'my wallet', m: 1, n: 2, pubKey: TestData.keyPair.pub
+        });
+
+        for (const [field, value, message] of [
+          ['name', { a: 1 }, 'Invalid copayer name'],
+          ['name', ['me'], 'Invalid copayer name'],
+          ['hardwareSourcePublicKey', { $regex: '.*' }, 'Invalid hardwareSourcePublicKey'],
+          ['clientDerivedPublicKey', ['key'], 'Invalid clientDerivedPublicKey'],
+          ['customData', { $gt: '' }, 'Invalid customData']
+        ] as const) {
+          const copayerOpts = helpers.getSignedCopayerOpts({
+            walletId,
+            name: 'me',
+            xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
+            requestPubKey: TestData.copayers[0].pubKey_1H_0,
+            [field]: value
+          });
+          const { err, result } = await join(server, copayerOpts);
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal(message);
+        }
+
+        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
+        wallet.copayers.length.should.equal(0);
+      });
+
+      for (const failure of ['rejected TSS session lookup', 'throwing copayer id derivation']) {
+        it(`should answer a ${failure} with an error and release the wallet lock`, async function() {
+          const server = new WalletService();
+          const xPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
+          const session = TssKeyGenModel.create({
+            id: 'tss-join-failure-test-session',
+            message: { partyId: 0, broadcastMessages: [], p2pMessages: [], publicKey: 'dummy', round: 0 },
+            n: 1,
+            copayerId: Model.Copayer.xPubToCopayerId('btc', xPubKey),
+            version: Defaults.TSS_KEYGEN_SCHEME_VERSION
+          });
+          session.sharedPublicKey = 'dummy-shared-public-key';
+          await server.storage.db.collection('tss_keygen').deleteMany({ id: session.id });
+          await server.storage.storeTssKeyGenSession({ doc: session });
+          const walletId = await util.promisify(server.createWallet).call(server, {
+            name: 'tss wallet', m: 1, n: 1, pubKey: TestData.keyPair.pub, tssKeyId: session.id
+          });
+
+          const cause = Object.assign(new Error('connect ECONNREFUSED mongo.internal:27017'), { code: 11600 });
+          const stub = failure === 'rejected TSS session lookup'
+            ? sinon.stub(helpers.getStorage(), 'fetchTssKeyGenSession').rejects(cause)
+            : sinon.stub(Model.Copayer, 'xPubToCopayerId').throws(cause);
+          const logError = sinon.stub(logger, 'error');
+          const copayerOpts = helpers.getSignedCopayerOpts({
+            walletId,
+            name: 'me',
+            xPubKey,
+            requestPubKey: TestData.copayers[0].pubKey_1H_0
+          });
+
+          const failed = await join(server, copayerOpts);
+          should.not.exist(failed.result);
+          failed.err.should.not.be.instanceOf(ClientError);
+          failed.err.message.should.equal('Internal server error');
+          should.not.exist(failed.err.code);
+          sinon.assert.calledOnce(logError);
+          sinon.assert.match(logError.firstCall.args, [sinon.match.string, sinon.match.same(cause)]);
+          (await server.storage.db.collection('locks').countDocuments({})).should.equal(0);
+
+          stub.restore();
+          const joined = await join(server, copayerOpts);
+          should.not.exist(joined.err);
+          joined.result.wallet.copayers.length.should.equal(1);
+        });
+      }
+    });
+
     // SECURITY: this guards against a copayer joining a TSS wallet without ever being checked
     // against the key generation session's participant list.
     describe('TSS wallets (non-participant bypass)', function() {

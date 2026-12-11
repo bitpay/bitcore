@@ -1245,7 +1245,13 @@ export class WalletService implements IWalletService {
     // xPubKey regardless of these two fields, so this doesn't restrict any flow this repo's
     // own client exercises - see the TSS-participant comment below for how that was confirmed.
     if (!checkRequired(opts, ['walletId', 'name', 'requestPubKey', 'copayerSignature', 'xPubKey'], cb)) return;
-    if (!opts.name) return cb(new ClientError('Invalid copayer name'));
+    if (!opts.name || typeof opts.name !== 'string') return cb(new ClientError('Invalid copayer name'));
+    // These are stored on the copayer as given.
+    for (const field of ['hardwareSourcePublicKey', 'clientDerivedPublicKey', 'customData']) {
+      if (opts[field] != null && typeof opts[field] !== 'string') {
+        return cb(new ClientError(`Invalid ${field}`));
+      }
+    }
 
     opts.coin = opts.coin || Defaults.COIN;
     if (!opts.chain) {
@@ -1270,8 +1276,10 @@ export class WalletService implements IWalletService {
     }
 
     this.walletId = opts.walletId;
-    this._runLocked(cb, cb => {
-      this.storage.fetchWallet(opts.walletId, async (err, wallet) => {
+    this._runLocked(cb, lockedCb => {
+      // Called at most once, so a throw after a reply cannot answer the request twice.
+      const cb = _.once(lockedCb);
+      const onWallet = async (err, wallet) => {
         if (err) return cb(err);
         if (!wallet) return cb(Errors.WALLET_NOT_FOUND);
 
@@ -1333,6 +1341,15 @@ export class WalletService implements IWalletService {
         if (wallet.copayers.length == wallet.n) return cb(Errors.WALLET_FULL);
 
         this._addCopayerToWallet(wallet, opts, cb);
+      };
+
+      this.storage.fetchWallet(opts.walletId, (err, wallet) => {
+        // This runs inside a storage callback: an error thrown by onWallet would be unhandled
+        // and exit the process, and the wallet lock would stay held. Answer it here instead.
+        onWallet(err, wallet).catch(err => {
+          logger.error('Error joining wallet:', err);
+          cb(new Error('Internal server error'));
+        });
       });
     });
   }
