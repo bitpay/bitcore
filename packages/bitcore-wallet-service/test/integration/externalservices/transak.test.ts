@@ -1860,4 +1860,148 @@ describe('Transak integration', () => {
       });
     });
   });
+
+  describe('#handleWebhook', () => {
+    let body;
+
+    function buildTransakJwt(payload, secret) {
+      const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+      const payloadEncoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+      const signingInput = `${header}.${payloadEncoded}`;
+      const signature = crypto.createHmac('sha256', secret).update(signingInput).digest('base64url');
+      return `${signingInput}.${signature}`;
+    }
+
+    const signedReq = (secret: string) => ({
+      headers: {},
+      body: { data: buildTransakJwt({ webhookData: { id: 'order1', updatedAt: '2024-01-01T00:05:00.000Z' }, eventID: 'ORDER_COMPLETED' }, secret) }
+    });
+
+    beforeEach(() => {
+      server.externalServices.transak.request = fakeRequest;
+      const webhookData = {
+        id: 'order1',
+        status: 'COMPLETED',
+        createdAt: '2024-01-01T00:00:00.000Z',
+        updatedAt: '2024-01-01T00:05:00.000Z',
+        fiatAmount: 100,
+        fiatCurrency: 'USD',
+        cryptoAmount: 0.002,
+        cryptoCurrency: 'BTC',
+        paymentOptionId: 'usd_bank_transfer',
+        walletAddress: 'bc1qxyz',
+        userId: 'user1'
+      };
+      body = { data: buildTransakJwt({ webhookData, eventID: 'ORDER_COMPLETED' }, PARTNER_TOKEN) };
+      req = { headers: {}, body };
+    });
+
+    it('should verify and parse a valid webhook payload', async () => {
+      const { event } = await server.externalServices.transak.handleWebhook(req);
+      event.partner.should.equal('transak');
+      event.externalId.should.equal('order1');
+      event.status.should.equal('COMPLETED');
+      event.eventName.should.equal('ORDER_COMPLETED');
+      event.updatedAt.should.equal('2024-01-01T00:05:00.000Z');
+      event.deliveryVersion.should.equal('2024-01-01T00:05:00.000Z');
+      event.fiatAmount.should.equal(100);
+      event.fiatCurrency.should.equal('USD');
+      event.cryptoAmount.should.equal(0.002);
+      event.cryptoCurrency.should.equal('BTC');
+      event.paymentMethod.should.equal('usd_bank_transfer');
+      event.walletAddress.should.equal('bc1qxyz');
+      event.userId.should.equal('user1');
+      event.env.should.equal('production');
+    });
+
+    it('should verify with the partner token shared with the other Transak requests', async () => {
+      await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
+      const otherInstance = new TransakService(server.storage, server.lock);
+      otherInstance.request = fakeRequest;
+      const { event } = await otherInstance.handleWebhook(req);
+      event.env.should.equal('production');
+      refreshCalls.length.should.equal(1);
+    });
+
+    it('should resolve env to sandbox when the sandbox partner token verifies', async () => {
+      tokens = ['productionToken', 'sandboxToken'];
+      const { event } = await server.externalServices.transak.handleWebhook(signedReq('sandboxToken'));
+      event.env.should.equal('sandbox');
+      refreshCalls.length.should.equal(2);
+    });
+
+    it('should refresh once and verify when the delivery is signed with a newer partner token', async () => {
+      delete config.transak.sandbox;
+      tokens = ['staleToken', 'freshToken'];
+      await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
+      await updatePartnerTokenCache({ $set: { 'result.fetchedAt': Date.now() - 60 * 60 * 1000 } });
+      const { event } = await server.externalServices.transak.handleWebhook(signedReq('freshToken'));
+      event.env.should.equal('production');
+      refreshCalls.length.should.equal(2);
+    });
+
+    it('should throw if the JWT signature does not match, without refreshing a recently fetched token', async () => {
+      for (let i = 0; i < 3; i++) {
+        try {
+          await server.externalServices.transak.handleWebhook(signedReq('wrongSecret'));
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal('Transak webhook signature verification failed');
+        }
+      }
+      refreshCalls.length.should.equal(2);
+    });
+
+    it('should not send an empty x-user-ip when refreshing the partner token', async () => {
+      await server.externalServices.transak.handleWebhook(req);
+      should.not.exist(refreshCalls[0].opts.headers['x-user-ip']);
+    });
+
+    it('should throw if the JWT data field is missing', async () => {
+      req.body = {};
+      try {
+        await server.externalServices.transak.handleWebhook(req);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Transak webhook missing JWT data field');
+      }
+    });
+
+    it('should throw a retryable error if the partner token cannot be fetched', async () => {
+      refreshStatus = 500;
+      try {
+        await server.externalServices.transak.handleWebhook(req);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Transak webhook access token unavailable');
+        err.retryable.should.equal(true);
+      }
+    });
+
+    it('should throw a retryable error if the token of the signing env could not be fetched', async () => {
+      tokens = ['sandboxToken'];
+      server.externalServices.transak.request = {
+        ...fakeRequest,
+        post: (url, opts, cb) => url.startsWith(config.transak.production.api)
+          ? cb(new Error('network error'), null)
+          : fakeRequest.post(url, opts, cb),
+      };
+      try {
+        await server.externalServices.transak.handleWebhook(req);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.retryable.should.equal(true);
+      }
+    });
+
+    it('should return error if transak is commented in config', async () => {
+      config.transak = undefined;
+      try {
+        await server.externalServices.transak.handleWebhook(req);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Transak missing credentials');
+      }
+    });
+  });
 });

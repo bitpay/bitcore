@@ -197,15 +197,20 @@ module.exports = {
   suspendedChains: [],
   staticRoot: '/tmp/static'
   // banxa : {
+  //   webhooksEnabled: false,
   //   sandbox: {
   //     api: 'https://bitpay.banxa-sandbox.com/api',
   //     apiKey: 'banxa_sandbox_api_key_here',
   //     secretKey: 'banxa_sandbox_secret_key_here',
+  //     webhookSecretKey: 'banxa_sandbox_webhook_secret_key_here',
+  //     webhookPath: '/bws/api/v1/service/banxa/webhook',
   //   },
   //   production: {
   //     api: 'https://bitpay.banxa-sandbox.com/api',
   //     apiKey: 'banxa_production_api_key_here',
   //     secretKey: 'banxa_production_secret_key_here',
+  //     webhookSecretKey: 'banxa_production_webhook_secret_key_here',
+  //     webhookPath: '/bws/api/v1/service/banxa/webhook',
   //   },
   //   sandboxWeb: {
   //     api: 'https://bitpay.banxa-sandbox.com/api',
@@ -219,6 +224,7 @@ module.exports = {
   //   },
   // },
   // moonpay: {
+  //   webhooksEnabled: false,
   //   sandbox: {
   //     apiKey: 'moonpay_sandbox_api_key_here',
   //     api: 'https://api.moonpay.dev',
@@ -234,6 +240,8 @@ module.exports = {
   //     sellWidgetApi: 'https://sell.moonpay.com',
   //     secretKey: 'moonpay_production_secret_key_here',
   //     secretKeyEmbedded: 'moonpay_production_secret_key_embedded_here',
+  //     webhookSecretKey: 'moonpay_production_webhook_secret_key_here',
+  //     webhookSecretKeyEmbedded: 'moonpay_production_webhook_secret_key_embedded_here',
   //   },
   //   sandboxWeb: {
   //     apiKey: 'moonpay_sandbox_web_api_key_here',
@@ -251,17 +259,21 @@ module.exports = {
   //   }
   // },
   // ramp: {
+  //   webhooksEnabled: false,
+  //   webhookCallbackBaseUrl: 'https://bws.bitpay.com/bws/api',
   //   sandbox: {
   //     apiKey: 'ramp_sandbox_api_key_here',
   //     api: 'https://api.demo.rampnetwork.com/api',
   //     widgetApi: 'https://app.demo.rampnetwork.com/',
   //     signingKey: 'ramp_sandbox_signing_key_here',
+  //     webhookSigningKey: 'ramp_sandbox_webhook_signing_key_here',
   //   },
   //   production: {
   //     apiKey: 'ramp_production_api_key_here',
   //     api: 'https://api.rampnetwork.com/api',
   //     widgetApi: 'https://app.rampnetwork.com/',
   //     signingKey: 'ramp_production_signing_key_here',
+  //     webhookSigningKey: 'ramp_production_webhook_signing_key_here',
   //   },
   //   sandboxWeb: {
   //     apiKey: 'ramp_sandbox_web_api_key_here',
@@ -277,15 +289,18 @@ module.exports = {
   //   }
   // },
   // sardine: {
+  //   webhooksEnabled: false,
   //   sandbox: {
   //     api: 'https://api.sandbox.sardine.ai',
   //     secretKey: 'sardine_sandbox_secret_key_here',
   //     clientId: 'sardine_sandbox_client_id_here',
+  //     webhookSecret: 'sardine_sandbox_webhook_secret_here',
   //   },
   //   production: {
   //     api: 'https://api.sardine.ai/v1',
   //     secretKey: 'sardine_production_secret_key_here',
   //     clientId: 'sardine_production_client_id_here',
+  //     webhookSecret: 'sardine_production_webhook_secret_here',
   //   },
   //   sandboxWeb: {
   //     api: 'https://api.sandbox.sardine.ai',
@@ -299,6 +314,7 @@ module.exports = {
   //   }
   // },
   // simplex: {
+  //   webhooksEnabled: false,
   //   sandbox: {
   //     apiKey: 'simplex_sandbox_api_key_here',
   //     api: 'https://sandbox.test-simplexcc.com',
@@ -306,6 +322,7 @@ module.exports = {
   //     appProviderId: 'simplex_provider_id_here',
   //     appSellRefId: 'simplex_sell_ref_id_here',
   //     publicKey: 'simplex_sandbox_public_key_here',
+  //     publicKeyWebhook: 'simplex_sandbox_webhook_public_key_here',
   //   },
   //   production: {
   //     apiKey: 'simplex_production_api_key_here',
@@ -314,6 +331,7 @@ module.exports = {
   //     appProviderId: 'simplex_provider_id_here',
   //     appSellRefId: 'simplex_sell_ref_id_here',
   //     publicKey: 'simplex_public_key_here',
+  //     publicKeyWebhook: 'simplex_production_webhook_public_key_here',
   //   },
   //   sandboxWeb: {
   //     apiKey: 'simplex_sandbox_web_api_key_here',
@@ -365,6 +383,7 @@ module.exports = {
   //   },
   // },
   // transak: {
+  //   webhooksEnabled: false,
   //   sandbox: {
   //     api: 'https://api-stg.transak.com',
   //     widgetApi: 'https://api-gateway-stg.transak.com',
@@ -432,6 +451,10 @@ module.exports = {
   // moralis: {
   //   apiKey: 'moralis_api_key_here',
   //   whitelist: []
+  // },
+  // braze: {
+  //   bwsTrackEventApiKey: 'braze_bws_track_event_api_key_here',
+  //   bwsTrackEventApi: 'https://rest.iad-05.braze.com'
   // },
   // To use email notifications uncomment this:
   // emailOpts: {
