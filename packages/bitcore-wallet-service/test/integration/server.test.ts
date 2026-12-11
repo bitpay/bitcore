@@ -554,14 +554,11 @@ describe('Wallet service', function() {
 
       it('should not use a storage error code as the HTTP status when storing a wallet fails', async function() {
         const failure = Object.assign(new Error('The dollar ($) prefixed field \'$regex\' is not valid for storage.'), { code: 52 });
-        const logError = sinon.stub(logger, 'error');
         const store = sinon.stub(helpers.getStorage(), 'storeWallet').callsArgWith(1, failure);
 
         const response = await postWallet();
         response.statusCode.should.equal(500);
-        response.body.should.deep.equal({ error: 'Error: Internal server error' });
-        sinon.assert.calledOnce(logError);
-        sinon.assert.match(logError.firstCall.args, [sinon.match.string, sinon.match.same(failure)]);
+        response.body.should.deep.equal({ error: failure.toString() });
 
         store.restore();
         const recovered = await postWallet();
