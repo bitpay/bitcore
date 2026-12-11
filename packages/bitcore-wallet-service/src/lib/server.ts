@@ -1168,6 +1168,14 @@ export class WalletService implements IWalletService {
    */
   addAccess(opts, cb) {
     if (!checkRequired(opts, ['copayerId', 'requestPubKey', 'signature'], cb)) return;
+    // These are stored on the copayer's new request key as given.
+    for (const field of ['requestPubKey', 'signature']) {
+      if (typeof opts[field] !== 'string') return cb(new ClientError(`Invalid ${field}`));
+    }
+    if (opts.name != null && typeof opts.name !== 'string') return cb(new ClientError('Invalid name'));
+    if (opts.restrictions != null && !WalletService._isValidRestrictions(opts.restrictions)) {
+      return cb(new ClientError('Invalid restrictions'));
+    }
 
     this.storage.fetchCopayerLookup(opts.copayerId).then(copayer => {
       if (!copayer) return cb(Errors.NOT_AUTHORIZED);
@@ -1223,6 +1231,19 @@ export class WalletService implements IWalletService {
     return true;
   }
 
+  /**
+   * Restrictions on a request key are stored but not read. They are documented as a string,
+   * and default to an empty object, so accept a string or a flat object with plain keys and
+   * primitive values.
+   */
+  static _isValidRestrictions(restrictions) {
+    if (typeof restrictions === 'string') return true;
+    if (!restrictions || typeof restrictions !== 'object' || Array.isArray(restrictions)) return false;
+    return Object.entries(restrictions).every(([key, value]) =>
+      /^\w+$/.test(key) && ['boolean', 'number', 'string'].includes(typeof value)
+    );
+  }
+
   static _getCopayerHash(name, xPubKey, requestPubKey) {
     return [name, xPubKey, requestPubKey].join('|');
   }
@@ -1246,7 +1267,13 @@ export class WalletService implements IWalletService {
     // own client exercises - see the TSS-participant comment below for how that was confirmed.
     if (!checkRequired(opts, ['walletId', 'name', 'requestPubKey', 'copayerSignature', 'xPubKey'], cb)) return;
     if (!opts.name || typeof opts.name !== 'string') return cb(new ClientError('Invalid copayer name'));
-    // These are stored on the copayer as given.
+    // These are stored on the copayer as given. The signed copayer hash joins name, xPubKey and
+    // requestPubKey into one string, so the signature does not prove they are strings.
+    for (const field of ['xPubKey', 'requestPubKey', 'copayerSignature']) {
+      if (typeof opts[field] !== 'string') {
+        return cb(new ClientError(`Invalid ${field}`));
+      }
+    }
     for (const field of ['hardwareSourcePublicKey', 'clientDerivedPublicKey', 'customData']) {
       if (opts[field] != null && typeof opts[field] !== 'string') {
         return cb(new ClientError(`Invalid ${field}`));

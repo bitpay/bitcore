@@ -1827,20 +1827,31 @@ describe('Wallet service', function() {
           name: 'my wallet', m: 1, n: 2, pubKey: TestData.keyPair.pub
         });
 
+        const xPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
+        const requestPubKey = TestData.copayers[0].pubKey_1H_0;
+        let nested: any = [requestPubKey];
+        for (let i = 0; i < 200; i++) nested = [nested];
+        // The signed hash joins name, xPubKey and requestPubKey, so these arrays and objects
+        // are still validly signed.
         for (const [field, value, message] of [
           ['name', { a: 1 }, 'Invalid copayer name'],
           ['name', ['me'], 'Invalid copayer name'],
+          ['xPubKey', new Bitcore.HDPublicKey(xPubKey).toObject(), 'Invalid xPubKey'],
+          ['requestPubKey', [requestPubKey], 'Invalid requestPubKey'],
+          ['requestPubKey', nested, 'Invalid requestPubKey'],
+          ['copayerSignature', { r: 1 }, 'Invalid copayerSignature'],
           ['hardwareSourcePublicKey', { $regex: '.*' }, 'Invalid hardwareSourcePublicKey'],
           ['clientDerivedPublicKey', ['key'], 'Invalid clientDerivedPublicKey'],
           ['customData', { $gt: '' }, 'Invalid customData']
         ] as const) {
-          const copayerOpts = helpers.getSignedCopayerOpts({
+          const copayerOpts: any = helpers.getSignedCopayerOpts({
             walletId,
             name: 'me',
-            xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
-            requestPubKey: TestData.copayers[0].pubKey_1H_0,
-            [field]: value
+            xPubKey,
+            requestPubKey,
+            ...(field === 'copayerSignature' ? {} : { [field]: value })
           });
+          if (field === 'copayerSignature') copayerOpts.copayerSignature = value;
           const { err, result } = await join(server, copayerOpts);
           should.not.exist(result);
           err.should.be.instanceOf(ClientError);
@@ -3473,6 +3484,50 @@ describe('Wallet service', function() {
           });
         });
       });
+    });
+
+    describe('#addAccess field types', function() {
+      beforeEach(async function() {
+        ({ server, wallet } = await helpers.createAndJoinWallet(1, 1));
+      });
+
+      async function addAccess(overrides) {
+        return new Promise<{ err: any; result: any }>(resolve => {
+          ws.addAccess({ ...opts, ...overrides }, (err, result) => resolve({ err, result }));
+        });
+      }
+
+      it('should reject wrongly typed fields without adding a request key', async function() {
+        let nested: any = ['x'];
+        for (let i = 0; i < 200; i++) nested = [nested];
+        for (const [field, value] of [
+          ['requestPubKey', [opts.requestPubKey]],
+          ['signature', { r: 1 }],
+          ['name', nested],
+          ['name', { $gt: '' }],
+          ['restrictions', nested],
+          ['restrictions', { $where: 1 }],
+          ['restrictions', { 'a.b': true }],
+          ['restrictions', { cannotProposeTXs: { $gt: '' } }]
+        ] as const) {
+          const { err, result } = await addAccess({ [field]: value });
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal(`Invalid ${field}`);
+        }
+        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+        stored.copayers[0].requestPubKeys.length.should.equal(1);
+      });
+
+      for (const restrictions of [undefined, 'cannotProposeTXs', { cannotProposeTXs: true }]) {
+        it(`should add a request key with restrictions ${JSON.stringify(restrictions)}`, async function() {
+          const { err, result } = await addAccess({ restrictions, name: 'access' });
+          should.not.exist(err);
+          const key = result.wallet.copayers[0].requestPubKeys[0];
+          key.name.should.equal('access');
+          key.restrictions.should.deep.equal(restrictions ?? {});
+        });
+      }
     });
 
     describe('#addAccess 2-2', function() {
