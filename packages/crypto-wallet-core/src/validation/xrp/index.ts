@@ -20,17 +20,8 @@ export class XrpValidation implements IValidation {
     let hash = Buffer.concat([prefix, data]);
     hash = Bitcore.crypto.Hash.sha256(hash);
     hash = Bitcore.crypto.Hash.sha256(hash);
-    const checksum = buffer.subarray(-4).reduce((acc, check, index) => {
-      if (check !== hash[index]) {
-        // Invalid checksum
-        return 0;
-      } else return acc || 1;
-    });
-    if (checksum === 0) {
-      return false;
-    }
-
-    return true;
+    const checksum = buffer.subarray(-4);
+    return checksum.equals(hash.subarray(0, 4));
   }
 
   validateUri(addressUri: string): boolean {
