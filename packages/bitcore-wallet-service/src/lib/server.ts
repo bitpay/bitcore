@@ -4,7 +4,8 @@ import {
   BitcoreLibCash as BitcoreCash,
   BitcoreLibDoge as BitcoreDoge,
   BitcoreLibLtc as BitcoreLtc,
-  Validation
+  Utils as CWCUtils,
+  Validation,
 } from '@bitpay-labs/crypto-wallet-core';
 import * as async from 'async';
 import EmailValidator from 'email-validator';
@@ -97,6 +98,16 @@ let blockchainExplorerOpts;
 let messageBroker: MessageBroker;
 let fiatRateService: FiatRateService;
 let serviceVersion: string;
+
+/**
+ * Passes ClientErrors through. Logs anything else and replaces it with a generic error, so
+ * storage and other internal details do not reach the client.
+ */
+function toClientError(action: string, err) {
+  if (!err || err instanceof ClientError) return err;
+  logger.error(`Error ${action}:`, err);
+  return new Error('Internal server error');
+}
 
 interface IAddress {
   coin: string;
@@ -614,10 +625,19 @@ export class WalletService implements IWalletService {
     let pubKey;
 
     // Validate before applying defaults or calling helpers that assume strings.
-    for (const field of ['chain', 'coin', 'network']) {
+    // Ids are also used in storage queries, where an object would act as a query operator,
+    // and the remaining fields are stored on the wallet as given.
+    for (const field of [
+      'chain', 'coin', 'network', 'id', 'tssKeyId', 'tssKeygenCopayerId',
+      'name', 'hardwareSourcePublicKey', 'clientDerivedPublicKey'
+    ]) {
       if (opts[field] != null && typeof opts[field] !== 'string') {
         return cb(new ClientError(`Invalid ${field}`));
       }
+    }
+    // A string or array would pass the TSS version range check by coercion.
+    if (opts.tssVersion != null && typeof opts.tssVersion !== 'number') {
+      return cb(new ClientError('Invalid tssVersion'));
     }
 
     opts.coin = opts.coin || Defaults.COIN;
@@ -1139,8 +1159,7 @@ export class WalletService implements IWalletService {
     try {
       wallet.addCopayerRequestKey(copayer.id, opts.requestPubKey, opts.signature, opts.restrictions, opts.name);
     } catch (err) {
-      logger.error('Error adding copayer request key:', err);
-      return cb(new Error('Internal server error'));
+      return cb(err);
     }
 
     this.storage.storeWalletAndUpdateCopayersLookup(wallet, err => {
@@ -1166,7 +1185,18 @@ export class WalletService implements IWalletService {
    * @param {string} opts.name  (name for the new access)
    */
   addAccess(opts, cb) {
+    const reply = cb;
+    cb = (err, result?) => reply(toClientError('adding access', err), result);
+
     if (!checkRequired(opts, ['copayerId', 'requestPubKey', 'signature'], cb)) return;
+    // These are stored on the copayer's new request key as given.
+    for (const field of ['requestPubKey', 'signature']) {
+      if (typeof opts[field] !== 'string') return cb(new ClientError(`Invalid ${field}`));
+    }
+    if (opts.name != null && typeof opts.name !== 'string') return cb(new ClientError('Invalid name'));
+    if (opts.restrictions != null && !WalletService._isValidRestrictions(opts.restrictions)) {
+      return cb(new ClientError('Invalid restrictions'));
+    }
 
     this.storage.fetchCopayerLookup(opts.copayerId).then(copayer => {
       if (!copayer) return cb(Errors.NOT_AUTHORIZED);
@@ -1222,6 +1252,21 @@ export class WalletService implements IWalletService {
     return true;
   }
 
+  /**
+   * Restrictions on a request key are stored but not read. They are documented as a string,
+   * and default to an empty object, so accept a string or a flat object with plain keys and
+   * primitive values. Keys must start with a letter and must not be toBSON: the BSON serializer
+   * throws on _bsontype and toBSON keys, and by then storeWalletAndUpdateCopayersLookup has
+   * already deleted the wallet's copayer lookups.
+   */
+  static _isValidRestrictions(restrictions) {
+    if (typeof restrictions === 'string') return true;
+    if (!restrictions || typeof restrictions !== 'object' || Array.isArray(restrictions)) return false;
+    return Object.entries(restrictions).every(([key, value]) =>
+      /^[A-Za-z]\w*$/.test(key) && key !== 'toBSON' && ['boolean', 'number', 'string'].includes(typeof value)
+    );
+  }
+
   static _getCopayerHash(name, xPubKey, requestPubKey) {
     return [name, xPubKey, requestPubKey].join('|');
   }
@@ -1233,6 +1278,9 @@ export class WalletService implements IWalletService {
     opts: JoinWalletOpts,
     cb: (err: ClientError | null, result?: { copayerId: string | null; wallet: Wallet }) => void
   ) {
+    const reply = cb;
+    cb = (err, result?) => reply(toClientError('joining wallet', err), result);
+
     // xPubKey is the canonical copayer identity in the current protocol. Alternate public-key
     // fields are ancillary metadata; supporting an xPubKey-less copayer requires a versioned
     // end-to-end identity protocol rather than a local identity fallback.
@@ -1244,7 +1292,19 @@ export class WalletService implements IWalletService {
     // xPubKey regardless of these two fields, so this doesn't restrict any flow this repo's
     // own client exercises - see the TSS-participant comment below for how that was confirmed.
     if (!checkRequired(opts, ['walletId', 'name', 'requestPubKey', 'copayerSignature', 'xPubKey'], cb)) return;
-    if (!opts.name) return cb(new ClientError('Invalid copayer name'));
+    if (!opts.name || typeof opts.name !== 'string') return cb(new ClientError('Invalid copayer name'));
+    // These are stored on the copayer as given. The signed copayer hash joins name, xPubKey and
+    // requestPubKey into one string, so the signature does not prove they are strings.
+    for (const field of ['xPubKey', 'requestPubKey', 'copayerSignature']) {
+      if (typeof opts[field] !== 'string') {
+        return cb(new ClientError(`Invalid ${field}`));
+      }
+    }
+    for (const field of ['hardwareSourcePublicKey', 'clientDerivedPublicKey', 'customData']) {
+      if (opts[field] != null && typeof opts[field] !== 'string') {
+        return cb(new ClientError(`Invalid ${field}`));
+      }
+    }
 
     opts.coin = opts.coin || Defaults.COIN;
     if (!opts.chain) {
@@ -1269,8 +1329,10 @@ export class WalletService implements IWalletService {
     }
 
     this.walletId = opts.walletId;
-    this._runLocked(cb, cb => {
-      this.storage.fetchWallet(opts.walletId, async (err, wallet) => {
+    this._runLocked(cb, lockedCb => {
+      // Called at most once, so a throw after a reply cannot answer the request twice.
+      const cb = _.once(lockedCb);
+      const onWallet = async (err, wallet) => {
         if (err) return cb(err);
         if (!wallet) return cb(Errors.WALLET_NOT_FOUND);
 
@@ -1332,6 +1394,12 @@ export class WalletService implements IWalletService {
         if (wallet.copayers.length == wallet.n) return cb(Errors.WALLET_FULL);
 
         this._addCopayerToWallet(wallet, opts, cb);
+      };
+
+      this.storage.fetchWallet(opts.walletId, (err, wallet) => {
+        // This runs inside a storage callback: an error thrown by onWallet would be unhandled
+        // and exit the process, and the wallet lock would stay held. Answer it here instead.
+        onWallet(err, wallet).catch(err => cb(err));
       });
     });
   }
@@ -2214,76 +2282,87 @@ export class WalletService implements IWalletService {
     });
   }
 
-  _sampleFeeLevels(chain, network, points, cb) {
+  async _sampleFeeLevels(chain: string, network:string, points: number[], opts?: { txType?: number }) {
+    opts = opts || {};
     const bc = this._getBlockchainExplorer(chain, network);
-    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
-    bc.estimateFee(points, (err, result) => {
-      if (err) {
-        this.logw('Error estimating fee:', err);
-        return cb(err);
+    if (!bc) throw new Error('Could not get blockchain explorer instance');
+    const result: { [nbBlocks: number]: number } = {};
+    const estimateFee = util.promisify(bc.estimateFee).bind(bc);
+    try {
+      for (const nbBlocks of points) {
+        const feeResult: number = await estimateFee({ chain, network, nbBlocks, ...opts });
+        result[nbBlocks] = feeResult;
       }
+    } catch (err) {
+      this.logw('Error estimating fee:', err);
+      throw err;
+    }
 
-      const failed = [];
-      const levels = _.fromPairs(
-        points.map(p => {
-          const feePerKb = Utils.isObject(result) && result[p] && Utils.isNumber(result[p]) ? +result[p] : -1;
-          if (feePerKb < 0) failed.push(p);
+    const failed: number[] = [];
+    const levels = Object.fromEntries<number>(
+      points.map(p => {
+        const feePerKb = Utils.isObject(result) && result[p] && Utils.isNumber(result[p]) ? +result[p] : -1;
+        if (feePerKb < 0) failed.push(p);
 
-          // NOTE: ONLY BTC/BCH/DOGE/LTC expect feePerKb to be Bitcoin amounts
-          // EVM expects wei, Solana expects Lamports.
+        // NOTE: ONLY BTC/BCH/DOGE/LTC expect feePerKb to be Bitcoin amounts
+        // EVM expects wei, Solana expects Lamports.
 
-          return ChainService.convertFeePerKb(chain, p, feePerKb);
-        })
-      );
+        return ChainService.convertFeePerKb(chain, p, feePerKb);
+      })
+    );
 
-      if (failed.length) {
-        const logger = network == 'livenet' ? this.logw : this.logi;
-        logger.call(this, 'Could not compute fee estimation in ' + network + ': ' + failed.join(', ') + ' blocks.');
-      }
+    if (failed.length) {
+      const logger = network == 'livenet' ? this.logw : this.logi;
+      logger.call(this, 'Could not compute fee estimation in ' + network + ': ' + failed.join(', ') + ' blocks.');
+    }
 
-      return cb(null, levels, failed.length);
-    });
+    return { levels, nFailed: failed.length };
   }
 
-  estimateFee(opts) {
-    opts = opts || {};
-    return new Promise((resolve, reject) => {
+  async estimateFee(opts: { chain: string; network: string; nbBlocks: number; txType?: number }) {
+    try {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
-      if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
-      bc.estimateFeeV2(opts, (err, result) => {
-        if (err) {
-          this.logw('Error estimating fee:', err);
-          return reject(err);
-        }
-        return resolve(result);
-      });
-    });
+      if (!bc) throw new Error('Could not get blockchain explorer instance');
+      
+      const result = await util.promisify(bc.estimateFee).call(bc, opts);
+      return result;
+    } catch (err) {
+      this.logw('Error estimating fee:', err);
+      throw err;
+    }
   }
 
-  estimatePriorityFee(opts) {
-    opts = opts || {};
-    return new Promise((resolve, reject) => {
+  async estimatePriorityFee(opts: { chain: string; network: string; percentile?: number }) {
+    try {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
-      if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
-      bc.estimatePriorityFee(opts, (err, result) => {
-        if (err) {
-          this.logw('Error estimating priority fee:', err);
-          return reject(err);
-        }
-        return resolve(result);
-      });
-    });
+      if (!bc) throw new Error('Could not get blockchain explorer instance');
+      
+      opts.percentile = opts.percentile ?? Defaults.DEFAULT_PRIORITY_PERCENTILE;
+      const result = await util.promisify(bc.estimatePriorityFee).call(bc, opts);
+      return result;
+    } catch (err) {
+      this.logw('Error estimating priority fee:', err);
+      throw err;
+    }
   }
 
   /**
    * Returns fee levels for the current state of the network.
-   * @param {Object} opts
-   * @param {string} [opts.coin = 'btc'] - The coin to estimate fee levels from.
-   * @param {string} [opts.chain = 'btc'] - The coin to estimate fee levels from.
-   * @param {string} [opts.network = 'livenet'] - The Bitcoin network to estimate fee levels from.
    * @returns {Object} feeLevels - A list of fee levels & associated amount per kB in satoshi.
    */
-  getFeeLevels(opts, cb) {
+  getFeeLevels(opts: {
+    /**
+     * @deprecated Use chain instead. Legacy wallets use coin
+     * The coin to estimate fee levels from.
+     */
+    coin?: string;
+    /** The chain to estimate fee levels from. Optional because legacy wallets don't have chain */
+    chain?: string;
+    /** Network to estimate fee levels from. */
+    network?: string;
+    /** The transaction type for fee calculation (EVM only) */
+    txType?: string;
+  }, cb) {
     opts = opts || {};
 
     opts.chain = opts.chain || Defaults.CHAIN;
@@ -2292,67 +2371,83 @@ export class WalletService implements IWalletService {
     opts.network = Utils.getNetworkName(opts.chain, opts.network) || 'livenet';
     if (!Utils.checkValueInCollection(opts.network, Constants.NETWORKS[opts.chain])) return cb(new ClientError('Invalid network'));
 
-    const cacheKey = 'feeLevel:' + opts.chain + ':' + opts.network;
+    if (!CWCUtils.isEvmChain(opts.chain) || opts.txType != '2') {
+      // Normalize so the cache isn't polluted/duplicated with non-EVM/inferred txTypes.
+      // EVM: txType='0' is the same as txType=undefined (inferred default), so normalize to undefined.
+      // XRP: supports txType, but it doesn't affect fee esimates, so we ignore it.
+      opts.txType = undefined; 
+    }
 
-    this.storage.checkAndUseGlobalCache(cacheKey, Defaults.FEE_LEVEL_CACHE_DURATION, (err, values, oldvalues) => {
-      if (err) return cb(err);
-      if (values) return cb(null, values, true);
+    const cacheKey = 'feeLevel:' + opts.chain + ':' + opts.network + (opts.txType ? ':txType-' + opts.txType : '');
 
-      const feeLevels = Defaults.FEE_LEVELS[opts.chain];
+    this.storage.checkAndUseGlobalCache(cacheKey, Defaults.FEE_LEVEL_CACHE_DURATION, async (cacheErr, cacheValues, expiredCacheValues) => {
+      if (cacheErr) return cb(cacheErr);
+      if (cacheValues) return cb(null, cacheValues, true);
 
-      /*
-      if (opts.chain === 'doge') {
-        const defaultDogeFeeLevels = feeLevels[0];
-        const result: {
-          feePerKb?: number;
-          nbBlocks?: number;
-          level: string;
-        } = {
-          level: defaultDogeFeeLevels.name,
-          nbBlocks: defaultDogeFeeLevels.nbBlocks,
-          feePerKb: defaultDogeFeeLevels.defaultValue
-        };
-        return cb(null, [result]);
-      }
-      */
+      try {
+        const feeLevels = Defaults.FEE_LEVELS[opts.chain];
 
-      const samplePoints = () => {
-        const definedPoints = _.uniq(feeLevels.map(lvl => lvl.nbBlocks));
-        return _.uniq(
-          _.flatten(
-            definedPoints.map((p: number) => {
-              return _.range(p, p + Defaults.FEE_LEVELS_FALLBACK + 1);
-            })
-          )
-        );
-      };
-
-      const getFeeLevel = (feeSamples, level, n, fallback) => {
-        let result;
-
-        if (feeSamples[n] >= 0) {
-          result = {
-            nbBlocks: n,
-            feePerKb: feeSamples[n]
+        /*
+        if (opts.chain === 'doge') {
+          const defaultDogeFeeLevels = feeLevels[0];
+          const result: {
+            feePerKb?: number;
+            nbBlocks?: number;
+            level: string;
+          } = {
+            level: defaultDogeFeeLevels.name,
+            nbBlocks: defaultDogeFeeLevels.nbBlocks,
+            feePerKb: defaultDogeFeeLevels.defaultValue
           };
-        } else {
-          if (fallback > 0) {
-            result = getFeeLevel(feeSamples, level, n + 1, fallback - 1);
-          } else {
-            result = {
-              feePerKb: level.defaultValue,
-              nbBlocks: null
-            };
-          }
+          return cb(null, [result]);
         }
-        return result;
-      };
+        */
 
-      this._sampleFeeLevels(opts.chain, opts.network, samplePoints(), (err, feeSamples, failed) => {
-        if (err) {
-          if (oldvalues) {
+        const samplePoints = () => {
+          const uniqify = (arr: number[]) => Array.from(new Set(arr));
+          const definedPoints = uniqify(feeLevels.map(lvl => lvl.nbBlocks));
+          return uniqify(
+            definedPoints.flatMap((p: number) => {
+              return Utils.range(p, p + Defaults.FEE_LEVELS_FALLBACK + 1);
+            })
+          );
+        };
+
+        const getFeeLevel = (feeSamples, level, n, fallback) => {
+          let result;
+
+          if (feeSamples[n] >= 0) {
+            result = {
+              nbBlocks: n,
+              feePerKb: feeSamples[n]
+            };
+          } else {
+            if (fallback > 0) {
+              result = getFeeLevel(feeSamples, level, n + 1, fallback - 1);
+            } else {
+              result = {
+                feePerKb: level.defaultValue,
+                nbBlocks: null
+              };
+            }
+          }
+          return result;
+        };
+
+        // We only care about EVM txType (0/legacy or 2/EIP-1559).
+        // XRP also uses txType but it's a non-numeric string.
+        // At this time, XRP's txType has no effect on fee estimation, so we can ignore it.
+        const txType = ['0', '2'].some(x => x == opts.txType) ? Number(opts.txType) : undefined;
+        let feeSamples;
+        let nFailed: number;
+        let err: Error;
+        try {
+          ({ levels: feeSamples, nFailed } = await this._sampleFeeLevels(opts.chain, opts.network, samplePoints(), { txType }));
+        } catch (e) {
+          err = e;
+          if (expiredCacheValues) {
             this.logw('##  There was an error estimating fees. Using old cached values. Error:', err);
-            return cb(null, oldvalues, true);
+            return cb(null, expiredCacheValues, true);
           }
         }
 
@@ -2380,8 +2475,8 @@ export class WalletService implements IWalletService {
           values[i].feePerKb = Math.min(values[i].feePerKb, values[i - 1].feePerKb);
         }
 
-        if (failed > 0) {
-          this.logw('Not caching default values. Failed: ' + failed);
+        if (nFailed > 0) {
+          this.logw('Not caching default values. Failed: ' + nFailed);
           return cb(null, values);
         }
 
@@ -2391,7 +2486,9 @@ export class WalletService implements IWalletService {
           }
           return cb(null, values);
         });
-      });
+      } catch (err) {
+        return cb(err);
+      }
     });
   }
 
@@ -2934,6 +3031,15 @@ export class WalletService implements IWalletService {
                 },
                 next => {
                   this._validateAndSanitizeTxOpts(wallet, opts, next);
+                },
+                async next => {
+                  try {
+                    // throws if chain isn't SOL
+                    await ChainService.validateCreateAta(wallet, opts);
+                  } catch (error) {
+                    return next(error);
+                  }
+                  return next();
                 },
                 next => {
                   this._canCreateTx((err, canCreate) => {

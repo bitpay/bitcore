@@ -3,7 +3,7 @@ import https from 'https';
 import { Readable } from 'stream';
 import { SolKit } from '@bitpay-labs/crypto-wallet-core';
 import stableStringify from '@solana/fast-stable-stringify';
-import { parseJsonWithBigInts, stringifyJsonWithBigints } from '@solana/rpc-spec-types';
+import { parseJsonWithBigInts, stringifyJsonWithBigInts } from '@solana/rpc-spec-types';
 import nodeFetch from 'node-fetch';
 
 /** request timeout used when none is given, matching the native fetch header and body timeouts */
@@ -195,7 +195,7 @@ export function createSolanaHttpTransport(url: string, options: SolanaHttpTransp
         'content-type': 'application/json; charset=utf-8',
         'solana-client': 'bitcore-crypto-rpc'
       },
-      body: stringifyJsonWithBigints(payload),
+      body: stringifyJsonWithBigInts(payload),
       signal: controller.signal
     });
     if (incoming && response.body && typeof response.body.destroy === 'function') {

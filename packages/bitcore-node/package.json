@@ -4,7 +4,7 @@
   "engines": {
     "node": ">=24.22.3"
   },
-  "version": "11.11.9",
+  "version": "11.11.10",
   "author": "Justin Langston <nitsujlangston@gmail.com>",
   "contributors": [
     "Justin Langston <nitsujlangston@gmail.com>",
@@ -76,7 +76,7 @@
     "sinon": "4.4.8",
     "socket.io-client": "4.8.1",
     "supertest": "3.0.0",
-    "typescript": "5.7.3"
+    "typescript": "5.9.3"
   },
   "dependencies": {
     "@bitpay-labs/bitcore-client": "^11.11.5",

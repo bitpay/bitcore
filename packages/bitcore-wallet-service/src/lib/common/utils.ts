@@ -133,6 +133,15 @@ export const Utils = {
   },
 
   /**
+   * True for a non-negative safe integer given as a number or a string of decimal digits.
+   * Stricter than isNumber(): rejects fractions, '', ' 1', '0x10', '1e3' and BigInts.
+   */
+  isUnsignedIntegerish(value: unknown): value is number | string {
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return false;
+    return Number.isSafeInteger(Number(value)) && Number(value) >= 0;
+  },
+
+  /**
    * Same as isNumber(), but also allows BigInts
    * @param val 
    * @returns {boolean}
@@ -612,5 +621,22 @@ export const Utils = {
     delete hdPubKeyObj.xpubkey;
     const newHdPubKey = lib.HDPublicKey.fromObject(hdPubKeyObj);
     return newHdPubKey.toString();
+  },
+
+  /**
+   * Generates a range of numbers from [a to b) with the given step. Supports reverse ranges.
+   * @param a Start of the range (inclusive)
+   * @param b End of the range (exclusive)
+   * @param step Step size for the range (default: 1)
+   * @returns Array of numbers from a to b with the given step
+   * @example
+   * Utils.range(1, 5); // => [1, 2, 3, 4]
+   * Utils.range(1, 10, 2); // => [1, 3, 5, 7, 9]
+   * Utils.range(5, 1); // => [5, 4, 3, 2]
+   */
+  range(a: number, b: number, step: number = 1) {
+    $.checkArgument(step > 0, 'step must be a positive number at <range()>');
+    const reverse = a > b;
+    return Array.from({ length: Math.ceil(Math.abs(b - a) / step) }, (_, i) => reverse ? (a - i * step) : (a + i * step));
   }
 };

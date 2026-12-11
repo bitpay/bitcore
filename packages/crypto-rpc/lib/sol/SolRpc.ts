@@ -1,5 +1,5 @@
 import EventEmitter from 'events';
-import { SolKit, SolanaProgram } from '@bitpay-labs/crypto-wallet-core';
+import { SolKit, SolanaProgram, Utils } from '@bitpay-labs/crypto-wallet-core';
 import { pipe } from '@solana/functional';
 import bs58 from 'bs58';
 import { SOL_ERROR_MESSAGES } from './error_messages';
@@ -7,9 +7,9 @@ import { SolanaHttpFetch, createSolanaHttpTransport } from './http-transport';
 import { LoadedAddresses, addressesByLookupTableAddress } from './lookup-tables';
 import { InnerInstructions, Instructions, parseInstructions, parseJsonParsedInstructions } from './transaction-parser';
 
-// crypto-wallet-core's Kit (2.1) and the Kit that @solana-program/* are typed against (2.3) brand addresses and
-// signers differently, so a signer or address from one is a type error in the other. The program builders are
-// used untyped here until the two agree; transaction-parser keeps their types since it only hands them raw data.
+// The program builders are used untyped here. Their typed inputs want branded Kit addresses and signers, while
+// this class takes plain address strings and passes its messages around loosely (see SolTransactionMessage).
+// transaction-parser keeps their types since it only hands them raw data.
 const {
   ComputeBudget: SolComputeBudget,
   System: SolSystem,
@@ -50,9 +50,8 @@ export type SolCommitment = 'confirmed' | 'finalized';
 export type SolTransactionDetails = 'full' | 'accounts' | 'signatures' | 'none';
 
 /**
- * A transaction message as Kit builds it. Kit's own message types change with every lifetime and signer added, and
- * crypto-wallet-core's Kit is a different version from the one @solana-program/* are typed against, so the messages
- * are passed around loosely here.
+ * A transaction message as Kit builds it. Kit's own message types change with every lifetime and signer added, so
+ * the messages are passed around loosely here.
  */
 export type SolTransactionMessage = any;
 
@@ -131,6 +130,12 @@ export interface SolTokenAccount {
   state: string;
   pubkey: string;
   amount: number | null | undefined;
+  /** The token account's owner (always the queried address at the top level) */
+  owner: string;
+  /** null when unset */
+  closeAuthority: string | null;
+  /** The token program that owns the account */
+  programId: string;
   /** Token accounts owned by this one, to maxDepth */
   atas: SolTokenAccount[];
 }
@@ -140,6 +145,25 @@ export interface SolAccountInfo {
   atas: SolTokenAccount[];
   owner: string | undefined;
   space: number | undefined;
+}
+
+export interface SolParsedAccountInfo {
+  /** The program that owns the account (System for a wallet, a token program for a token account or mint) */
+  programOwner: string;
+  lamports: number;
+  space: number;
+  executable: boolean;
+  /** The RPC's parsed `type`, e.g. 'account' or 'mint'; null when the RPC couldn't parse the account's data */
+  parsedType: string | null;
+  /** The RPC's parsed `info`; null when the RPC couldn't parse the account's data */
+  info: Record<string, any> | null;
+}
+
+export interface SolSimulationResult {
+  /** null on success */
+  err: any;
+  logs: readonly string[] | null;
+  unitsConsumed: number | null;
 }
 
 export interface SolCreateAtaResult {
@@ -385,7 +409,7 @@ export class SolRpc {
    * @param {Object} input
    * @param {string} [input.nonceAddressStr]
    * @param {string} [input.nonceAuthorityAddressStr]
-   * @param {import('@solana/kit').ITransactionMessageWithFeePayerSigner<any>} input.transactionMessage
+   * @param {import('@solana/kit').TransactionMessage & import('@solana/kit').TransactionMessageWithFeePayerSigner} input.transactionMessage
    * @private
    */
   async #setTransactionMessageLifetime({ nonceAddressStr, nonceAuthorityAddressStr, transactionMessage }: {
@@ -412,10 +436,10 @@ export class SolRpc {
   }
 
   async #appendComputeUnitLimitInstruction(transactionMessage: SolTransactionMessage): Promise<SolTransactionMessage> {
-    const getComputeUnitEstimate = SolKit.getComputeUnitEstimateForTransactionMessageFactory({ rpc: this.rpc });
-    const estimatedComputeUnits = await getComputeUnitEstimate(transactionMessage);
+    const estimateResourceLimits = SolKit.estimateResourceLimitsFactory({ rpc: this.rpc });
+    const { computeUnitLimit } = await estimateResourceLimits(transactionMessage);
     const transactionMessageWithComputeUnitLimit = SolKit.appendTransactionMessageInstruction(
-      SolComputeBudget.getSetComputeUnitLimitInstruction({ units: estimatedComputeUnits }),
+      SolComputeBudget.getSetComputeUnitLimitInstruction({ units: computeUnitLimit }),
       transactionMessage
     );
     return transactionMessageWithComputeUnitLimit;
@@ -461,6 +485,7 @@ export class SolRpc {
 
       // Sign & send
       const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+      SolKit.assertIsTransactionWithBlockhashLifetime(signedTransactionMessage);
 
       const sendAndConfirmTransaction = this._sendAndConfirmTransactionFactory();
       await sendAndConfirmTransaction(signedTransactionMessage, { commitment: 'confirmed' });
@@ -1070,7 +1095,7 @@ export class SolRpc {
       return Number(latestSlot - slot);
     }
 
-    const tx = await this.rpc.getTransaction(SolKit.signature(txid), this._versionedConfig).send();
+    const tx = await this.rpc.getTransaction(SolKit.signature(txid), { ...this._versionedConfig, encoding: 'json' }).send();
     if (tx?.slot) {
       return Number(latestSlot - tx.slot);
     }
@@ -1082,16 +1107,18 @@ export class SolRpc {
    * Derives the ATA account address string associated with solAddress - does not confirm solAddress, mintAddress, or derived ATA address exist on-chain
    * @param {Object} params
    * @param {string} params.solAddress
-   * @param {string} params.mintAddress 
+   * @param {string} params.mintAddress
+   * @param {string} [params.tokenProgram] - The program that owns the mint. The token program is one of the ATA's
+   *   derivation seeds, so a Token-2022 mint's ATA is a different address from a classic one. Defaults to the
+   *   classic Token program.
    */
-  async deriveAta({ solAddress, mintAddress }: { solAddress: string; mintAddress: string }): Promise<string> {
+  async deriveAta({ solAddress, mintAddress, tokenProgram }: {
+    solAddress: string;
+    mintAddress: string;
+    tokenProgram?: string;
+  }): Promise<string> {
     try {
-      const [destinationAta] = await SolToken.findAssociatedTokenPda({
-        owner: solAddress,
-        tokenProgram: SolToken.TOKEN_PROGRAM_ADDRESS,
-        mint: mintAddress
-      });
-      return destinationAta;
+      return await Utils.Sol.deriveAta({ owner: solAddress, mint: mintAddress, tokenProgram });
     } catch (err) {
       if ((err as Error).message.toLowerCase().includes('base58')) {
         throw new Error(SOL_ERROR_MESSAGES.NON_BASE58_PARAM);
@@ -1132,6 +1159,13 @@ export class SolRpc {
 
   /**
    * Initializes ATA on mint for owner
+   *
+   * WARNING: Do not use this to create an ATA for the recipient of a payment. It signs and sends its own
+   * standalone transaction with a local keypair, and that transaction uses the idempotent Create. A payment
+   * that needs a recipient ATA should put a non-idempotent Create and the transfer in one transaction signed
+   * by the sender, so the rent is paid only if the transfer also lands. The idempotent Create succeeds whether
+   * or not the ATA already exists, so a sender that charges the recipient for the rent can't tell from the
+   * result whether it actually paid any; the non-idempotent one fails the whole transaction instead.
    * @param {Object} params
    * @param {string} params.ownerAddress
    * @param {string} params.mintAddress
@@ -1178,6 +1212,7 @@ export class SolRpc {
     );
 
     const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+    SolKit.assertIsTransactionWithBlockhashLifetime(signedTransactionMessage);
     const sendAndConfirmNonceTransaction = this._sendAndConfirmTransactionFactory();
     await sendAndConfirmNonceTransaction(signedTransactionMessage, { commitment: 'confirmed' });
     const signature = SolKit.getSignatureFromTransaction(signedTransactionMessage);
@@ -1268,17 +1303,128 @@ export class SolRpc {
   }
 
   /**
-   * 
+   * Reads an account with jsonParsed encoding, so a token account's or mint's fields come back decoded.
+   *
+   * Unlike getAccountInfo, a missing account and a failed lookup are different results: an account that
+   * doesn't exist returns null, and an RPC error throws.
+   *
+   * No dataSlice is sent because the RPC documents slicing as unsupported for jsonParsed. So an account
+   * the RPC can't parse, such as a program on a legacy loader, transfers its whole data payload even though
+   * only its metadata is returned.
+   * @param {Object} params
+   * @param {string} params.address
+   * @param {'processed' | 'confirmed' | 'finalized'} [params.commitment='confirmed']
+   * @returns {Promise<null | {
+   *   programOwner: string,
+   *   lamports: number,
+   *   space: number,
+   *   executable: boolean,
+   *   parsedType: string | null,
+   *   info: Object | null
+   * }>} programOwner is the program that owns the account (System for a wallet, a token program for a token
+   *   account or mint). parsedType and info are the RPC's parsed `type` and `info`, e.g. 'account' with
+   *   { mint, owner, state, closeAuthority, delegate, isNative, tokenAmount, extensions } or 'mint' with
+   *   { decimals, mintAuthority, freezeAuthority, supply, extensions }. Unset authorities may be omitted from
+   *   info rather than null. Both are null when the RPC couldn't parse the account's data.
+   */
+  async getParsedAccountInfo({ address, commitment = 'confirmed' }: {
+    address: string;
+    commitment?: SolKit.Commitment;
+  }): Promise<SolParsedAccountInfo | null> {
+    const { value } = await this.rpc
+      .getAccountInfo(SolKit.address(address), { encoding: 'jsonParsed', commitment })
+      .send();
+    if (!value) {
+      return null;
+    }
+    // Unparsed accounts come back as [data, encoding] instead of { parsed, program, space }
+    const parsed = Array.isArray(value.data) ? null : value.data?.parsed;
+    return {
+      programOwner: value.owner,
+      lamports: Number(value.lamports),
+      space: Number(value.space),
+      executable: value.executable,
+      parsedType: parsed?.type ?? null,
+      info: parsed?.info ?? null
+    };
+  }
+
+  /**
+   * Minimum lamports an account of `space` bytes must hold to be rent-exempt.
+   * @param {Object} params
+   * @param {number} params.space - Account data size in bytes (165 for a classic token account)
+   * @returns {Promise<number>}
+   */
+  async getRentMinimum({ space }: { space: number }): Promise<number> {
+    const lamports = await this.rpc.getMinimumBalanceForRentExemption(BigInt(space)).send();
+    return Number(lamports);
+  }
+
+  /**
+   * Simulates a serialized transaction without sending it.
+   *
+   * By default the signatures aren't checked and the blockhash is replaced with a current one, so an
+   * unsigned transaction or one with an expired blockhash can be simulated. sigVerify and
+   * replaceRecentBlockhash can't both be true.
+   *
+   * A transaction that would fail on-chain is a result, not an error: its failure is in `err`. Only an RPC
+   * failure throws.
+   * @param {Object} params
+   * @param {string | Uint8Array} params.rawTx - Wire transaction, as base64 or bytes
+   * @param {boolean} [params.sigVerify=false]
+   * @param {boolean} [params.replaceRecentBlockhash=true]
+   * @param {'processed' | 'confirmed' | 'finalized'} [params.commitment='confirmed']
+   * @returns {Promise<{ err: any, logs: string[] | null, unitsConsumed: number | null }>} err is null on success
+   */
+  async simulateRawTransaction({ rawTx, sigVerify = false, replaceRecentBlockhash = true, commitment = 'confirmed' }: {
+    rawTx: string | Uint8Array;
+    sigVerify?: boolean;
+    replaceRecentBlockhash?: boolean;
+    commitment?: SolKit.Commitment;
+  }): Promise<SolSimulationResult> {
+    if (sigVerify && replaceRecentBlockhash) {
+      throw new Error('sigVerify and replaceRecentBlockhash cannot both be true');
+    }
+    const base64Tx = (typeof rawTx === 'string' ? rawTx : Buffer.from(rawTx).toString('base64')) as SolKit.Base64EncodedWireTransaction;
+    // Kit types the two flags as a union that rules out both being true, which the check above guarantees
+    const config = sigVerify
+      ? { encoding: 'base64' as const, sigVerify: true as const, replaceRecentBlockhash: false as const, commitment }
+      : { encoding: 'base64' as const, sigVerify: false as const, replaceRecentBlockhash, commitment };
+    const { value } = await this.rpc
+      .simulateTransaction(base64Tx, config)
+      .send();
+    return {
+      err: value.err,
+      logs: value.logs,
+      unitsConsumed: value.unitsConsumed == null ? null : Number(value.unitsConsumed)
+    };
+  }
+
+  /**
+   *
    * @param {Object} params
    * @param {string} params.address - SOL address representing owner to lookup token accounts for
    * @param {boolean}[params.skipExistenceCheck] - DEFAULT FALSE. Flag to determine whether address should be checked before attempting ot retrieve token accounts.
    * @param {number} [params.maxDepth=0] - Maximum recursion depth allowed (0 = no recursion, 1 = one level of recursion, etc). Use Infinity for unlimited depth. Minimum value is 0.
-   * @returns 
+   * @param {string} [params.programId] - Token program to list accounts for. Defaults to the classic Token program.
+   * @returns {Promise<Array<{
+   *   mint: string,
+   *   state: string,
+   *   pubkey: string,
+   *   amount: number | null,
+   *   owner: string,
+   *   closeAuthority: string | null,
+   *   programId: string,
+   *   atas: Array
+   * }>>} owner is the token account's owner (always `address` at the top level). closeAuthority is null when
+   *   unset. programId is the token program that owns the account. A listed account isn't necessarily the
+   *   canonical ATA for its mint.
    */
-  async getTokenAccountsByOwner({ address, skipExistenceCheck = false, maxDepth = 0 }: {
+  async getTokenAccountsByOwner({ address, skipExistenceCheck = false, maxDepth = 0, programId = SolToken.TOKEN_PROGRAM_ADDRESS }: {
     address: string;
     skipExistenceCheck?: boolean;
     maxDepth?: number;
+    programId?: string;
   }): Promise<SolTokenAccount[]> {
     // Only explicit skipExistenceCheck: true should bypass
     if (skipExistenceCheck !== true) {
@@ -1290,7 +1436,7 @@ export class SolRpc {
       }
     }
 
-    const getTokenAccountsByOwnerResponse = await this.rpc.getTokenAccountsByOwner(address as SolKit.Address, { programId: SolToken.TOKEN_PROGRAM_ADDRESS }, { encoding: 'jsonParsed' }).send();
+    const getTokenAccountsByOwnerResponse = await this.rpc.getTokenAccountsByOwner(address as SolKit.Address, { programId: programId as SolKit.Address }, { encoding: 'jsonParsed' }).send();
     const tokens = getTokenAccountsByOwnerResponse.value;
 
     // RECURSION BASE CASE: when there are no token accounts for this address, stop recursing
@@ -1307,16 +1453,26 @@ export class SolRpc {
 
     const atas: SolTokenAccount[] = [];
     for (const token of tokens) {
-      const { mint, state, tokenAmount } = token.account.data.parsed.info;
+      const { mint, state, tokenAmount, owner, closeAuthority } = token.account.data.parsed.info;
       const pubkey = token.pubkey;
       const amount = tokenAmount?.uiAmount;
 
       // Recursively fetch any token accounts owned by this token account (nested ATAs)
       const nestedAtas = maxDepth > 0
-        ? await this.getTokenAccountsByOwner({ address: pubkey, skipExistenceCheck: true, maxDepth: maxDepth - 1 })
+        ? await this.getTokenAccountsByOwner({ address: pubkey, skipExistenceCheck: true, maxDepth: maxDepth - 1, programId })
         : [];
 
-      atas.push({ mint, state, pubkey, amount, atas: nestedAtas });
+      atas.push({
+        mint,
+        state,
+        pubkey,
+        amount,
+        owner,
+        // The RPC omits an unset close authority rather than returning null
+        closeAuthority: closeAuthority ?? null,
+        programId: token.account.owner,
+        atas: nestedAtas
+      });
     }
 
     return atas;

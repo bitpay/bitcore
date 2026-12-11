@@ -1,12 +1,13 @@
+import { Utils } from '@bitpay-labs/crypto-wallet-core';
 import express, { Request, Response } from 'express';
 import { LRUCache } from 'lru-cache';
 import config from '../../config';
 import logger from '../../logger';
 import { ChainStateProvider } from '../../providers/chain-state';
-import { IUtxoNetworkConfig } from '../../types/Config';
-import { FeeMode } from '../../types/namespaces/ChainStateProvider';
 import { CacheTimes } from '../middleware';
 import { CacheMiddleware } from '../middleware';
+import type { IUtxoNetworkConfig } from '../../types/Config';
+import type { FeeMode } from '../../types/namespaces/ChainStateProvider';
 
 const router = express.Router({ mergeParams: true });
 const feeCache = new LRUCache<string, { fee: { feerate: number; blocks: number }; date: number }>({ max: 6000 });
@@ -23,13 +24,16 @@ router.get('/:target', CacheMiddleware(CacheTimes.Second), async (req: Request, 
   try {
     let { chain, network } = req.params;
     const { target } = req.params;
-    const { mode: requestedMode, txType, signatures } = req.query;
+    let { txType } = req.query as Record<string, string | undefined>;
+    const { mode: requestedMode, signatures } = req.query;
 
     if (requestedMode !== undefined && typeof requestedMode !== 'string') {
       return res.status(400).send('invalid mode specified');
     }
-    if (txType !== undefined && typeof txType !== 'string') {
+    if (txType && !['0', '2'].includes(txType)) {
       return res.status(400).send('invalid txType specified');
+    } else if (txType && (txType !== '2' || !Utils.isEvmChain(chain))) {
+      txType = undefined; // Unset to prevent cache duplication. Only txType=2 should be cached
     }
     if (signatures !== undefined && typeof signatures !== 'string') {
       return res.status(400).send('invalid signatures specified');
@@ -60,9 +64,7 @@ router.get('/:target', CacheMiddleware(CacheTimes.Second), async (req: Request, 
     } else if (!feeModes[chain]?.includes(mode)) {
       return res.status(400).send('invalid mode specified');
     }
-    if (txType && txType !== '2') {
-      return res.status(400).send('invalid txType specified');
-    }
+
     let feeCacheKey = `${chain}:${network}:${targetNum}`;
     feeCacheKey += `${mode ? ':' + mode : ''}`;
     feeCacheKey += `${txType ? ':type' + txType : ''}`;

@@ -2,7 +2,7 @@
   "name": "@bitpay-labs/bitcore-cli",
   "description": "A Bitcore CLI Wallet",
   "author": "BitPay, Inc",
-  "version": "11.11.9",
+  "version": "11.11.10",
   "licence": "MIT",
   "private": true,
   "keywords": [
@@ -57,6 +57,7 @@
     "@types/node": "^22.14.1",
     "@types/sinon": "^22.0.0",
     "chai": "^5.2.1",
+    "dotenv": "^18.0.10",
     "mongodb": "^3.5.9",
     "sinon": "^21.0.0",
     "source-map-support": "0.5.16",

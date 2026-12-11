@@ -15,6 +15,17 @@ const { Constants, Defaults, Utils } = Common;
 
 type TxProposalStatus = 'temporary' | 'pending' | 'accepted' | 'rejected' | 'broadcasted';
 
+/**
+ * SPL only: create the output's destination ATA in the same transaction, paid for by the sender.
+ * `toAddress` is the ATA and `owner` the wallet it belongs to. `rentLamports` isn't part of the
+ * transaction; it's the rent the sender's SOL balance has to cover, and pending proposals lock it.
+ */
+export interface ICreateAta<NumberType = number> {
+  owner: string;
+  tokenProgram?: string;
+  rentLamports: NumberType;
+}
+
 export interface ITxProposal<NumberType = number> {
   version: number;
   type?: string;
@@ -45,6 +56,7 @@ export interface ITxProposal<NumberType = number> {
     script?: string;
     satoshis?: NumberType;
     tag?: number;
+    createAta?: ICreateAta<NumberType>;
   }>;
   outputOrder: number[];
   walletM: number;
@@ -140,6 +152,7 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
     script?: string;
     satoshis?: NumberType;
     tag?: number;
+    createAta?: ICreateAta<NumberType>;
   }>;
   outputOrder: number[];
   walletM: number;
@@ -244,6 +257,13 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
       if (output.gasLimit !== undefined) out.gasLimit = output.gasLimit;
       if (output.script !== undefined) out.script = output.script;
       if (output.tag !== undefined) out.tag = output.tag;
+      if (output.createAta != null) {
+        // Copy only the required keys so a client can't store arbitrary data here.
+        out.createAta = {};
+        for (const key of ['owner', 'tokenProgram', 'rentLamports']) {
+          if (output.createAta[key] !== undefined) out.createAta[key] = output.createAta[key];
+        }
+      }
       return out; 
     });
     let numOutputs = x.outputs.length;
@@ -682,6 +702,10 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
       for (const key of outputKeys) {
         const value = _txp.outputs[i][key];
         _txp.outputs[i][key] = convert(`output.${i}.${key}`, value);
+      }
+      const createAta = _txp.outputs[i].createAta;
+      if (createAta) {
+        createAta.rentLamports = convert(`output.${i}.createAta.rentLamports`, createAta.rentLamports);
       }
     }
 

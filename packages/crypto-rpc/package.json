@@ -1,6 +1,6 @@
 {
   "name": "@bitpay-labs/crypto-rpc",
-  "version": "11.11.9",
+  "version": "11.11.10",
   "description": "A Normalized RPC Interface for Cryptocurrencies",
   "main": "./ts_build/index.js",
   "types": "./ts_build/index.d.ts",
@@ -64,10 +64,10 @@
   "license": "MIT",
   "dependencies": {
     "@bitpay-labs/crypto-wallet-core": "^11.11.5",
-    "@solana-program/address-lookup-table": "0.7.0",
-    "@solana/fast-stable-stringify": "2.1.0",
-    "@solana/functional": "^2.3.0",
-    "@solana/rpc-spec-types": "2.1.0",
+    "@solana-program/address-lookup-table": "0.16.0",
+    "@solana/fast-stable-stringify": "8.6.0",
+    "@solana/functional": "8.6.0",
+    "@solana/rpc-spec-types": "8.6.0",
     "bitcoind-rpc": "0.9.1",
     "bs58": "^5.0.0",
     "commander": "2.8.1",
@@ -77,7 +77,7 @@
     "promptly": "0.2.0"
   },
   "peerDependencies": {
-    "typescript": ">=5.3.3"
+    "typescript": ">=5.4.0"
   },
   "peerDependenciesMeta": {
     "typescript": {
@@ -87,11 +87,11 @@
   "devDependencies": {
     "@nomicfoundation/hardhat-ethers": "^3.0.8",
     "@nomicfoundation/hardhat-ignition-ethers": "^0.15.9",
-    "@solana-program/compute-budget": "0.7.0",
-    "@solana-program/memo": "0.7.0",
-    "@solana-program/system": "0.7.0",
-    "@solana-program/token": "0.5.1",
-    "@solana/kit": "2.1.0",
+    "@solana-program/compute-budget": "0.20.0",
+    "@solana-program/memo": "0.16.0",
+    "@solana-program/system": "0.16.0",
+    "@solana-program/token": "0.18.0",
+    "@solana/kit": "8.6.0",
     "@types/chai": "^5.2.3",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.7.5",

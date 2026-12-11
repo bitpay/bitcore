@@ -1,6 +1,6 @@
 {
   "name": "@bitpay-labs/bitcore-contracts",
-  "version": "11.11.9",
+  "version": "11.11.10",
   "private": true,
   "description": "A repository for on-chain contracts referenced in Bitcore",
   "license": "MIT",

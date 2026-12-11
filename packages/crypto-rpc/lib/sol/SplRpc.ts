@@ -2,7 +2,7 @@ import { SolKit, SolanaProgram } from '@bitpay-labs/crypto-wallet-core';
 import { SolRpc, SolRpcConfig, SolSendToAddressParams, SolTransactionVersion } from './SolRpc';
 import { SOL_ERROR_MESSAGES } from './error_messages';
 
-// Untyped for the same Kit version split described in SolRpc
+// Untyped for the same reason as the program builders in SolRpc
 const { Token: SolToken }: { Token: any } = SolanaProgram;
 
 export interface SplSendToAddressParams extends SolSendToAddressParams {

@@ -690,6 +690,7 @@ async function createNonceAccount(
 
     // Sign & send
     const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+    SolKit.assertIsTransactionWithBlockhashLifetime(signedTransactionMessage);
 
     const sendAndConfirmTransaction = SolKit.sendAndConfirmTransactionFactory({ rpc: solRpc.rpc, rpcSubscriptions: solRpc.rpcSubscriptions });
     await sendAndConfirmTransaction(signedTransactionMessage, { commitment: 'finalized' });
@@ -766,6 +767,7 @@ async function createAccount({
   );
 
   const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+  SolKit.assertIsTransactionWithBlockhashLifetime(signedTransactionMessage);
 
   const sendAndConfirmTransaction = SolKit.sendAndConfirmTransactionFactory({ rpc: splRpc.rpc, rpcSubscriptions: splRpc.rpcSubscriptions });
   await sendAndConfirmTransaction(signedTransactionMessage, { commitment: 'finalized' });
@@ -807,6 +809,7 @@ async function createAta({ splRpc, owner, mint, payer }: any) {
   );
 
   const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+  SolKit.assertIsTransactionWithBlockhashLifetime(signedTransactionMessage);
   const sendAndConfirmTransaction = SolKit.sendAndConfirmTransactionFactory({ rpc: splRpc.rpc, rpcSubscriptions: splRpc.rpcSubscriptions });
   await sendAndConfirmTransaction(signedTransactionMessage, { commitment: 'finalized' });
   return ata;
@@ -852,6 +855,7 @@ async function createMint({ splRpc, payer, mint, mintAuthority, decimals }: any)
   );
 
   const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+  SolKit.assertIsTransactionWithBlockhashLifetime(signedTransactionMessage);
   const sendAndConfirmTransaction = SolKit.sendAndConfirmTransactionFactory({ rpc: splRpc.rpc, rpcSubscriptions: splRpc.rpcSubscriptions });
   await sendAndConfirmTransaction(signedTransactionMessage, { commitment: 'finalized' });
   const signature = SolKit.getSignatureFromTransaction(signedTransactionMessage);
@@ -890,6 +894,7 @@ async function mintTokens({ splRpc, payer, mint, mintAuthority, targetAta, decim
   );
 
   const signedTransactionMessage = await SolKit.signTransactionMessageWithSigners(transactionMessage);
+  SolKit.assertIsTransactionWithBlockhashLifetime(signedTransactionMessage);
   const sendAndConfirmTransaction = SolKit.sendAndConfirmTransactionFactory({ rpc: splRpc.rpc, rpcSubscriptions: splRpc.rpcSubscriptions });
   await sendAndConfirmTransaction(signedTransactionMessage, { commitment: 'finalized' });
   const signature = SolKit.getSignatureFromTransaction(signedTransactionMessage);

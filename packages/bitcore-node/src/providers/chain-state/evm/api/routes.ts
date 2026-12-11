@@ -235,7 +235,10 @@ export class EVMRouter {
     router.get(`/api/${this.chain}/:network/priorityFee/:percentile`, async (req, res) => {
       let { network } = req.params;
       const { percentile } = req.params;
-      const priorityFeePercentile = Number(percentile) || 15;
+      if (percentile != null && (isNaN(Number(percentile)) || Number(percentile) < 0 || Number(percentile) > 100)) {
+        return res.status(400).send('Percentile must be a number between 0 and 100');
+      }
+      const priorityFeePercentile = percentile == null ? 15 : Number(percentile);
     
       network = network.toLowerCase();
       try {
