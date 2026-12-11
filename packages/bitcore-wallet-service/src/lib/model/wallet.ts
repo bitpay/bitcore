@@ -235,7 +235,8 @@ export class Wallet implements IWallet<() => boolean> {
   }
 
   static verifyCopayerLimits(m, n) {
-    return n >= 1 && n <= 15 && m >= 1 && m <= n;
+    // Integers only: comparisons would accept strings like '1', which Wallet.create then rejects by throwing.
+    return Number.isInteger(m) && Number.isInteger(n) && n >= 1 && n <= 15 && m >= 1 && m <= n;
   }
 
   isShared() {

@@ -538,6 +538,20 @@ describe('Wallet service', function() {
         (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
       });
 
+      it('should reject non-integer copayer counts without storing a wallet', async function() {
+        for (const counts of [{ m: '1', n: 1 }, { m: 1, n: '1' }, { m: 1.5, n: 2 }, { m: [1], n: [1] }]) {
+          const response = await postWallet(counts);
+          response.statusCode.should.equal(400);
+          response.body.should.deep.equal({
+            code: 'BADREQUEST', message: 'Invalid combination of required copayers / total copayers'
+          });
+        }
+        (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+
+        const response = await postWallet();
+        response.statusCode.should.equal(200);
+      });
+
       it('should not use a storage error code as the HTTP status when storing a wallet fails', async function() {
         const failure = Object.assign(new Error('The dollar ($) prefixed field \'$regex\' is not valid for storage.'), { code: 52 });
         const logError = sinon.stub(logger, 'error');
