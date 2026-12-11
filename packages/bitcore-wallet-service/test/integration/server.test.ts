@@ -1876,6 +1876,131 @@ describe('Wallet service', function() {
       });
     });
 
+    describe('wrongly typed or failing joins', function() {
+      async function join(server: WalletService, opts) {
+        return new Promise<{ err: any; result: any }>(resolve => {
+          server.joinWallet(opts, (err, result) => resolve({ err, result }));
+        });
+      }
+
+      it('should reject wrongly typed copayer fields without adding a copayer', async function() {
+        const server = new WalletService();
+        const walletId = await util.promisify(server.createWallet).call(server, {
+          name: 'my wallet', m: 1, n: 2, pubKey: TestData.keyPair.pub
+        });
+
+        const xPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
+        const requestPubKey = TestData.copayers[0].pubKey_1H_0;
+        let nested: any = [requestPubKey];
+        for (let i = 0; i < 200; i++) nested = [nested];
+        // The signed hash joins name, xPubKey and requestPubKey, so these arrays and objects
+        // are still validly signed.
+        for (const [field, value, message] of [
+          ['name', { a: 1 }, 'Invalid copayer name'],
+          ['name', ['me'], 'Invalid copayer name'],
+          ['xPubKey', new Bitcore.HDPublicKey(xPubKey).toObject(), 'Invalid xPubKey'],
+          ['requestPubKey', [requestPubKey], 'Invalid requestPubKey'],
+          ['requestPubKey', nested, 'Invalid requestPubKey'],
+          ['copayerSignature', { r: 1 }, 'Invalid copayerSignature'],
+          ['hardwareSourcePublicKey', { $regex: '.*' }, 'Invalid hardwareSourcePublicKey'],
+          ['clientDerivedPublicKey', ['key'], 'Invalid clientDerivedPublicKey'],
+          ['customData', { $gt: '' }, 'Invalid customData']
+        ] as const) {
+          const copayerOpts: any = helpers.getSignedCopayerOpts({
+            walletId,
+            name: 'me',
+            xPubKey,
+            requestPubKey,
+            ...(field === 'copayerSignature' ? {} : { [field]: value })
+          });
+          if (field === 'copayerSignature') copayerOpts.copayerSignature = value;
+          const { err, result } = await join(server, copayerOpts);
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal(message);
+        }
+
+        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
+        wallet.copayers.length.should.equal(0);
+      });
+
+      for (const method of ['fetchWallet', 'storeWalletAndUpdateCopayersLookup'] as const) {
+        it(`should not pass a ${method} storage error to the client`, async function() {
+          const server = new WalletService();
+          const walletId = await util.promisify(server.createWallet).call(server, {
+            name: 'my wallet', m: 1, n: 2, pubKey: TestData.keyPair.pub
+          });
+          const cause = Object.assign(new Error('connect ECONNREFUSED mongo.internal:27017'), { code: 11600 });
+          sinon.stub(helpers.getStorage(), method).callsArgWith(1, cause);
+          const logError = sinon.stub(logger, 'error');
+
+          const { err, result } = await join(server, helpers.getSignedCopayerOpts({
+            walletId,
+            name: 'me',
+            xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
+            requestPubKey: TestData.copayers[0].pubKey_1H_0
+          }));
+
+          should.not.exist(result);
+          err.should.not.be.instanceOf(ClientError);
+          err.message.should.equal('Internal server error');
+          should.not.exist(err.code);
+          sinon.assert.calledOnce(logError);
+          sinon.assert.match(logError.firstCall.args, ['Error joining wallet:', sinon.match.same(cause)]);
+        });
+      }
+
+      for (const failure of ['rejected TSS session lookup', 'throwing copayer id derivation']) {
+        it(`should answer a ${failure} with an error and release the wallet lock`, async function() {
+          const server = new WalletService();
+          const xPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
+          const session = TssKeyGenModel.create({
+            id: 'tss-join-failure-test-session',
+            message: { partyId: 0, broadcastMessages: [], p2pMessages: [], publicKey: 'dummy', round: 0 },
+            n: 1,
+            copayerId: Model.Copayer.xPubToCopayerId('btc', xPubKey),
+            version: Defaults.TSS_KEYGEN_SCHEME_VERSION
+          });
+          session.sharedPublicKey = 'dummy-shared-public-key';
+          await server.storage.db.collection('tss_keygen').deleteMany({ id: session.id });
+          await server.storage.storeTssKeyGenSession({ doc: session });
+          const walletId = await util.promisify(server.createWallet).call(server, {
+            name: 'tss wallet', m: 1, n: 1, pubKey: TestData.keyPair.pub, tssKeyId: session.id
+          });
+
+          const cause = Object.assign(new Error('connect ECONNREFUSED mongo.internal:27017'), { code: 11600 });
+          const stub = failure === 'rejected TSS session lookup'
+            ? sinon.stub(helpers.getStorage(), 'fetchTssKeyGenSession').rejects(cause)
+            : sinon.stub(Model.Copayer, 'xPubToCopayerId').throws(cause);
+          const logError = sinon.stub(logger, 'error');
+          const copayerOpts = helpers.getSignedCopayerOpts({
+            walletId,
+            name: 'me',
+            xPubKey,
+            requestPubKey: TestData.copayers[0].pubKey_1H_0
+          });
+
+          const failed = await join(server, copayerOpts);
+          should.not.exist(failed.result);
+          failed.err.should.not.be.instanceOf(ClientError);
+          failed.err.message.should.equal('Internal server error');
+          should.not.exist(failed.err.code);
+          sinon.assert.calledOnce(logError);
+          sinon.assert.match(logError.firstCall.args, ['Error joining wallet:', sinon.match.same(cause)]);
+          // The lock is released asynchronously after the reply, so check that it can be taken
+          // again within a bounded wait rather than counting lock documents straight away.
+          await new Promise<void>((resolve, reject) => {
+            server.lock.runLocked(walletId, { waitTime: 1000 }, err => err ? reject(err) : resolve(), done => done());
+          });
+
+          stub.restore();
+          const joined = await join(server, copayerOpts);
+          should.not.exist(joined.err);
+          joined.result.wallet.copayers.length.should.equal(1);
+        });
+      }
+    });
+
     // SECURITY: this guards against a copayer joining a TSS wallet without ever being checked
     // against the key generation session's participant list.
     describe('TSS wallets (non-participant bypass)', function() {
@@ -3453,6 +3578,88 @@ describe('Wallet service', function() {
       });
     });
 
+    describe('#addAccess field types', function() {
+      beforeEach(async function() {
+        ({ server, wallet } = await helpers.createAndJoinWallet(1, 1));
+      });
+
+      async function addAccess(overrides) {
+        return new Promise<{ err: any; result: any }>(resolve => {
+          ws.addAccess({ ...opts, ...overrides }, (err, result) => resolve({ err, result }));
+        });
+      }
+
+      it('should reject wrongly typed fields without adding a request key', async function() {
+        let nested: any = ['x'];
+        for (let i = 0; i < 200; i++) nested = [nested];
+        for (const [field, value] of [
+          ['requestPubKey', [opts.requestPubKey]],
+          ['signature', { r: 1 }],
+          ['name', nested],
+          ['name', { $gt: '' }],
+          ['restrictions', nested],
+          ['restrictions', { $where: 1 }],
+          ['restrictions', { 'a.b': true }],
+          ['restrictions', { cannotProposeTXs: { $gt: '' } }]
+        ] as const) {
+          const { err, result } = await addAccess({ [field]: value });
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal(`Invalid ${field}`);
+        }
+        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+        stored.copayers[0].requestPubKeys.length.should.equal(1);
+      });
+
+      it('should reject restriction keys that BSON treats specially and keep existing access working', async function() {
+        for (const restrictions of [
+          { _bsontype: 'x' },
+          { _bsontype: 'ObjectId' },
+          { toBSON: true },
+          JSON.parse('{"__proto__": true}')
+        ]) {
+          const { err, result } = await addAccess({ restrictions });
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal('Invalid restrictions');
+        }
+
+        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+        stored.copayers[0].requestPubKeys.length.should.equal(1);
+        const lookup = await server.storage.fetchCopayerLookup(opts.copayerId);
+        should.exist(lookup);
+        const authed: any = await util.promisify(getAuthServer)(opts.copayerId, TestData.copayers[0].privKey_1H_0);
+        authed.copayerId.should.equal(opts.copayerId);
+      });
+
+      for (const method of ['fetchWallet', 'storeWalletAndUpdateCopayersLookup'] as const) {
+        it(`should not pass a ${method} storage error to the client`, async function() {
+          const cause = Object.assign(new Error('connect ECONNREFUSED mongo.internal:27017'), { code: 11600 });
+          sinon.stub(helpers.getStorage(), method).callsArgWith(1, cause);
+          const logError = sinon.stub(logger, 'error');
+
+          const { err, result } = await addAccess({});
+
+          should.not.exist(result);
+          err.should.not.be.instanceOf(ClientError);
+          err.message.should.equal('Internal server error');
+          should.not.exist(err.code);
+          sinon.assert.calledOnce(logError);
+          sinon.assert.match(logError.firstCall.args, ['Error adding access:', sinon.match.same(cause)]);
+        });
+      }
+
+      for (const restrictions of [undefined, 'cannotProposeTXs', { cannotProposeTXs: true }]) {
+        it(`should add a request key with restrictions ${JSON.stringify(restrictions)}`, async function() {
+          const { err, result } = await addAccess({ restrictions, name: 'access' });
+          should.not.exist(err);
+          const key = result.wallet.copayers[0].requestPubKeys[0];
+          key.name.should.equal('access');
+          key.restrictions.should.deep.equal(restrictions ?? {});
+        });
+      }
+    });
+
     describe('#addAccess 2-2', function() {
       beforeEach(async function() {
         ({ server, wallet } = await helpers.createAndJoinWallet(2, 2));
@@ -3560,15 +3767,18 @@ describe('Wallet service', function() {
         updatedLookup.requestPubKeys[0].key.should.equal(opts.requestPubKey);
       });
 
-      it('should handle an unexpected key update error before persisting', function() {
-        sinon.stub(wallet, 'addCopayerRequestKey').throws(new Error('Unexpected model error'));
+      it('should handle an unexpected key update error before persisting', async function() {
+        const failure = new Error('Unexpected model error');
+        sinon.stub(Model.Wallet.prototype, 'addCopayerRequestKey').throws(failure);
         const store = sinon.spy(ws.storage, 'storeWalletAndUpdateCopayersLookup');
-        const completed = sinon.spy();
+        const logError = sinon.stub(logger, 'error');
 
-        ws._addKeyToCopayer(wallet, wallet.copayers[0], opts, completed);
+        const err = await new Promise<any>(resolve => ws.addAccess(opts, resolve));
 
-        completed.calledOnce.should.equal(true);
-        completed.firstCall.args[0].message.should.equal('Internal server error');
+        err.should.not.be.instanceOf(ClientError);
+        err.message.should.equal('Internal server error');
+        sinon.assert.calledOnce(logError);
+        sinon.assert.match(logError.firstCall.args, ['Error adding access:', sinon.match.same(failure)]);
         store.called.should.equal(false);
       });
 
