@@ -3519,6 +3519,27 @@ describe('Wallet service', function() {
         stored.copayers[0].requestPubKeys.length.should.equal(1);
       });
 
+      it('should reject restriction keys that BSON treats specially and keep existing access working', async function() {
+        for (const restrictions of [
+          { _bsontype: 'x' },
+          { _bsontype: 'ObjectId' },
+          { toBSON: true },
+          JSON.parse('{"__proto__": true}')
+        ]) {
+          const { err, result } = await addAccess({ restrictions });
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal('Invalid restrictions');
+        }
+
+        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+        stored.copayers[0].requestPubKeys.length.should.equal(1);
+        const lookup = await server.storage.fetchCopayerLookup(opts.copayerId);
+        should.exist(lookup);
+        const authed: any = await util.promisify(getAuthServer)(opts.copayerId, TestData.copayers[0].privKey_1H_0);
+        authed.copayerId.should.equal(opts.copayerId);
+      });
+
       for (const restrictions of [undefined, 'cannotProposeTXs', { cannotProposeTXs: true }]) {
         it(`should add a request key with restrictions ${JSON.stringify(restrictions)}`, async function() {
           const { err, result } = await addAccess({ restrictions, name: 'access' });

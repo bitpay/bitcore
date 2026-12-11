@@ -1234,13 +1234,15 @@ export class WalletService implements IWalletService {
   /**
    * Restrictions on a request key are stored but not read. They are documented as a string,
    * and default to an empty object, so accept a string or a flat object with plain keys and
-   * primitive values.
+   * primitive values. Keys must start with a letter and must not be toBSON: the BSON serializer
+   * throws on _bsontype and toBSON keys, and by then storeWalletAndUpdateCopayersLookup has
+   * already deleted the wallet's copayer lookups.
    */
   static _isValidRestrictions(restrictions) {
     if (typeof restrictions === 'string') return true;
     if (!restrictions || typeof restrictions !== 'object' || Array.isArray(restrictions)) return false;
     return Object.entries(restrictions).every(([key, value]) =>
-      /^\w+$/.test(key) && ['boolean', 'number', 'string'].includes(typeof value)
+      /^[A-Za-z]\w*$/.test(key) && key !== 'toBSON' && ['boolean', 'number', 'string'].includes(typeof value)
     );
   }
 
