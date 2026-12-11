@@ -1062,9 +1062,10 @@ export class SolRpc {
    * @param {Object} params
    * @param {string} address - Solana address 
    * @param {number} [maxDepth] - Optional. Maximum nesting depth for recursive ATA discovery. If -1, treated as Infinity. Minimum value is 0.
+   * @param {boolean} [includeTokenAccounts=true] - Include associated token accounts.
    * @returns 
    */
-  async getAccountInfo({ address, maxDepth }) {
+  async getAccountInfo({ address, maxDepth, includeTokenAccounts = true }) {
     // Only account metadata is read from this response; dataSlice: { length: 0 } tells the RPC to omit
     // the account data payload itself. Without it, base64 (unlike base58) has no size limit, so a large
     // account's entire data would be sent over the wire on every call for no reason.
@@ -1073,6 +1074,12 @@ export class SolRpc {
       .send();
 
     const lamports = accountInfoResponse.value ? Number(accountInfoResponse.value.lamports) : 0;
+    const owner = accountInfoResponse.value?.owner;
+    const space = accountInfoResponse.value ? Number(accountInfoResponse.value.space) : undefined;
+    if (!includeTokenAccounts) {
+      return { lamports, owner, space };
+    }
+
     let effectiveMaxDepth;
     if (maxDepth === -1) {
       effectiveMaxDepth = Infinity;
@@ -1082,12 +1089,7 @@ export class SolRpc {
       effectiveMaxDepth = 0;
     }
     const atas = await this.getTokenAccountsByOwner({ address, skipExistenceCheck: true, maxDepth: effectiveMaxDepth });
-    return { 
-      lamports,
-      atas,
-      owner: accountInfoResponse.value?.owner,
-      space: accountInfoResponse.value ? Number(accountInfoResponse.value.space) : undefined
-    };
+    return { lamports, atas, owner, space };
   }
 
   /**
