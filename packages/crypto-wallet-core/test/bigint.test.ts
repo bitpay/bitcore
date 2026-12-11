@@ -252,6 +252,13 @@ describe('BigInt', function() {
       expect(BI.div(1n, 2n, { round: 'ceil' })).to.equal(1n); // 0.5 => 1
       expect(BI.div(9n, 3n, { round: 'ceil' })).to.equal(3n);
     });
+
+    it('should round up a fraction below one half with round: ceil', function() {
+      expect(BI.div(10n, 3n, { round: 'ceil' })).to.equal(4n); // 3.333... => 4
+      expect(BI.div(101n, 100n, { round: 'ceil' })).to.equal(2n); // 1.01 => 2
+      expect(BI.div(10n ** 19n + 1n, 10n ** 19n, { round: 'ceil' })).to.equal(2n); // remainder past 18 digits
+      expect(BI.div(10n, 3n)).to.equal(3n); // the default still rounds half up
+    });
   });
 
   describe('avgCeil', function() {
@@ -263,8 +270,9 @@ describe('BigInt', function() {
       expect(BI.avgCeil([10n, 20n, 30n])).to.equal(20n);
     });
 
-    it('should round a half average up', function() {
+    it('should round a fractional average up', function() {
       expect(BI.avgCeil([1n, 2n])).to.equal(2n); // 1.5 => 2
+      expect(BI.avgCeil([1n, 1n, 2n])).to.equal(2n); // 1.333... => 2
     });
 
     it('should accept mixed BigInt-like values', function() {

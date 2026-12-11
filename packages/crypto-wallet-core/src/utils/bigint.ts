@@ -88,7 +88,8 @@ export function divToFloat(numerator: BigIntLike, denominator: BigIntLike, preci
  * @param {BigIntLike} numerator
  * @param {BigIntLike} denominator
  * @param {object} [opts]
- * @param {'ceil'|'floor'} [opts.round] 'floor' drops the fractional part. Without it the result is rounded half up.
+ * @param {'ceil'|'floor'} [opts.round] 'ceil' rounds any fractional part up and 'floor' drops it. Without it the
+ *   result is rounded half up.
  * @returns {bigint} Rounded BigInt
  */
 export function div(numerator: BigIntLike, denominator: BigIntLike, opts?: { round?: 'ceil' | 'floor' } | null): bigint {
@@ -105,8 +106,9 @@ export function div(numerator: BigIntLike, denominator: BigIntLike, opts?: { rou
   const scaledNumerator = BigInt(nLeft + nRight);
   const quotient = (scaledNumerator / BigInt(denominator)).toString();
   let roundOne = BigInt(Math.round(Number('.' + quotient.slice(-precision))));
-  if (opts.round === 'ceil' && roundOne > 0n) {
-    roundOne = 1n;
+  if (opts.round === 'ceil') {
+    // Any remainder rounds up, including one past the precision digits kept in the quotient
+    roundOne = scaledNumerator % BigInt(denominator) !== 0n || BigInt(quotient.slice(-precision)) > 0n ? 1n : 0n;
   } else if (opts.round === 'floor') {
     roundOne = 0n;
   }
