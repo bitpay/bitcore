@@ -523,6 +523,38 @@ describe('Wallet service', function() {
         wallet.network.should.equal('livenet');
       });
 
+      it('should reject query operators in id fields without storing a wallet', async function() {
+        const lookup = sinon.spy(helpers.getStorage(), 'fetchTssKeyGenSession');
+        for (const [field, value] of [
+          ['tssKeyId', { $regex: '.*' }],
+          ['id', { $ne: null }],
+          ['tssKeygenCopayerId', { $gt: '' }]
+        ] as const) {
+          const response = await postWallet({ tssKeyId: 'missing-session', [field]: value });
+          response.statusCode.should.equal(400);
+          response.body.should.deep.equal({ code: 'BADREQUEST', message: `Invalid ${field}` });
+        }
+        sinon.assert.notCalled(lookup);
+        (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+      });
+
+      it('should not use a storage error code as the HTTP status when storing a wallet fails', async function() {
+        const failure = Object.assign(new Error('The dollar ($) prefixed field \'$regex\' is not valid for storage.'), { code: 52 });
+        const logError = sinon.stub(logger, 'error');
+        const store = sinon.stub(helpers.getStorage(), 'storeWallet').callsArgWith(1, failure);
+
+        const response = await postWallet();
+        response.statusCode.should.equal(500);
+        response.body.should.deep.equal({ error: 'Error: Internal server error' });
+        sinon.assert.calledOnce(logError);
+        sinon.assert.match(logError.firstCall.args, [sinon.match.string, sinon.match.same(failure)]);
+
+        store.restore();
+        const recovered = await postWallet();
+        recovered.statusCode.should.equal(200);
+        recovered.body.walletId.should.equal('http-create-wallet');
+      });
+
       for (const code of ['BADREQUEST', 'NOT_AUTHORIZED']) {
         it(`should preserve a rejected ClientError with code ${code}`, async function() {
           const failure = new ClientError(code, 'Invalid TSS session');

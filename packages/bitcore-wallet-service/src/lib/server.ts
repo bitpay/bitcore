@@ -615,7 +615,8 @@ export class WalletService implements IWalletService {
     let pubKey;
 
     // Validate before applying defaults or calling helpers that assume strings.
-    for (const field of ['chain', 'coin', 'network']) {
+    // Ids are also used in storage queries, where an object would act as a query operator.
+    for (const field of ['chain', 'coin', 'network', 'id', 'tssKeyId', 'tssKeygenCopayerId']) {
       if (opts[field] != null && typeof opts[field] !== 'string') {
         return cb(new ClientError(`Invalid ${field}`));
       }
