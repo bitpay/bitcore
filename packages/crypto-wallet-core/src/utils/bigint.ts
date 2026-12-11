@@ -38,9 +38,9 @@ export function sToBigInt(value: number | string): bigint {
 /**
  * Math.max() for a mixed array of BigInts, Numbers, and Strings
  * @param {Array<T = BigIntLike>} arr Array of T (T by default can be a mix of BigInts, Numbers, and/or Strings)
- * @returns {T = BigIntLike} Returns the max entry
+ * @returns {T = BigIntLike} Returns the max entry, or undefined if the array is empty
  */
-export function max<T = BigIntLike>(arr: Array<T>): T {
+export function max<T = BigIntLike>(arr: Array<T>): T | undefined {
   if (!Array.isArray(arr)) throw new Error('Input must be an array');
   if (!arr.every(isBigIntLike)) throw new Error('Array must contain only BigInt-like values');
   return arr.reduce((max, cur) => cur > max ? cur : max, arr[0]);
@@ -50,9 +50,9 @@ export function max<T = BigIntLike>(arr: Array<T>): T {
 /**
  * Math.min() for a mixed array of BigInts, Numbers, and Strings
  * @param {Array<T = BigIntLike>} arr Array of T (T by default can be a mix of BigInts, Numbers, and/or Strings)
- * @returns {T = BigIntLike} Returns the min entry
+ * @returns {T = BigIntLike} Returns the min entry, or undefined if the array is empty
  */
-export function min<T = BigIntLike>(arr: Array<T>): T {
+export function min<T = BigIntLike>(arr: Array<T>): T | undefined {
   if (!Array.isArray(arr)) throw new Error('Input must be an array');
   if (!arr.every(isBigIntLike)) throw new Error('Array must contain only BigInt-like values');
   return arr.reduce((min, cur) => cur < min ? cur : min, arr[0]);
@@ -87,12 +87,16 @@ export function divToFloat(numerator: BigIntLike, denominator: BigIntLike, preci
  * Divide BigInts with precision. This works for Numbers and strings as well since it converts the inputs to BigInts
  * @param {BigIntLike} numerator
  * @param {BigIntLike} denominator
+ * @param {object} [opts]
+ * @param {'ceil'|'floor'} [opts.round] 'ceil' rounds up and 'floor' rounds down, toward positive and negative
+ *   infinity. Without it the result is rounded half up.
  * @returns {bigint} Rounded BigInt
  */
-export function div(numerator: BigIntLike, denominator: BigIntLike): bigint {
+export function div(numerator: BigIntLike, denominator: BigIntLike, opts?: { round?: 'ceil' | 'floor' } | null): bigint {
   if (!isBigIntLike(numerator)) throw new Error('Invalid numerator');
   if (!isBigIntLike(denominator)) throw new Error('Invalid denominator');
   if (!isValidDenominator(denominator)) throw new Error('Division by zero');
+  opts = opts || {};
   const [nLeft, nRightInitial = ''] = numerator.toString().split('.');
   let nRight = nRightInitial;
   const [, dRight = ''] = denominator.toString().split('.');
@@ -100,8 +104,23 @@ export function div(numerator: BigIntLike, denominator: BigIntLike): bigint {
   nRight = nRight.padEnd(precision, '0');
 
   const scaledNumerator = BigInt(nLeft + nRight);
+  if (opts.round === 'ceil' || opts.round === 'floor') {
+    // BigInt division truncates toward zero, so a remainder moves the result up for 'ceil' only when it is
+    // positive and down for 'floor' only when it is negative
+    const scaledDenominator = BigInt(denominator) * 10n ** BigInt(precision);
+    const truncated = scaledNumerator / scaledDenominator;
+    if (scaledNumerator % scaledDenominator === 0n) {
+      return truncated;
+    }
+    const isPositive = (scaledNumerator < 0n) === (scaledDenominator < 0n);
+    if (opts.round === 'ceil') {
+      return isPositive ? truncated + 1n : truncated;
+    }
+    return isPositive ? truncated : truncated - 1n;
+  }
   const quotient = (scaledNumerator / BigInt(denominator)).toString();
-  return BigInt(quotient.slice(0, -precision)) + BigInt(Math.round(Number('.' + quotient.slice(-precision))));
+  const roundOne = BigInt(Math.round(Number('.' + quotient.slice(-precision))));
+  return BigInt(quotient.slice(0, -precision)) + roundOne;
 };
 
 
@@ -188,6 +207,51 @@ export function mulCeil(...nums: Array<BigIntLike>): bigint {
   return BigInt(whole) + (BigInt(decimal) > 0n ? 1n : 0n);
 };
 
+
+/**
+ * Average of an array of BigInt-like values, rounded with div()'s 'ceil' option
+ * @param {Array<BigIntLike>} arr
+ * @returns {bigint} Returns 0n for an empty array
+ */
+export function avgCeil(arr: Array<BigIntLike>): bigint {
+  if (!Array.isArray(arr)) throw new Error('Input must be an array');
+  if (arr.length === 0) {
+    return 0n; // avoids division by zero
+  }
+  const sum = arr.reduce<bigint>((sum, i) => sum + BigInt(i), 0n);
+  return div(sum, BigInt(arr.length), { round: 'ceil' });
+};
+
+
+/**
+ * Absolute value of a bigint or number. The result has the same type as the input.
+ * @example abs(-5n) => 5n
+ * @example abs(-5) => 5
+ */
+export function abs(val: bigint): bigint;
+export function abs(val: number): number;
+export function abs(val: bigint | number): bigint | number {
+  if (!isBigIntLike(val)) throw new Error('Input must be a BigInt-like value');
+  return val < 0n ? -val : val;
+};
+
+
+/**
+ * Sorts an array of bigints or numbers in ascending order. The array is sorted in place and returned.
+ * The values are subtracted, so bigints and numbers can't be mixed in one array.
+ */
+export function sortAsc<T extends bigint | number>(arr: Array<T>): Array<T> {
+  return arr.sort((a, b) => Number((a as bigint) - (b as bigint)));
+};
+
+
+/**
+ * Sorts an array of bigints or numbers in descending order. The array is sorted in place and returned.
+ * The values are subtracted, so bigints and numbers can't be mixed in one array.
+ */
+export function sortDesc<T extends bigint | number>(arr: Array<T>): Array<T> {
+  return arr.sort((a, b) => Number((b as bigint) - (a as bigint)));
+};
 
 /**
  * To be used with JSON.stringify to convert BigInt values to a serializable format
