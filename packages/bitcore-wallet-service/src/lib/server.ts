@@ -1249,7 +1249,7 @@ export class WalletService implements IWalletService {
     const version = this._parseClientVersion();
     if (!version) return false;
     if (version.agent != 'bwc') return true;
-    if (version.major! < 1 || (version.major == 1 && version.minor! < 2)) return false;
+    if (Number(version.major) < 1 || (version.major == 1 && Number(version.minor) < 2)) return false;
     return true;
   }
 
@@ -2440,7 +2440,7 @@ export class WalletService implements IWalletService {
         // At this time, XRP's txType has no effect on fee estimation, so we can ignore it.
         const txType = ['0', '2'].some(x => x == opts.txType) ? Number(opts.txType) : undefined;
         let feeSamples;
-        let nFailed!: number;
+        let nFailed: number | undefined;
         let err: Error;
         try {
           ({ levels: feeSamples, nFailed } = await this._sampleFeeLevels(opts.chain!, opts.network!, samplePoints(), { txType }));
@@ -2476,7 +2476,7 @@ export class WalletService implements IWalletService {
           values[i].feePerKb = Math.min(values[i].feePerKb, values[i - 1].feePerKb);
         }
 
-        if (nFailed > 0) {
+        if (nFailed !== undefined && nFailed > 0) {
           this.logw('Not caching default values. Failed: ' + nFailed);
           return cb(null, values);
         }
@@ -4337,8 +4337,10 @@ export class WalletService implements IWalletService {
     }
     const bc = this._getBlockchainExplorer(wallet.chain, wallet.network);
 
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
+
     this.logd('Registering wallet');
-    bc!.register(wallet, err => {
+    bc.register(wallet, err => {
       if (err) {
         return cb(err);
       }
@@ -5284,7 +5286,7 @@ export class WalletService implements IWalletService {
             this.logd('Deriving addresses for scan steps gaps DERIVATOR:' + derivator.id);
 
             let addr;
-            while ((addr = derivator.getSkippedAddress!())) {
+            while ((addr = derivator.getSkippedAddress?.())) {
               addresses.push(addr);
             }
             // this.logi(i + ' addresses were added.');
@@ -5657,20 +5659,20 @@ export class WalletService implements IWalletService {
             chain === 'sol' &&
             v?.agent === 'bwc' &&
             (
-              v?.major! < 10 ||
-              (v?.major == 10 && v?.minor! < 10) ||
-              (v?.major == 10 && v?.minor == 10 && v?.patch! < 12)
+              Number(v?.major) < 10 ||
+              (v?.major == 10 && Number(v?.minor) < 10) ||
+              (v?.major == 10 && v?.minor == 10 && Number(v?.patch) < 12)
             )
           );
           break;
         case UPGRADES.BCH_bwc_$lt_8_3_multisig:
           result = (
-            opts.n! > 1 &&
+            opts.n != null && opts.n > 1 &&
             chain === 'bch' &&
             v?.agent === 'bwc' &&
             (
-              v?.major! < 8 ||
-              (v.major == 8 && v?.minor! < 3)
+              Number(v?.major) < 8 ||
+              (v.major == 8 && Number(v?.minor) < 3)
             )
           )
             ? 'BWC clients < 8.3 are no longer supported for multisig BCH wallets.'
@@ -5678,18 +5680,18 @@ export class WalletService implements IWalletService {
           break;
         case UPGRADES.bwc_$lt_8_4_multisig_purpose48:
           result = (
-            opts.n! > 1 &&
-            opts.usePurpose48 &&
+            opts.n != null && opts.n > 1 &&
+            !!opts.usePurpose48 &&
             v?.agent === 'bwc' &&
-            (v?.major! < 8 || (v.major == 8 && v?.minor! < 4))
+            (Number(v?.major) < 8 || (v.major == 8 && Number(v?.minor) < 4))
           );
           break;
         case UPGRADES.bwc_$lt_8_17_multisig_p2wsh:
           result = (
-            opts.n! > 1 &&
+            opts.n != null && opts.n > 1 &&
             opts.addressType?.toLowerCase() === 'p2wsh' &&
             v?.agent === 'bwc' &&
-            (v?.major! < 8 || (v.major == 8 && v?.minor! < 17))
+            (Number(v?.major) < 8 || (v.major == 8 && Number(v?.minor) < 17))
           );
           break;
         case UPGRADES.version_$gt_maxTxpVersion:
@@ -5701,7 +5703,7 @@ export class WalletService implements IWalletService {
         case UPGRADES.bwc_$lt_1_2:
           result = (
             v?.agent === 'bwc' &&
-            (v?.major == 0 || (v?.major == 1 && v?.minor! < 2))
+            (v?.major == 0 || (v?.major == 1 && Number(v?.minor) < 2))
           )
             ? 'BWC clients < 1.2 are no longer supported.'
             : false;
