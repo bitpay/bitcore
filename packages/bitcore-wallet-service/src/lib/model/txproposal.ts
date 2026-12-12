@@ -472,7 +472,7 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
     const acceptedActions = this.actions.filter(a => a.type == 'accept');
 
     const uniqueXpubs = new Set();
-    const signatures = [];
+    const signatures: any[] = [];
     for (const a of acceptedActions) {
       // TSS will have multiple accept actions with the same xpub/signature (different copayerIds)
       if (uniqueXpubs.has(a.xpub)) continue;

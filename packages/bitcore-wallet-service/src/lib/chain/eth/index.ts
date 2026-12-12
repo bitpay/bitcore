@@ -59,7 +59,7 @@ export class EthChain implements IChain {
       lockedConfirmedAmount: locked,
       availableAmount: balance - locked,
       availableConfirmedAmount: confirmed - locked,
-      byAddress: []
+      byAddress: [] as any[]
     };
     return convertedBalance;
   }
@@ -215,7 +215,7 @@ export class EthChain implements IChain {
     let gasLimit = 0; // Gas limit for all recepients. used for contract interactions that rollup recepients
     let fee = 0;
     const defaultGasLimit = this.getDefaultGasLimit(opts);
-    const outputAddresses = []; // Parameter for MuliSend contract
+    const outputAddresses: any[] = []; // Parameter for MuliSend contract
     const outputAmounts: bigint[] = []; // Parameter for MuliSend contract
     let totalValue = 0n; // Parameter for MuliSend contract
     logger.info(`getFee for address ${from} on network ${network} and chain ${chain}`);
@@ -362,7 +362,7 @@ export class EthChain implements IChain {
     if (data) {
       recipients[0].data = data;
     }
-    const unsignedTxs = [];
+    const unsignedTxs: any[] = [];
 
     const nonceNum = txp.nonce != null ? Number(txp.nonce) : 0;
     if (multiSendContractAddress) {
@@ -618,7 +618,7 @@ export class EthChain implements IChain {
     }
 
     const unsignedTxs = tx.uncheckedSerialize();
-    const signedTxs = [];
+    const signedTxs: any[] = [];
     for (let index = 0; index < signatures.length; index++) {
       const signed = Transactions.applySignature({
         chain: this.chain, // TODO use lowercase always to avoid confusion
