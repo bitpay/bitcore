@@ -39,7 +39,8 @@ export class SolChain implements IChain {
   }
 
   getWalletBalance(server: WalletService, wallet: Wallet, opts: { tokenAddress?: string }, cb) {
-    const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network)!;
+    const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network);
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
 
     if (opts.tokenAddress) {
       (wallet as WalletWithOpts).tokenAddress = opts.tokenAddress;
@@ -382,7 +383,8 @@ export class SolChain implements IChain {
 
 
   getRentMinimum(server: WalletService, wallet: IWallet, space: number, cb: (err?, reserve?: number) => void) {
-    const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network)!;
+    const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network);
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
     bc.getRentMinimum(space, (err, reserve) => {
       if (err) {
         return cb(err);

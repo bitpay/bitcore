@@ -54,7 +54,8 @@ export class XrpChain implements IChain {
   }
 
   getWalletBalance(server: WalletService, wallet: IWallet, opts, cb) {
-    const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network)!;
+    const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network);
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
     bc.getBalance(wallet, (err, balance) => {
       if (err) {
         return cb(err);
@@ -333,7 +334,8 @@ export class XrpChain implements IChain {
   }
 
   getReserve(server: WalletService, wallet: IWallet, cb: (err?, reserve?: number) => void) {
-    const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network)!;
+    const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network);
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
     bc.getReserve((err, reserve) => {
       if (err) {
         return cb(err);
