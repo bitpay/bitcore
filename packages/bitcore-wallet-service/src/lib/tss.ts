@@ -67,6 +67,11 @@ function getBoundedWaitTime(maxWaitTimeSec?: number, maxSec = 20, minSec = 0): n
   return maxWaitTime;
 }
 
+/** True if a MongoDB write failed on a unique index (E11000), e.g. inserting a session id that already exists */
+function isDuplicateKeyError(err: any): boolean {
+  return err?.code === 11000;
+}
+
 /**
  * Common function for listening to the completion of a TSS session's round.
  */
@@ -367,7 +372,15 @@ class TssKeyGenClass {
       if (!this._isValidBroadcastMessage({ message })) {
         throw Errors.TSS_INVALID_MESSAGE.withMessage('Invalid broadcast message provided');
       }
-      await this._initSession({ id, message, n, password, storage, copayerId, version, timeLimit });
+      try {
+        await this._initSession({ id, message, n, password, storage, copayerId, version, timeLimit });
+      } catch (e) {
+        if (isDuplicateKeyError(e)) {
+          // The session was created between our fetch and insert, so process the message against it
+          return this.processMessage(params);
+        }
+        throw e;
+      }
     } else {
       throw Errors.TSS_SESSION_NOT_FOUND;
     }
@@ -802,7 +815,7 @@ class TssSignClass {
   }
 
   /**
-   * Process a TSS signature message. This will create a new session if the message is from party 0 and is for round 0.
+   * Process a TSS signature message. This will create a new session if none exists and the message is for round 0.
    */
   async processMessage(params: {
     /** Session ID */
@@ -884,7 +897,15 @@ class TssSignClass {
       if (!this._isValidBroadcastMessage({ message })) {
         throw Errors.TSS_INVALID_MESSAGE.withMessage('Invalid broadcast message provided');
       }  
-      await this._initSession({ id, message, m, storage, copayerId, version, timeLimit });
+      try {
+        await this._initSession({ id, message, m, storage, copayerId, version, timeLimit });
+      } catch (e) {
+        if (isDuplicateKeyError(e)) {
+          // Another signer created the session between our fetch and insert, so join it instead
+          return this.processMessage(params);
+        }
+        throw e;
+      }
     } else {
       throw Errors.TSS_SESSION_NOT_FOUND;
     }
@@ -908,7 +929,7 @@ class TssSignClass {
   }
 
   /**
-   * Initialize a new TSS signature session. This is only called when the first message from party 0 for round 0 is received.
+   * Initialize a new TSS signature session. This is only called when the first round 0 message is received.
    */
   private async _initSession(params: {
     /** Session ID */
