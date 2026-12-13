@@ -300,7 +300,7 @@ export class Wallet implements IWallet<() => boolean> {
     });
   }
 
-  getCopayer(copayerId): Copayer {
+  getCopayer(copayerId): Copayer | undefined {
     return this.copayers.find(c => c.id == copayerId);
   }
 

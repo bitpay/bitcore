@@ -1843,7 +1843,7 @@ export class WalletService implements IWalletService {
     this.getWallet({}, (err, wallet: Wallet) => {
       if (err) return cb(err);
 
-      const copayer = wallet.getCopayer(this.copayerId);
+      const copayer = wallet.getCopayer(this.copayerId)!;
 
       const isValid = !!this._getSigningKey(opts.message, opts.signature, copayer.requestPubKeys);
       return cb(null, isValid);
@@ -3306,7 +3306,7 @@ export class WalletService implements IWalletService {
           if (txp.isBroadcasted()) return cb(Errors.TX_ALREADY_BROADCASTED);
           if (!txp.isTemporary() && txp.status !== 'pending') return cb(Errors.TX_NOT_PENDING);
 
-          const copayer = wallet.getCopayer(this.copayerId);
+          const copayer = wallet.getCopayer(this.copayerId)!;
 
           let raw;
           try {
@@ -3658,7 +3658,7 @@ export class WalletService implements IWalletService {
           }
           
 
-          const copayer = wallet.getCopayer(this.copayerId);
+          const copayer = wallet.getCopayer(this.copayerId)!;
           const xPubKey = wallet.tssKeyId ? wallet.clientDerivedPublicKey : copayer.xPubKey;
 
           try {

@@ -97,7 +97,7 @@ export function createRouteHelpers(returnError: Types.ReturnErrorFn): RouteHelpe
     } catch (err) {
       if (opts.silentFailure) {
         if (cb) {
-          return cb(null, err);
+          return cb(null!, err);
         }
         throw err;
       }
