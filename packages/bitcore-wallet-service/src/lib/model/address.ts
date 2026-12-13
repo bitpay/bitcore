@@ -27,7 +27,7 @@ export interface IAddress {
   network: string;
   type: string;
   hasActivity?: boolean;
-  beRegistered?: boolean;
+  beRegistered?: boolean | null;
 }
 
 export class Address {
@@ -44,7 +44,7 @@ export class Address {
   network: string;
   type: string;
   hasActivity: boolean;
-  beRegistered: boolean;
+  beRegistered: boolean | null;
 
   static Bitcore = {
     btc: BitcoreLib,

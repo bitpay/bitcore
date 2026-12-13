@@ -57,7 +57,7 @@ export function createRouteHelpers(returnError: Types.ReturnErrorFn): RouteHelpe
       clientVersion: req.header('x-client-version'),
       userAgent: req.header('user-agent'),
       walletId: req.header('x-wallet-id'),
-      session: undefined
+      session: undefined as string | undefined
     };
 
     if (opts.allowSession) {
@@ -66,7 +66,7 @@ export function createRouteHelpers(returnError: Types.ReturnErrorFn): RouteHelpe
 
     try {
       const server: WalletService = await new Promise((resolve, reject) => {
-        WalletService.getInstanceWithAuth(auth, (err, server) => {
+        WalletService.getInstanceWithAuth(auth, (err, server: WalletService) => {
           if (err) {
             return reject(err);
           }

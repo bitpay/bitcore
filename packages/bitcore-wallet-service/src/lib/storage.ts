@@ -317,7 +317,7 @@ export class Storage {
   _completeTxData(walletId: string, txs: TxProposal | TxProposal[], cb: (err?: any, txs?: TxProposal | TxProposal[]) => void, wallet?: Wallet) {
     const complete = (err, wallet: Wallet) => {
       if (err) return cb(err);
-      for (const tx of [].concat(txs) as TxProposal[]) {
+      for (const tx of ([] as TxProposal[]).concat(txs) as TxProposal[]) {
         tx.derivationStrategy = wallet.derivationStrategy || 'BIP45';
         tx.creatorName = wallet.getCopayer(tx.creatorId).name;
         for (const action of tx.actions) {
@@ -446,8 +446,8 @@ export class Storage {
           );
 
           for (const tx of txs as TxProposal[]) {
-            if (actionsById[tx.multisigTxId]) {
-              tx.actions = [...tx.actions, ...(actionsById[tx.multisigTxId] || [])];
+            if (actionsById[tx.multisigTxId!]) {
+              tx.actions = [...tx.actions, ...(actionsById[tx.multisigTxId!] || [])];
             }
           }
 
@@ -711,8 +711,8 @@ export class Storage {
     if (opts.noChange) query.isChange = { $in: [false, null] };
     if (opts.addresses) query.address = { $in: opts.addresses };
     // skip and limit apply only when positive, and as whole numbers, as slice does
-    const skip = opts.skip > 0 ? Math.floor(opts.skip) : 0;
-    const limit = opts.limit > 0 ? Math.floor(opts.limit) : null;
+    const skip = opts.skip! > 0 ? Math.floor(opts.skip!) : 0;
+    const limit = opts.limit! > 0 ? Math.floor(opts.limit!) : null;
     const collection = this.db.collection(collections.ADDRESSES);
 
     const page = docs => {
@@ -729,7 +729,7 @@ export class Storage {
 
     // filtering by address, or reading without a limit or with one too large for a query limit, reads every matching
     // address
-    if (opts.addresses || !(limit > 0) || !Number.isSafeInteger(skip + limit + 1)) return readAll();
+    if (opts.addresses || !(limit! > 0) || !Number.isSafeInteger(skip + limit! + 1)) return readAll();
 
     // fetchAddresses sorts an address with a missing createdOn last and one with a null createdOn first, but Mongo sorts
     // both first, so a wallet that has either is read whole
@@ -739,7 +739,7 @@ export class Storage {
 
       // The page is within the first skip + limit addresses by createdOn plus any others sharing the last one's
       // createdOn, whatever order addresses created in the same second are in. One more address shows whether there are any.
-      const count = skip + limit;
+      const count = skip + limit!;
       collection.find(query).sort({ createdOn: opts.reverse ? -1 : 1 }).limit(count + 1).toArray((err, docs) => {
         if (err) return cb(err);
         if (docs.length <= count || docs[count].createdOn !== docs[count - 1].createdOn) {
@@ -893,7 +893,7 @@ export class Storage {
   }
 
   storeAddressAndWallet(wallet, addresses, cb) {
-    const clonedAddresses = [].concat(addresses);
+    const clonedAddresses = ([] as Address[]).concat(addresses);
     if (!addresses || !clonedAddresses.length) return cb();
     let duplicate;
 
@@ -992,7 +992,7 @@ export class Storage {
         }
         if (!result) return cb();
 
-        const preferences = _.map([].concat(result), r => {
+        const preferences = _.map(([] as unknown[]).concat(result), r => {
           return Preferences.fromObj(r);
         });
         if (copayerId) {
@@ -1259,7 +1259,7 @@ export class Storage {
     });
     async.each(
       items,
-      (item: { position: number; code: string; value: string }, next) => {
+      (item: { position?: number; code: string; value: string }, next) => {
         pos = item.position;
         delete item.position;
         // console.log('STORING [storage.js.804:at:]',pos, item.blockheight);
@@ -1294,13 +1294,13 @@ export class Storage {
             'Failed state: missing blockheight in tx to be cached at <storeHistoryCacheV8()>'
           );
           $.checkState(
-            last.blockheight >= 0,
+            last.blockheight! >= 0,
             'Failed state: blockheight <=0 om tx to be cached at <storeHistoryCacheV8()>'
           );
 
           // note there is a .reverse before.
           $.checkState(
-            first.blockheight <= last.blockheight,
+            first.blockheight! <= last.blockheight!,
             'Failed state: tx to be cached are in wrong order (lastest should be first)'
           );
         } catch (e) {
@@ -1415,7 +1415,7 @@ export class Storage {
   _completeTxNotesData(walletId, notes: TxNote | TxNote[], cb: (err?: any, notes?: TxNote | TxNote[]) => void, wallet?: Wallet) {
     const complete = (err, wallet: Wallet) => {
       if (err) return cb(err);
-      for (const note of [].concat(notes) as TxNote[]) {
+      for (const note of ([] as TxNote[]).concat(notes) as TxNote[]) {
         note.editedByName = wallet.getCopayer(note.editedBy).name;
       }
       return cb(null, notes);
@@ -1504,7 +1504,7 @@ export class Storage {
 
         if (!result) return cb();
 
-        const tokens = _.map([].concat(result), r => {
+        const tokens = _.map(([] as unknown[]).concat(result), r => {
           return PushNotificationSub.fromObj(r);
         });
         return cb(null, tokens);
@@ -1526,7 +1526,7 @@ export class Storage {
 
         if (!result) return cb();
 
-        const tokens = _.map([].concat(result), r => {
+        const tokens = _.map(([] as unknown[]).concat(result), r => {
           return PushNotificationSub.fromObj(r);
         });
         return cb(null, tokens);

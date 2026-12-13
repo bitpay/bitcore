@@ -33,7 +33,7 @@ export class Email {
   bodyHtml: string;
   status: string;
   attempts: number;
-  lastAttemptOn?: number;
+  lastAttemptOn?: number | null;
   notificationId: string;
   language: string;
 

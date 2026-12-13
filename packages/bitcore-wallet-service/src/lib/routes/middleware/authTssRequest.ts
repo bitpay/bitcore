@@ -30,7 +30,7 @@ export function authTssKeyGenRequest(params: { bypassExpired?: boolean } = {}): 
       const {
         copayerId,
         signature
-      } = credentials;
+      } = credentials!;
       
       const { id } = req.params as { [key: string]: string };
       const body = req.body as { message: ITssKeyMessageObject | undefined };
@@ -38,7 +38,7 @@ export function authTssKeyGenRequest(params: { bypassExpired?: boolean } = {}): 
       // Note: the copayer is not fetched from the db here bc it's not stored
       //  until the key generation session is done and the wallet gets created.
 
-      const session: TssKeyGenModel = await storage.fetchTssKeyGenSession({ id });
+      const session: TssKeyGenModel | null = await storage.fetchTssKeyGenSession({ id });
       if (!session) {
         // This is a brand new session. Caller should be party 0 with the initial round message.
         if (body?.message?.round === 0 && body?.message?.partyId === 0) {
@@ -84,7 +84,7 @@ export function authTssKeyGenRequest(params: { bypassExpired?: boolean } = {}): 
       const partyId = participantIdx > -1
         ? participantIdx
         : (awaitingJoiners && isRound0Msg)
-          ? body?.message?.partyId // if participant has not joined session yet, use the partyId from the initial round message (verified below)
+          ? body?.message?.partyId! // if participant has not joined session yet, use the partyId from the initial round message (verified below)
           : -1;
       
       if (partyId < 0 || partyId >= session.n || !Number.isInteger(partyId)) {
@@ -95,7 +95,7 @@ export function authTssKeyGenRequest(params: { bypassExpired?: boolean } = {}): 
         throw Errors.NOT_AUTHORIZED.withMessage('Copayer does not own this partyId');
       }
 
-      let pubKey: string = null;
+      let pubKey: string | null | undefined = null;
       if (session?.schemeVersion <= 1.1) {
         // session.authPublicKeys was not added until 1.2, so fetch public key from the first round messages instead (old way)
         pubKey = session.rounds[0].find(r => r.fromPartyId === partyId)?.messages.publicKey;
@@ -138,7 +138,7 @@ export function authTssSignRequest(params: { joinable?: boolean } = {}): express
       const {
         copayerId,
         signature
-      } = credentials;
+      } = credentials!;
       
       const { id } = req.params as { [key: string]: string };
       const body = req.body as { message: ITssSigMessageObject | undefined };
@@ -161,7 +161,7 @@ export function authTssSignRequest(params: { joinable?: boolean } = {}): express
         throw Errors.NOT_AUTHORIZED.withMessage('Invalid public key');
       }
 
-      const session: TssSigGenModel = await storage.fetchTssSigSession({ id });
+      const session: TssSigGenModel | null = await storage.fetchTssSigSession({ id });
       // If !session, it needs to be initiated
       if (session) {
         if (session.isExpired()) {

@@ -81,7 +81,7 @@ export class TssRouter {
     });
 
     router.get('/v1/tss/keygen/:id/:round', authTssKeyGenRequest(), async function(req, res) {
-      let interval: NodeJS.Timeout;
+      let interval: NodeJS.Timeout | undefined;
       try {
         const abort = new AbortController();
         res.on('close', () => { clearInterval(interval); abort.abort(); });
@@ -144,7 +144,7 @@ export class TssRouter {
     });
 
     router.get('/v1/tss/sign/:id/:round', authTssSignRequest(), async function(req, res) {
-      let interval: NodeJS.Timeout;
+      let interval: NodeJS.Timeout | undefined;
       try {
         const abort = new AbortController();
         res.on('close', () => { clearInterval(interval); abort.abort(); });

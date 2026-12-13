@@ -23,7 +23,7 @@ export function returnAuthError(err: any, req: express.Request, res: express.Res
   return error.returnError(Errors.INTERNAL_ERROR, res, req);
 }
 
-export function getCredentials(req: express.Request): Types.ApiCredentials {
+export function getCredentials(req: express.Request): Types.ApiCredentials | undefined {
   const identity = req.header('x-identity');
   if (!identity) return;
 
@@ -38,7 +38,7 @@ export function getMessage(req: express.Request): string {
   return req.method.toLowerCase() + '|' + req.url + '|' + JSON.stringify(req.body);
 };
 
-async function withSession(storage: Storage, opts): Promise<Copayer> {
+async function withSession(storage: Storage, opts): Promise<Copayer | undefined> {
   if (!checkRequired(opts, ['copayerId', 'session'])) {
     return;
   }
@@ -67,7 +67,7 @@ async function withSession(storage: Storage, opts): Promise<Copayer> {
   return copayer;
 };
 
-async function withSignature(storage: Storage, opts): Promise<Copayer> {
+async function withSignature(storage: Storage, opts): Promise<Copayer | undefined> {
   if (!checkRequired(opts, ['copayerId', 'message', 'signature'])) {
     return;
   }
