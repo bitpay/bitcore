@@ -304,13 +304,13 @@ export class EmailService {
           }
 
           let unit;
-          if (wallet.coin != Defaults.COIN) {
-            switch (wallet.coin) {
+          if (wallet!.coin != Defaults.COIN) {
+            switch (wallet!.coin) {
               case 'pax':
                 unit = 'usdp'; // backwards compatibility
                 break;
               default:
-                unit = wallet.coin;
+                unit = wallet!.coin;
             }
           } else {
             unit = p.unit || this.defaultUnit;
@@ -463,7 +463,7 @@ export class EmailService {
       if (notification.type == 'TxProposalFinallyRejected' && data.rejectedBy) {
         const rejectors = data.rejectedBy.map(copayerId => {
           const copayer = wallet.copayers.find(c => c.id == copayerId);
-          return copayer.name;
+          return copayer!.name;
         });
         data.rejectorsNames = rejectors.join(', ');
       }
@@ -491,7 +491,7 @@ export class EmailService {
       to: email.to,
       subject: email.subject,
       text: email.bodyPlain,
-      html: undefined
+      html: undefined as string | undefined
     };
     if (email.bodyHtml) {
       mailOptions.html = juice(email.bodyHtml, {

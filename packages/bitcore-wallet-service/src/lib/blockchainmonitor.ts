@@ -73,7 +73,7 @@ export class BlockchainMonitor {
   lastTx: Array<string>;
   evmTxConfirmationChecks = new Set<string>();
 
-  start(opts: Options, cb: (err?: Error) => void) {
+  start(opts: Options, cb: (err?: Error | null) => void) {
     opts = opts || {};
 
     // prevent checking same address if repeading with in 100 events
@@ -272,7 +272,7 @@ export class BlockchainMonitor {
           this.storage.fetchWallet(walletId, (err, wallet) => {
             if (err) return;
             async.each(
-              wallet.copayers,
+              wallet!.copayers,
               (c, next) => {
                 const sub = TxConfirmationSub.create({
                   copayerId: c.id,
@@ -359,7 +359,7 @@ export class BlockchainMonitor {
       }
 
       const stream = this.storage.streamActiveTxConfirmationSubs(null, txids);
-      let txSub = await stream.next();
+      let txSub = await stream!.next();
       while (txSub != null) {
         processTriggeredSub(txSub, err => {
           if (err) {
@@ -367,7 +367,7 @@ export class BlockchainMonitor {
           }
           return;
         });
-        txSub = await stream.next();
+        txSub = await stream!.next();
       }
     });
   }
@@ -404,7 +404,7 @@ export class BlockchainMonitor {
             }
             if (!(tx?.blockHeight >= 0)) return next();
 
-            this._notifyIncomingTxConfirmed(subsByTxid.get(txid), next);
+            this._notifyIncomingTxConfirmed(subsByTxid.get(txid)!, next);
           });
         },
         done

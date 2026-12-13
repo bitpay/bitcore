@@ -416,7 +416,7 @@ export const Utils = {
 
   translateAddress(address, coin) {
     const origCoin = Utils.getAddressCoin(address);
-    const origAddress = new Bitcore_[origCoin].Address(address);
+    const origAddress = new Bitcore_[origCoin!].Address(address);
     const origObj = origAddress.toObject();
 
     const result = Bitcore_[coin].Address.fromObject(origObj);

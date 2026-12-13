@@ -1,7 +1,7 @@
 export const serverMessages = (wallet, appName, appVersion) => {
   if (!appVersion || !appName) return;
 
-  const serverMessages = [];
+  const serverMessages: any[] = [];
   if (wallet.network == 'livenet' && appVersion.major == 5 && wallet.createdOn < 1443461026) {
     serverMessages.push({
       title: 'Test message',
