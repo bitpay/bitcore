@@ -37,7 +37,7 @@
     "@bitpay-labs/bitcore-mnemonic": "^11.11.2",
     "@bitpay-labs/crypto-wallet-core": "^11.11.5",
     "async": "2.6.4",
-    "bcrypt": "5.1.0",
+    "bcrypt": "6.0.0",
     "commander": "11.1.0",
     "level-js": "4.0.2",
     "leveldown": "6.1.1",
