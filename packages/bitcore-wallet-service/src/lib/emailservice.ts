@@ -1,5 +1,4 @@
 import fs from 'fs';
-import { IncomingMessage } from 'http';
 import path from 'path';
 import sgMail from '@sendgrid/mail';
 import * as async from 'async';
@@ -504,7 +503,8 @@ export class EmailService {
     }
     this.sendMail(mailOptions)
       .then(result => {
-        result = result[0] instanceof IncomingMessage ? result[0] : result;
+        // @sendgrid/mail resolves with [response, body]
+        result = Array.isArray(result) ? result[0] : result;
         logger.debug('Message sent: %o %o', mailOptions, result?.toJSON?.() || result || '(no result)');
         return cb(null, result);
       })
