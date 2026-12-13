@@ -211,7 +211,7 @@ describe('EmailService mailers', function() {
       should.not.exist(err);
       smtp.messages.length.should.equal(1);
       const data = smtp.messages[0].data;
-      data.should.match(/^Content-Type: text\/plain\r$/m);
+      data.should.match(/^Content-Type: text\/plain; charset=utf-8\r$/m);
       data.should.not.contain('multipart/alternative');
       data.should.not.contain('text/html');
       data.should.contain('A payment of 123,000 bits has been received.');
@@ -254,7 +254,7 @@ describe('EmailService mailers', function() {
       const { err, result } = await send(emailService, email);
       should.exist(err);
       should.not.exist(result);
-      err.code.should.equal('ECONNECTION');
+      err.code.should.equal('ESOCKET');
       err.command.should.equal('CONN');
       err.message.should.contain('ECONNREFUSED');
     });
