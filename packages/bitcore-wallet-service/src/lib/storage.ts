@@ -711,8 +711,8 @@ export class Storage {
     if (opts.noChange) query.isChange = { $in: [false, null] };
     if (opts.addresses) query.address = { $in: opts.addresses };
     // skip and limit apply only when positive, and as whole numbers, as slice does
-    const skip = opts.skip! > 0 ? Math.floor(opts.skip!) : 0;
-    const limit = opts.limit! > 0 ? Math.floor(opts.limit!) : null;
+    const skip = opts.skip != null && opts.skip > 0 ? Math.floor(opts.skip) : 0;
+    const limit = opts.limit != null && opts.limit > 0 ? Math.floor(opts.limit) : null;
     const collection = this.db.collection(collections.ADDRESSES);
 
     const page = docs => {
@@ -729,7 +729,7 @@ export class Storage {
 
     // filtering by address, or reading without a limit or with one too large for a query limit, reads every matching
     // address
-    if (opts.addresses || !(limit! > 0) || !Number.isSafeInteger(skip + limit! + 1)) return readAll();
+    if (opts.addresses || limit === null || !(limit > 0) || !Number.isSafeInteger(skip + limit + 1)) return readAll();
 
     // fetchAddresses sorts an address with a missing createdOn last and one with a null createdOn first, but Mongo sorts
     // both first, so a wallet that has either is read whole
@@ -739,7 +739,7 @@ export class Storage {
 
       // The page is within the first skip + limit addresses by createdOn plus any others sharing the last one's
       // createdOn, whatever order addresses created in the same second are in. One more address shows whether there are any.
-      const count = skip + limit!;
+      const count = skip + limit;
       collection.find(query).sort({ createdOn: opts.reverse ? -1 : 1 }).limit(count + 1).toArray((err, docs) => {
         if (err) return cb(err);
         if (docs.length <= count || docs[count].createdOn !== docs[count - 1].createdOn) {
