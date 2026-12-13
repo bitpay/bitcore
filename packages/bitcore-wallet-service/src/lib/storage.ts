@@ -63,7 +63,7 @@ export class Storage {
 
   constructor(opts: { db?: Db } = {}) {
     opts = opts || {};
-    this.db = opts.db;
+    this.db = opts.db!;
   }
 
   static createIndexes(db) {
@@ -221,7 +221,7 @@ export class Storage {
     if (this.client) {
       this.client.close(err => {
         if (err) return cb(err);
-        this.db = null;
+        this.db = null!;
         this.client = null;
         return cb();
       });
