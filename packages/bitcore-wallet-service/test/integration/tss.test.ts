@@ -421,19 +421,6 @@ describe('TSS', function() {
           const res = await post(path, { message: round1Message(0), n: vector.n, version: 1.2 }, partyAuth(0));
           expectError(res, 401, 'NOT_AUTHORIZED', 'Session not found');
         });
-
-        it('should process the message against the session if a duplicate request created it concurrently', async function() {
-          // A concurrent copy of this request inserts the session after our fetch but before our insert
-          const stub = sandbox.stub(BWS.Storage.prototype, 'storeTssKeyGenSession');
-          stub.callsFake(async function(params) {
-            await stub.wrappedMethod.call(this, { doc: { ...params.doc } });
-            return stub.wrappedMethod.call(this, params);
-          });
-
-          const res = await post(path, { message: round0Message(0), n: vector.n, version: 1.2 }, partyAuth(0));
-          expectError(res, 400, 'TSS_ROUND_MESSAGE_EXISTS');
-          stub.callCount.should.equal(1);
-        });
       });
 
       describe('message verification', function() {
@@ -600,6 +587,21 @@ describe('TSS', function() {
           await createKeyGenSession({ version: 1.1, joined: [1, 2] });
           const res = await post(path, { message: round1Message(1), version: 1.1 }, { copayerId: copayerIds[1], privKey: randomKey() });
           expectError(res, 401, 'NOT_AUTHORIZED', 'Invalid signature');
+        });
+      });
+
+      describe('concurrent session start', function() {
+        it('should process the message against the session if a duplicate request created it concurrently', async function() {
+          // A concurrent copy of this request inserts the session after our fetch but before our insert
+          const stub = sandbox.stub(BWS.Storage.prototype, 'storeTssKeyGenSession');
+          stub.callsFake(async function(params) {
+            await stub.wrappedMethod.call(this, { doc: { ...params.doc } });
+            return stub.wrappedMethod.call(this, params);
+          });
+
+          const res = await post(path, { message: round0Message(0), n: vector.n, version: 1.2 }, partyAuth(0));
+          expectError(res, 400, 'TSS_ROUND_MESSAGE_EXISTS');
+          stub.callCount.should.equal(1);
         });
       });
 
@@ -1268,14 +1270,22 @@ describe('TSS', function() {
       });
 
       describe('concurrent session start', function() {
-        it('should join the session if another signer started it concurrently', async function() {
-          // Party 1's round 0 message creates the session after our fetch but before our insert
-          const rival = TssSigGenModel.create({ id: SESSION_ID, message: broadcastMessage(1) as any, m: 2, copayerId: copayerIds[1], version: 1.1 });
+        /**
+         * Make the session insert lose a race: just before it writes, `partyId`'s round 0 message
+         * creates the session with `m` signers, so the original insert fails on the unique id.
+         */
+        const stubStartRaceCondition = (partyId: number, m: number) => {
+          const rival = TssSigGenModel.create({ id: SESSION_ID, message: broadcastMessage(partyId) as any, m, copayerId: copayerIds[partyId], version: 1.1 });
           const stub = sandbox.stub(BWS.Storage.prototype, 'storeTssSigSession');
           stub.callsFake(async function(params) {
             await stub.wrappedMethod.call(this, { doc: rival });
             return stub.wrappedMethod.call(this, params);
           });
+          return stub;
+        };
+
+        it('should join the session if another signer started it concurrently', async function() {
+          const stub = stubStartRaceCondition(1, 2);
 
           const res = await post(path, { message: broadcastMessage(0), m: 2, version: 1.1 }, partyAuth(0));
           res.status.should.equal(200, res.text);
@@ -1288,6 +1298,29 @@ describe('TSS', function() {
           ]);
           session.rounds[0].map(r => r.fromPartyId).should.deep.equal([1, 0]);
           session.getCurrentRound().should.equal(1);
+        });
+
+        it('should error if the session another signer started concurrently is full', async function() {
+          const stub = stubStartRaceCondition(1, 1);
+
+          const res = await post(path, { message: broadcastMessage(0), m: 2, version: 1.1 }, partyAuth(0));
+          expectError(res, 400, 'TSS_MAX_PARTICIPANTS_REACHED');
+          stub.callCount.should.equal(1);
+
+          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          session.participants.should.deep.equal([{ partyId: 1, copayerId: copayerIds[1] }]);
+        });
+
+        it('should error if a duplicate request from the same signer started the session concurrently', async function() {
+          const stub = stubStartRaceCondition(0, 2);
+
+          const res = await post(path, { message: broadcastMessage(0), m: 2, version: 1.1 }, partyAuth(0));
+          expectError(res, 400, 'TSS_ROUND_MESSAGE_EXISTS');
+          stub.callCount.should.equal(1);
+
+          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          session.participants.should.deep.equal([{ partyId: 0, copayerId: copayerIds[0] }]);
+          session.rounds[0].map(r => r.fromPartyId).should.deep.equal([0]);
         });
 
         it('should not retry on other storage errors', async function() {
