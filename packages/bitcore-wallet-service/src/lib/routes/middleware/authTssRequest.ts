@@ -6,7 +6,7 @@ import { getCredentials, getMessage, returnAuthError } from './authRequest';
 import type { ITssKeyMessageObject, TssKeyGenModel } from '../../model/tsskeygen';
 import type { ITssSigMessageObject, TssSigGenModel } from '../../model/tsssign';
 
-function verifyMessage(req: express.Request, signature: string, pubKey: string) {
+function verifyMessage(req: express.Request, signature: string | undefined, pubKey: string) {
   const message = getMessage(req);
   const isValid = !!Utils.verifyMessage(message, signature, pubKey);
   return isValid;

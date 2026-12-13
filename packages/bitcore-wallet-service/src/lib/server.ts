@@ -115,7 +115,7 @@ interface IAddress {
   chain: string;
   network: string;
   address: string;
-  hasActivity: boolean;
+  hasActivity?: boolean;
   isChange?: boolean;
 }
 

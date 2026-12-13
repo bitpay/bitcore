@@ -43,7 +43,7 @@ export class Address {
   chain: string;
   network: string;
   type: string;
-  hasActivity: boolean;
+  hasActivity?: boolean;
   beRegistered: boolean | null;
 
   static Bitcore = {
