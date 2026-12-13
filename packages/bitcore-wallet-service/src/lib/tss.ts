@@ -852,7 +852,7 @@ class TssSignClass {
     }
 
     const storage = WalletService.getStorage();
-    let session = await storage.fetchTssSigSession({ id });
+    const session = await storage.fetchTssSigSession({ id });
 
     if (session) {
       if (session.isExpired()) {
@@ -867,31 +867,28 @@ class TssSignClass {
         throw Errors.TSS_MISMATCH_VERSION.withMessage(`TSS version (${version}) does not match session version (${session.schemeVersion})`);
       }
   
-      const isParticipant = session.participants.some(p => p.copayerId === copayerId && p.partyId === message.partyId);
-      if (!isParticipant) {
-        if (session.participants.length === session.m) {
+      // The auth middleware checks the copayer's party too, but not if the session was created after it ran
+      const party = session.participants.find(p => p.copayerId === copayerId);
+      if (party && party.partyId !== message.partyId) {
+        throw Errors.NOT_AUTHORIZED.withMessage('Copayer not found in session');
+      }
+      let newParticipant: { partyId: number; copayerId: string };
+      if (!party) {
+        if (session.participants.some(p => p.partyId === message.partyId)) {
+          throw Errors.TSS_NON_PARTICIPANT.withMessage('Incorrect copayerId for this partyId');
+        }
+        if (session.participants.length >= session.m) {
           throw Errors.TSS_MAX_PARTICIPANTS_REACHED;
         }
-        try {
-          await storage.storeTssSigParticipant({ id, partyId: message.partyId, copayerId, __v: session.__v });
-        } catch (e) {
-          if (e?.message?.startsWith('MONGO_DOC_OUTDATED')) {
-            return this.processMessage(params);
-          } else if (e?.message?.startsWith('MONGO_DOC_NOT_FOUND')) {
-            throw Errors.TSS_SESSION_NOT_FOUND;
-          }
-          throw e;
-        }
+        newParticipant = { partyId: message.partyId, copayerId };
       }
 
-      let result = false;
-      while (!result) {
-        result = await this._pushMessage({ session, message, storage });
-        // `result` will be false if the session was stale (version conflict) and we need to retry
-        // Any other failure of the message state will result in a throw (e.g. same-message race condition, round already done, etc.)
-        if (!result) {
-          session = await storage.fetchTssSigSession({ id });
-        }
+      // A new participant is stored in the same write as its message, so a join either completes or leaves no trace
+      const result = await this._pushMessage({ session, message, storage, newParticipant });
+      if (!result) {
+        // The session changed since we fetched it (version conflict): check the message against its new state.
+        // Any other failure of the message state results in a throw (e.g. same-message race condition, round already done, etc.)
+        return this.processMessage(params);
       }
     } else if (message.round === 0) {
       if (!this._isValidBroadcastMessage({ message })) {
@@ -977,8 +974,10 @@ class TssSignClass {
     message: ITssSigMessageObject;
     /** BWS storage instance */
     storage: Storage;
+    /** The sender, if this message makes it a participant in the session */
+    newParticipant?: { partyId: number; copayerId: string };
   }): Promise<boolean> {
-    const { session, message, storage } = params;
+    const { session, message, storage, newParticipant } = params;
     const { id } = session;
     const { round } = message;
 
@@ -997,7 +996,7 @@ class TssSignClass {
     const messageBroker = WalletService.getMessageBroker();
 
     try {
-      const result = await storage.storeTssSigMessage({ id, message, __v: session.__v });
+      const result = await storage.storeTssSigMessage({ id, message, __v: session.__v, newParticipant });
       if (!result.result.ok) {
         logger.error('Failed to store TSS key generation message %o %o %o', id, result, message);
         throw Errors.TSS_GENERIC_ERROR.withMessage('Failed to store TSS key generation message');
