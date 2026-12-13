@@ -319,9 +319,9 @@ export class Storage {
       if (err) return cb(err);
       for (const tx of ([] as TxProposal[]).concat(txs) as TxProposal[]) {
         tx.derivationStrategy = wallet.derivationStrategy || 'BIP45';
-        tx.creatorName = wallet.getCopayer(tx.creatorId).name;
+        tx.creatorName = wallet.getCopayer(tx.creatorId)!.name;
         for (const action of tx.actions) {
-          action.copayerName = wallet.getCopayer(action.copayerId).name;
+          action.copayerName = wallet.getCopayer(action.copayerId)!.name;
         }
 
         if (tx.status == 'accepted')
@@ -1416,7 +1416,7 @@ export class Storage {
     const complete = (err, wallet: Wallet) => {
       if (err) return cb(err);
       for (const note of ([] as TxNote[]).concat(notes) as TxNote[]) {
-        note.editedByName = wallet.getCopayer(note.editedBy).name;
+        note.editedByName = wallet.getCopayer(note.editedBy)!.name;
       }
       return cb(null, notes);
     };
