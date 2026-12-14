@@ -44,7 +44,7 @@ let stubAddressActivityFailsOnCount = 1;
 
 class Helpers {
   CLIENT_VERSION = `bwc-${version}`;
-  _utxos = [];
+  _utxos: any[] = [];
 
   async before(cb?) {
     if (cb) {
@@ -235,7 +235,7 @@ class Helpers {
     }
 
     const server = new WalletService();
-    const copayerIds = [];
+    const copayerIds: any[] = [];
     const offset = opts.offset || 0;
 
     const walletOpts: any = {
@@ -549,7 +549,7 @@ class Helpers {
   }
 
   clientSign(txp, derivedXPrivKey) {
-    const privs = [];
+    const privs: any[] = [];
     const derived = {};
     const xpriv = new BitcoreLib.HDPrivateKey(derivedXPrivKey, txp.network);
     let signatures;
@@ -608,8 +608,8 @@ class Helpers {
     if (cb) {
       throw new Error('USE PROMISES = createAddresses'); // REMOVE ME
     }
-    const mainAddresses = [];
-    const changeAddresses = [];
+    const mainAddresses: any[] = [];
+    const changeAddresses: any[] = [];
     for (let i = 0; i < main + change; i++) {
       const isChange = i >= main;
       const address = wallet.createAddress(isChange);
@@ -680,7 +680,7 @@ class Helpers {
       fees: 0.00014299
     };
 
-    const ret = [];
+    const ret: any[] = [];
     for (const i of Array.from({ length: items }, (_, i) => i)) {
       const t = JSON.parse(JSON.stringify(template));
       t.txid = 'txid:' + i;
