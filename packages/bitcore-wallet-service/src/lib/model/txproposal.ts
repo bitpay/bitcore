@@ -1,7 +1,7 @@
 import { Utils as CWCUtils } from '@bitpay-labs/crypto-wallet-core';
 import _ from 'lodash';
 import { singleton } from 'preconditions';
-import Uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import { ChainService } from '../chain/index';
 import { Common } from '../common';
 import logger from '../logger';
@@ -234,7 +234,7 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
 
     const now = Date.now();
     x.createdOn = Math.floor(now / 1000);
-    x.id = opts.id || Uuid.v4();
+    x.id = opts.id || uuidv4();
     x.walletId = opts.walletId;
     x.creatorId = opts.creatorId;
     x.coin = opts.coin;

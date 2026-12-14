@@ -1,5 +1,5 @@
 import * as request from 'request';
-import Uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import config from '../config';
 import { Utils } from '../lib/common/utils';
 import { ClientError } from '../lib/errors/clienterror';
@@ -192,8 +192,8 @@ export class SimplexService {
       const API = keys.API;
       const API_KEY = keys.API_KEY;
       const appProviderId = keys.APP_PROVIDER_ID;
-      const paymentId = Uuid.v4();
-      const orderId = Uuid.v4();
+      const paymentId = uuidv4();
+      const orderId = uuidv4();
       const apiHost = keys.API;
 
       if (
