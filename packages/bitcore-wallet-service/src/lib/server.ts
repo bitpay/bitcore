@@ -14,7 +14,7 @@ import Moralis from 'moralis';
 import { singleton } from 'preconditions';
 import _request from 'request';
 import 'source-map-support/register';
-import Uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import { version } from '../../package.json';
 import config from '../config';
 import { serverMessages as deprecatedServerMessage } from '../deprecated-serverMessages';
@@ -4617,7 +4617,7 @@ export class WalletService implements IWalletService {
         if (!result) {
           const x = new Advertisement();
 
-          x.advertisementId = opts.advertisementId || Uuid.v4();
+          x.advertisementId = opts.advertisementId || uuidv4();
           x.name = opts.name;
           x.title = opts.title;
           x.country = opts.country;

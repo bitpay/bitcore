@@ -1,4 +1,4 @@
-import Uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import { Common } from '../common';
 
 const Defaults = Common.Defaults;
@@ -26,7 +26,7 @@ export class Session {
 
     const x = new Session();
 
-    x.id = Uuid.v4();
+    x.id = uuidv4();
     x.version = 1;
     x.createdOn = now;
     x.updatedOn = now;

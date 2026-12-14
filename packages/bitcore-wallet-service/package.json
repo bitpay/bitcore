@@ -71,7 +71,7 @@
     "socket.io-client": "4.8.1",
     "source-map-support": "0.5.16",
     "sticky-session": "0.1.0",
-    "uuid": "3.4.0"
+    "uuid": "11.1.1"
   },
   "devDependencies": {
     "@types/async": "^2.4.1",
