@@ -329,7 +329,7 @@ describe('TSS', function() {
     });
     if (version <= 1.1) {
       // authPublicKeys did not exist before v1.2. Make sure the legacy path doesn't rely on it.
-      delete doc.authPublicKeys;
+      delete (doc as Partial<typeof doc>).authPublicKeys;
     }
     for (const partyId of registered) {
       doc.authPublicKeys[partyId] = authPubKey(partyId);

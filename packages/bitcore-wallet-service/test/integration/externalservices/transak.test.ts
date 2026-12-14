@@ -1370,10 +1370,10 @@ describe('Transak integration', () => {
         await server.externalServices.transak.transakHeadlessGetQuote(req);
         const url = new URL(captured.url, 'https://example.com');
         url.pathname.should.equal('/widgetApi1/api/v2/lookup/quotes');
-        url.searchParams.get('apiKey').should.equal('apiKeyHeadless1');
-        url.searchParams.get('isBuyOrSell').should.equal('BUY');
-        url.searchParams.get('fiatAmount').should.equal('100');
-        url.searchParams.get('partnerOrderId').should.equal('partnerOrderId1');
+        url.searchParams.get('apiKey')!.should.equal('apiKeyHeadless1');
+        url.searchParams.get('isBuyOrSell')!.should.equal('BUY');
+        url.searchParams.get('fiatAmount')!.should.equal('100');
+        url.searchParams.get('partnerOrderId')!.should.equal('partnerOrderId1');
         url.searchParams.has('partnerCustomerId').should.equal(false);
         captured.opts.headers.authorization.should.equal('userAccessToken1');
         should.not.exist(captured.opts.body);
@@ -1416,7 +1416,7 @@ describe('Transak integration', () => {
         await server.externalServices.transak.transakHeadlessGetKycRequirement(req);
         const url = new URL(captured.url, 'https://example.com');
         url.pathname.should.equal('/widgetApi1/api/v2/kyc/requirement');
-        url.searchParams.get('metadata[quoteId]').should.equal('quoteId1');
+        url.searchParams.get('metadata[quoteId]')!.should.equal('quoteId1');
         captured.opts.headers.authorization.should.equal('userAccessToken1');
       });
 
@@ -1448,10 +1448,10 @@ describe('Transak integration', () => {
         await server.externalServices.transak.transakHeadlessGetUserLimits(req);
         const url = new URL(captured.url, 'https://example.com');
         url.pathname.should.equal('/widgetApi1/api/v2/orders/user-limit');
-        url.searchParams.get('isBuyOrSell').should.equal('BUY');
-        url.searchParams.get('paymentCategory').should.equal('credit_debit_card');
-        url.searchParams.get('kycType').should.equal('STANDARD');
-        url.searchParams.get('fiatCurrency').should.equal('EUR');
+        url.searchParams.get('isBuyOrSell')!.should.equal('BUY');
+        url.searchParams.get('paymentCategory')!.should.equal('credit_debit_card');
+        url.searchParams.get('kycType')!.should.equal('STANDARD');
+        url.searchParams.get('fiatCurrency')!.should.equal('EUR');
         captured.opts.headers.authorization.should.equal('userAccessToken1');
       });
 
@@ -1459,7 +1459,7 @@ describe('Transak integration', () => {
         req.body.paymentCategory = 'apple_pay';
         await server.externalServices.transak.transakHeadlessGetUserLimits(req);
         const url = new URL(captured.url, 'https://example.com');
-        url.searchParams.get('paymentCategory').should.equal('apple_pay');
+        url.searchParams.get('paymentCategory')!.should.equal('apple_pay');
       });
 
       it('should reject an unknown payment category without calling Transak', async () => {

@@ -41,7 +41,7 @@ describe('Address reads', function() {
   const restores: Array<() => void> = [];
   afterEach(function() {
     sinon.restore();
-    while (restores.length) restores.pop()();
+    while (restores.length) restores.pop()!();
   });
 
   after(async function() {
@@ -65,7 +65,7 @@ describe('Address reads', function() {
   };
 
   // What getAddresses should return for these options, applied to ORDER the way the API documents them
-  const expectedPaths = ({ noChange = false, reverse = false, skip = 0, limit = 0, paths = null, order = ORDER }) => {
+  const expectedPaths = ({ noChange = false, reverse = false, skip = 0, limit = 0, paths = null as string[] | null, order = ORDER }) => {
     let list = order.filter(path => !(noChange && path.startsWith('m/1/')) && (!paths || paths.includes(path)));
     if (reverse) list = [...list].reverse();
     if (skip > 0) list = list.slice(skip);
