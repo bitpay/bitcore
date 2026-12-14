@@ -1,5 +1,6 @@
 import * as http from 'http';
 import { AddressInfo } from 'net';
+import axios from 'axios';
 import { expect } from 'chai';
 import sinon from 'sinon';
 import { AdapterError, AdapterErrorCode } from '../../../src/providers/chain-state/external/adapters/errors';
@@ -13,9 +14,10 @@ import config from '../../../src/config';
 // stubbing axios, so they cover what the HTTP client itself does: headers, request
 // bodies, JSON parsing, status handling and timeouts.
 
+// Synthetic values, not taken from any chain
 const VALID_TX_HASH = '0xabc123def456abc123def456abc123def456abc123def456abc123def456abc1';
-const VALID_ADDRESS = '0x742d35cc6634c0532925a3b844bc9e7595f2bd1e';
-const VALID_FROM = '0x388c818ca8b9251b393131c08a736a67ccb19297';
+const VALID_ADDRESS = '0x00000000000000000000000000000000000a11ce';
+const VALID_FROM = '0x0000000000000000000000000000000000000b0b';
 
 interface RecordedRequest {
   method?: string;
@@ -72,8 +74,13 @@ describe('External adapters over HTTP', function() {
   let requests: RecordedRequest[];
   let sandbox: sinon.SinonSandbox;
   const savedExternalProviders = config.externalProviders;
+  const savedProxy = axios.defaults.proxy;
 
   before(async function() {
+    // The adapters use the default axios instance. Turn its proxy off so an
+    // HTTP_PROXY or ALL_PROXY in the environment can't route these requests away
+    // from the local server.
+    axios.defaults.proxy = false;
     (config as any).externalProviders = {
       ...savedExternalProviders,
       moralis: { apiKey: 'test-moralis-key' },
@@ -94,6 +101,7 @@ describe('External adapters over HTTP', function() {
   });
 
   after(async function() {
+    axios.defaults.proxy = savedProxy;
     (config as any).externalProviders = savedExternalProviders;
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
