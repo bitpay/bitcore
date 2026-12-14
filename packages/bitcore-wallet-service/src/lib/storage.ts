@@ -2052,29 +2052,16 @@ export class Storage {
     return this.db.collection(collections.TSS_SIGN).insertOne(doc);
   }
 
-  async storeTssSigParticipant({ id, partyId, copayerId, __v }: { id: string; partyId: number; copayerId: string; __v: number }) {
-    const result = await this.db.collection(collections.TSS_SIGN).updateOne(
-      { id, __v },
-      {
-        $push: {
-          participants: {
-            partyId,
-            copayerId
-          }
-        }
-      },
-      { upsert: false }
-    );
-    if (!result.matchedCount) {
-      if ((await this.db.collection(collections.TSS_SIGN).countDocuments({ id })) === 0) {
-        throw new Error('MONGO_DOC_NOT_FOUND: No document found for id ' + id);
-      }
-      throw new Error('MONGO_DOC_OUTDATED: No document found for version ' + __v);
-    }
-    return result;
-  }
-
-  async storeTssSigMessage({ id, message, __v }: { id: string; message: ITssSigMessageObject; __v: number }) {
+  /**
+   * Store a round message, and with `newParticipant` add its sender to the session's participants in the same write.
+   * Fails with MONGO_DOC_OUTDATED if the session is no longer at version `__v`.
+   */
+  async storeTssSigMessage({ id, message, __v, newParticipant }: {
+    id: string;
+    message: ITssSigMessageObject;
+    __v: number;
+    newParticipant?: { partyId: number; copayerId: string };
+  }) {
     const result = await this.db.collection(collections.TSS_SIGN).updateOne(
       { id, __v },
       {
@@ -2082,7 +2069,8 @@ export class Storage {
           [`rounds.${message.round}`]: {
             fromPartyId: message.partyId,
             messages: message
-          }
+          },
+          ...(newParticipant && { participants: { partyId: newParticipant.partyId, copayerId: newParticipant.copayerId } })
         },
         $inc: {
           __v: 1
