@@ -90,7 +90,7 @@ describe('Email notifications', function() {
         mailer: mailerStub,
         emailOpts: {
           mailer: 'sendgrid',
-          sendGridApiKey: 'asdf',
+          sendGridApiKey: 'SG.test-api-key',
           from: 'bws@dummy.net',
           subjectPrefix: '[test wallet]',
           publicTxUrlTemplate: {
@@ -516,7 +516,7 @@ describe('Email notifications', function() {
         mailer: mailerStub,
         emailOpts: {
           mailer: 'sendgrid',
-          sendGridApiKey: 'asdf',
+          sendGridApiKey: 'SG.test-api-key',
           from: 'bws@dummy.net',
           subjectPrefix: '[test wallet]',
           publicTxUrlTemplate: {
@@ -576,7 +576,7 @@ describe('Email notifications', function() {
         mailer: mailerStub,
         emailOpts: {
           mailer: 'sendgrid',
-          sendGridApiKey: 'asdf',
+          sendGridApiKey: 'SG.test-api-key',
           from: 'bws@dummy.net',
           subjectPrefix: '[test wallet]',
           publicTxUrlTemplate: {
@@ -654,7 +654,7 @@ describe('Email notifications', function() {
         mailer: mailerStub,
         emailOpts: {
           mailer: 'sendgrid',
-          sendGridApiKey: 'asdf',
+          sendGridApiKey: 'SG.test-api-key',
           from: 'bws@dummy.net',
           subjectPrefix: '[test wallet]',
           publicTxUrlTemplate: {
@@ -738,7 +738,7 @@ describe('Email notifications', function() {
         mailer: mailerStub,
         emailOpts: {
           mailer: 'sendgrid',
-          sendGridApiKey: 'asdf',
+          sendGridApiKey: 'SG.test-api-key',
           from: 'bws@dummy.net',
           subjectPrefix: '[test wallet]',
           publicTxUrlTemplate: {
