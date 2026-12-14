@@ -542,18 +542,19 @@ export class BtcChain implements IChain {
 
   totalizeUtxos(utxos) {
     utxos = utxos || [];
-    const balance = {
-      totalAmount: utxos.reduce((sum, x) => sum + (x.satoshis ?? 0), 0),
-      lockedAmount: utxos.filter(u => u.locked).reduce((sum, x) => sum + (x.satoshis ?? 0), 0),
-      totalConfirmedAmount: utxos.filter(u => u.confirmations).reduce((sum, x) => sum + (x.satoshis ?? 0), 0),
-      lockedConfirmedAmount: utxos.filter(u => u.locked && u.confirmations).reduce((sum, x) => sum + (x.satoshis ?? 0), 0),
-      availableAmount: undefined as number | undefined,
-      availableConfirmedAmount: undefined as number | undefined
-    };
-    balance.availableAmount = balance.totalAmount - balance.lockedAmount;
-    balance.availableConfirmedAmount = balance.totalConfirmedAmount - balance.lockedConfirmedAmount;
+    const totalAmount = utxos.reduce((sum, x) => sum + (x.satoshis ?? 0), 0);
+    const lockedAmount = utxos.filter(u => u.locked).reduce((sum, x) => sum + (x.satoshis ?? 0), 0);
+    const totalConfirmedAmount = utxos.filter(u => u.confirmations).reduce((sum, x) => sum + (x.satoshis ?? 0), 0);
+    const lockedConfirmedAmount = utxos.filter(u => u.locked && u.confirmations).reduce((sum, x) => sum + (x.satoshis ?? 0), 0);
 
-    return balance;
+    return {
+      totalAmount,
+      lockedAmount,
+      totalConfirmedAmount,
+      lockedConfirmedAmount,
+      availableAmount: totalAmount - lockedAmount,
+      availableConfirmedAmount: totalConfirmedAmount - lockedConfirmedAmount
+    };
   }
 
   selectTxInputs(server: WalletService, txp, wallet, opts, cb) {
