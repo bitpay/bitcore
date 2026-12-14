@@ -82,7 +82,7 @@ describe('Chain SOL', function() {
 
   describe('#getFee', function() {
     const sol = ChainService.get('sol');
-    const getFee = async opts => (await sol.getFee(null, null, opts)).fee;
+    const getFee = async opts => (await sol.getFee(null!, null!, opts)).fee;
     const outputs = n => Array.from({ length: n }, () => ({ toAddress: 'addr', amount: 1 }));
 
     it('should be the signature fee when no priority fee is set', async function() {
