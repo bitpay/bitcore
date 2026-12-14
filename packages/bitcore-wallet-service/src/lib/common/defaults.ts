@@ -437,6 +437,7 @@ export const Defaults = {
   // ETH
   DEFAULT_GAS_LIMIT: 60000,
   DEFAULT_ERC20_GAS_LIMIT: 160000,
+  DEFAULT_PRIORITY_PERCENTILE: 60, // 50th-60th percentile is standard
   // Gas Limit per each multisend recipient
   DEFAULT_MULTISEND_RECIPIENT_GAS_LIMIT: 45000,
   DEFAULT_MULTISEND_RECIPIENT_ERC20_GAS_LIMIT: 65000,
@@ -458,6 +459,11 @@ export const Defaults = {
   // Compute unit limit the runtime reserves per instruction when no limit is set, and the per-tx maximum
   SOL_COMPUTE_UNITS_PER_INSTRUCTION: 200000,
   SOL_MAX_COMPUTE_UNITS: 1400000,
+  // Most createAta outputs one SOL proposal may have. Each Create adds about 42 bytes, and 4 keeps a transfer to
+  // CWC's 12-recipient maximum, with a compute unit limit and a 64-byte memo, under the 1232-byte transaction limit.
+  // It gives clients a simple rule; checkTx still measures the built transaction, because a durable nonce
+  // (about 106 bytes) or a longer memo can push a transaction over the limit with fewer Creates.
+  SOL_MAX_CREATE_ATA_PER_TX: 4,
 
   // Time to get the latest push notification subscriptions. In ms.
   PUSH_NOTIFICATION_SUBS_TIME: 10 * 60 * 1000, // 10 min.

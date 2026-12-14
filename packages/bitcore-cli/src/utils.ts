@@ -509,4 +509,12 @@ export class Utils {
 
     throw new Error(`Failed to copy to clipboard. ${detailParts.join(' ; ')}`);
   }
+
+  /**
+   * Convert gwei to wei, rounded to the nearest integer wei.
+   */
+  static gweiToWei(gwei: number | string): number {
+    const gweiNum = typeof gwei === 'string' ? parseFloat(gwei) : gwei;
+    return Math.round(gweiNum * 1e9);
+  }
 };

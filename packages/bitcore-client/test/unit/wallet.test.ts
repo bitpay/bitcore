@@ -741,6 +741,64 @@ describe('Wallet', function() {
   });
 
   describe('unlock', function () {
+    describe('stored password hash', function () {
+      // Hash produced by bcrypt 5.1.0 for the password below; wallets already on disk hold hashes like this.
+      const storedHash = '$2b$10$deels88rf/2jDPMXflF1KeK7sI1844WriXEdhe2Jr2cqf0TEgdZwy';
+      const password = 'correct horse battery staple';
+      const buildWallet = () => new Wallet({
+        name: 'bcrypt_compat_test_wallet',
+        chain: 'BTC',
+        network: 'regtest',
+        baseUrl,
+        password: storedHash,
+        encryptionKey: 'unused',
+        lite: true,
+        version: 2
+      } as any);
+
+      it('unlocks with the password that produced the stored hash', async () => {
+        const encryptionKey = Buffer.alloc(32, 1);
+        const decryptStub = sandbox.stub(Encryption, 'decryptEncryptionKey').returns(encryptionKey as any);
+        const unlocked = await buildWallet().unlock(password);
+        expect(decryptStub.calledOnce).to.equal(true);
+        expect(decryptStub.firstCall.args[0]).to.equal('unused');
+        expect(decryptStub.firstCall.args[1]).to.equal(password);
+        expect(unlocked.unlocked?.encryptionKey).to.equal(encryptionKey);
+      });
+
+      it('rejects a wrong password', async () => {
+        const decryptStub = sandbox.stub(Encryption, 'decryptEncryptionKey');
+        let err: Error | undefined;
+        try {
+          await buildWallet().unlock('wrong password');
+        } catch (e) {
+          err = e as Error;
+        }
+        expect(err?.message).to.equal('Incorrect Password');
+        expect(decryptStub.called).to.equal(false);
+      });
+
+      it('stores a new password as a cost-10 bcrypt hash that unlocks', async () => {
+        const fresh = new Wallet({
+          name: 'bcrypt_roundtrip_test_wallet',
+          chain: 'BTC',
+          network: 'regtest',
+          baseUrl,
+          password,
+          encryptionKey: 'unused',
+          lite: true,
+          version: 2
+        } as any);
+        const hash = fresh.toObject().password;
+        expect(hash).to.match(/^\$2b\$10\$[./A-Za-z0-9]{53}$/);
+        const encryptionKey = Buffer.alloc(32, 2);
+        sandbox.stub(Encryption, 'decryptEncryptionKey').returns(encryptionKey as any);
+        const stored = new Wallet({ ...fresh.toObject(), password: hash, baseUrl } as any);
+        const unlocked = await stored.unlock(password);
+        expect(unlocked.unlocked?.encryptionKey).to.equal(encryptionKey);
+      });
+    });
+
     it('performs wallet migration for previous wallet versions', async () => {
       const fixture = ethMigrationTestWalletFixture;
       const wallet = new Wallet(fixture.wallet as any);

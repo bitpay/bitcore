@@ -32,8 +32,11 @@ export class ApiErrorHelper {
     } else {
       let code = 500;
       let message;
-      if (typeof err?.code === 'number' || typeof err?.statusCode === 'number') {
-        code = err.code || err.statusCode;
+      // Numeric codes also come from non-HTTP sources (e.g. MongoDB error codes),
+      // so only use one as the response status if it is an HTTP error status.
+      const status = [err?.code, err?.statusCode].find(c => Number.isInteger(c) && c >= 400 && c <= 599);
+      if (status) {
+        code = status;
         message = err.message || err.body;
       }
 
@@ -42,7 +45,7 @@ export class ApiErrorHelper {
       if (!this.disableLogs) logger.error(req?.url + ' :' + code + ':' + m);
 
       res
-        .status(code || 500)
+        .status(code)
         .json({ error: m })
         .end();
     }

@@ -502,7 +502,13 @@ class Helpers {
   }
 
 
-  // fill => fill intermediary levels
+  /**
+   * Stubs blockchainExplorer.estimateFee, which is called once per nbBlocks sample point.
+   * @param levels Map of nbBlocks => feePerKb (in sats/wei/etc). Missing points return undefined.
+   * @param fill If true, a missing point uses the value of the closest lower defined point
+   * @param chain Chain whose explorer units to emulate (UTXO chains return BTC amounts)
+   * @returns The sinon stub, so callers can inspect the calls made
+   */
   stubFeeLevels(levels, fill?, chain?) {
     chain = chain || 'btc';
     let div = 1;
@@ -510,24 +516,18 @@ class Helpers {
       div = 1e8;  // bitcoind returns values in BTC amounts
     }
 
-    blockchainExplorer.estimateFee = function(nbBlocks, cb) {
-      const result = nbBlocks.reduce((acc, n) => {
-        const fee = levels[n];
-        acc[n] = fee > 0 ? fee / div : fee;
-        return acc;
-      }, {});
+    const definedPoints = Object.keys(levels).map(Number).filter(n => levels[n]).sort((a, b) => b - a);
 
-      if (fill) {
-        let last;
-        for (const n of nbBlocks) {
-          if (result[n]) {
-            last = result[n];
-          }
-          result[n] = last;
-        }
+    const stub = sinon.stub().callsFake(({ nbBlocks }, cb) => {
+      let fee = levels[nbBlocks];
+      if (fill && !fee) {
+        const closestLower = definedPoints.find(n => n < nbBlocks);
+        fee = levels[closestLower];
       }
-      return cb(null, result);
-    };
+      return cb(null, fee > 0 ? fee / div : fee);
+    });
+    blockchainExplorer.estimateFee = stub;
+    return stub;
   }
 
 

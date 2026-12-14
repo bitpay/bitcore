@@ -16,6 +16,7 @@ import {
   transformMoralisTokenTransfer,
   transformMoralisTransaction
 } from './moralis-utils';
+import { isTimeoutError, timeoutOptions } from './timeout';
 import type { IMultiProviderConfig } from '../../../../types/Config';
 import type { IEVMTransactionTransformed } from '../../evm/types';
 import type { AxiosError } from 'axios';
@@ -54,10 +55,8 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
     });
 
     try {
-      const response = await axios.get(
-        `${this.baseUrl}/transaction/${txId}${query}`,
-        { headers: this.headers, timeout: this.requestTimeout }
-      );
+      const url = `${this.baseUrl}/transaction/${txId}${query}`;
+      const response = await axios.get(url, { headers: this.headers, ...timeoutOptions(url, this.requestTimeout) });
       if (!response.data) return undefined;
       return transformMoralisTransaction({ chain, network, ...response.data });
     } catch (error) {
@@ -129,10 +128,8 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
     });
 
     try {
-      const response = await axios.get(
-        `${this.baseUrl}/dateToBlock${queryStr}`,
-        { headers: this.headers, timeout: this.requestTimeout }
-      );
+      const url = `${this.baseUrl}/dateToBlock${queryStr}`;
+      const response = await axios.get(url, { headers: this.headers, ...timeoutOptions(url, this.requestTimeout) });
       return response.data.block as number;
     } catch (error) {
       this._classifyAndThrow(error);
@@ -141,10 +138,8 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
 
   async healthCheck(): Promise<boolean> {
     try {
-      await axios.get(`${this.baseUrl}/web3/version`, {
-        headers: this.headers,
-        timeout: 5000
-      });
+      const url = `${this.baseUrl}/web3/version`;
+      await axios.get(url, { headers: this.headers, ...timeoutOptions(url, 5000) });
       return true;
     } catch {
       return false;
@@ -160,7 +155,7 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
       if (status === 429) {
         throw new AdapterError(this.name, AdapterErrorCode.RATE_LIMIT);
       }
-      if ((error as any).code === 'ECONNABORTED') {
+      if (isTimeoutError(error)) {
         throw new AdapterError(this.name, AdapterErrorCode.TIMEOUT, `timed out after ${this.requestTimeout}ms`);
       }
       if (status && status >= 500) {

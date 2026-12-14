@@ -5,7 +5,7 @@ import {
   BitcoreLibLtc,
 } from '@bitpay-labs/crypto-wallet-core';
 import { singleton } from 'preconditions';
-import Uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import config from '../../config';
 import { Common } from '../common';
 import logger from '../logger';
@@ -129,7 +129,7 @@ export class Wallet implements IWallet<() => boolean> {
 
     x.version = '1.0.0';
     x.createdOn = Math.floor(Date.now() / 1000);
-    x.id = opts.id || Uuid.v4();
+    x.id = opts.id || uuidv4();
     x.name = opts.name;
     x.m = opts.m;
     x.n = opts.n;
@@ -235,7 +235,8 @@ export class Wallet implements IWallet<() => boolean> {
   }
 
   static verifyCopayerLimits(m, n) {
-    return n >= 1 && n <= 15 && m >= 1 && m <= n;
+    // Integers only: comparisons would accept strings like '1', which Wallet.create then rejects by throwing.
+    return Number.isInteger(m) && Number.isInteger(n) && n >= 1 && n <= 15 && m >= 1 && m <= n;
   }
 
   isShared() {

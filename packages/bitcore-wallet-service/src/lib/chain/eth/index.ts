@@ -149,10 +149,25 @@ export class EthChain implements IChain {
   }
 
   getWalletSendMaxInfo(server, wallet, opts, cb) {
-    server.getBalance({}, (err, balance) => {
+    server.getBalance({}, async (err, balance) => {
       if (err) return cb(err);
       const { availableAmount } = balance;
-      const fee = opts.feePerKb * Defaults.MIN_GAS_LIMIT;
+      const from = balance.byAddress?.[0]?.address;
+      let gasLimit;
+      try {
+        const gasLimitEstimate = await server.estimateGas({
+          coin: wallet.coin,
+          chain: this.chain,
+          network: wallet.network,
+          from,
+          to: from,
+          value: availableAmount - opts.feePerKb * Defaults.MIN_GAS_LIMIT
+        });
+        gasLimit = gasLimitEstimate || Defaults.MIN_GAS_LIMIT;
+      } catch {
+        gasLimit = Defaults.MIN_GAS_LIMIT;
+      }
+      const fee = opts.feePerKb * gasLimit;
       return cb(null, {
         utxosBelowFee: 0,
         amountBelowFee: 0,
@@ -185,11 +200,11 @@ export class EthChain implements IChain {
   async getFee(server, wallet, opts) {
     const { from, txType, priorityFeePercentile, gasLimitBuffer } = opts;
     const { coin, network, chain } = wallet;
-    const hasType2FeeOverride = opts.maxGasFee != null || opts.priorityGasFee != null;
     let { maxGasFee, priorityGasFee } = opts;
+    const hasType2FeeOverride = maxGasFee != null || priorityGasFee != null;
     if (Number(txType) === 2 && !hasType2FeeOverride) {
       maxGasFee = await server.estimateFee({ network, chain: chain || coin, txType: 2 });
-      priorityGasFee = await server.estimatePriorityFee({ network, chain: chain || coin, percentile: priorityFeePercentile || 15 });
+      priorityGasFee = await server.estimatePriorityFee({ network, chain: chain || coin, percentile: priorityFeePercentile ?? Defaults.DEFAULT_PRIORITY_PERCENTILE });
       maxGasFee = Math.max(maxGasFee, priorityGasFee);
     }
     if (hasType2FeeOverride) {
@@ -313,6 +328,18 @@ export class EthChain implements IChain {
     // BWC verifies an explicit feePerKb against the request, separately from the type-2 fee cap.
     if (Number(txType) === 2 && Common.Utils.isNumber(opts.feePerKb)) {
       feePerKb = opts.feePerKb;
+    }
+    // If a fixed fee is given, and the calculated fee is within 1% of the fixed fee...
+    if (fixedFee != null && (Math.abs((fixedFee - fee) / fixedFee) < 0.01)) {
+      // ...then, use the given fixed fee.
+      // These can be off due to rounding when calculating the gasPrice = feePerKb = fixedFee / gas (see above).
+      // The client will result in a verification error if the returned txp fee is slightly off from the given fee.
+      fee = fixedFee;
+    }
+    if (fixedFee != null && txType == 2) {
+      // For type-2 transactions, if a fixed fee is provided, set the maxGasFee to the fixed fee divided by the gas limit
+      maxGasFee = Number(Math.floor(fixedFee / gasLimit));
+      priorityGasFee = maxGasFee; // Whatever doesn't get used as the base fee will be tipped to the miner
     }
     return { feePerKb, gasPrice, gasLimit, maxGasFee, priorityGasFee, fee };
   }

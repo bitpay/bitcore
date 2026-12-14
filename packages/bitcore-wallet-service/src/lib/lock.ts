@@ -104,8 +104,12 @@ export class Lock {
       if (err) return cb(err);
 
       task(function(...args) {
-        cb(...args);
-        release();
+        // Release even if the callback throws, so the lock is not held until it expires.
+        try {
+          cb(...args);
+        } finally {
+          release();
+        }
       });
     });
   }

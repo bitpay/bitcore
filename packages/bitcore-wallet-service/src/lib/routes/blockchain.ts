@@ -1,4 +1,5 @@
 import express from 'express';
+import { ClientError } from '../errors/clienterror';
 import type * as Types from '../../types/expressapp';
 import type { WalletService } from '../server';
 
@@ -64,7 +65,7 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
   const { estimateFeeLimiter, logDeprecated, setPublicCache } = context;
 
   router.get('/v1/feelevels/', estimateFeeLimiter, (req, res) => {
-    setPublicCache(res, 1 * ONE_MINUTE);
+    setPublicCache(res, .5 * ONE_MINUTE);
     logDeprecated(req);
 
     respondWithPublicServer(req, res, context, server =>
@@ -87,13 +88,38 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
 
     respondWithPublicServer(req, res, context, server =>
       callbackResult(resolve => {
-        const opts: { coin?: string; network?: string; chain?: string } = {};
+        const opts: { coin?: string; network?: string; chain?: string; txType?: string } = {};
         if (req.query.coin) opts.coin = req.query.coin as string;
         if (req.query.chain || req.query.coin) opts.chain = (req.query.chain || req.query.coin) as string;
         if (req.query.network) opts.network = req.query.network as string;
+        if (req.query.txType) opts.txType = req.query.txType as string;
         server.getFeeLevels(opts, resolve);
       })
     );
+  });
+
+  router.get('/v1/priorityFee', (req, res) => {
+    setPublicCache(res, 15); // 15 second cache for priority fee
+
+    respondWithPublicServer(req, res, context, server => {
+      if (!req.query.chain || !req.query.network) {
+        throw new ClientError('Missing required query parameter(s)');
+      }
+      if (req.query.percentile && (
+        typeof req.query.percentile !== 'string'
+        || isNaN(Number(req.query.percentile))
+        || Number(req.query.percentile) < 0
+        || Number(req.query.percentile) > 100)
+      ) {
+        throw new ClientError('percentile must be a number between 0 and 100');
+      }
+      const opts = {
+        chain: req.query.chain as string,
+        network: req.query.network as string,
+        percentile: req.query.percentile ? Number(req.query.percentile as string) : undefined
+      };
+      return server.estimatePriorityFee(opts);
+    });
   });
 
   router.post('/v3/estimateGas/', (req, res) => {

@@ -16,6 +16,20 @@ describe('TxProposal', function() {
       txp.amount.should.equal(30000000);
       txp.network.should.equal('livenet');
     });
+
+    it('should keep only the known createAta fields on an output', function() {
+      const createAta = { owner: 'owner', tokenProgram: 'program', rentLamports: 2039280, extra: 'dropped' };
+      const opts = aTxpOpts();
+      const txp = TxProposal.create({ ...opts, outputs: [{ ...opts.outputs[0], createAta }, opts.outputs[1]] } as any);
+      txp.outputs[0].createAta.should.deep.equal({ owner: 'owner', tokenProgram: 'program', rentLamports: 2039280 });
+      should.not.exist(txp.outputs[1].createAta);
+    });
+
+    it('should omit an unset createAta.tokenProgram', function() {
+      const opts = aTxpOpts();
+      const txp = TxProposal.create({ ...opts, outputs: [{ ...opts.outputs[0], createAta: { owner: 'owner', rentLamports: 1 } }] } as any);
+      txp.outputs[0].createAta.should.deep.equal({ owner: 'owner', rentLamports: 1 });
+    });
   });
 
   describe('#fromObj', function() {
@@ -177,6 +191,16 @@ describe('TxProposal', function() {
       txp.amount.should.be.a('number');
       txp.fee.should.be.a('number');
       txp.outputs[0].amount.should.be.a('number');
+    });
+
+    it('should format createAta.rentLamports', function() {
+      const outputs = [{ ...aTXP().outputs[0], createAta: { owner: 'owner', rentLamports: 2039280 } }, aTXP().outputs[1]];
+      const t = TxProposal.fromObj({ ...aTXP(), outputs } as any);
+      TxProposal.formatNumbers(t, 'string').outputs[0].createAta.rentLamports.should.equal('2039280');
+      TxProposal.formatNumbers(t, 'bigint').outputs[0].createAta.rentLamports.should.equal(2039280n);
+      const asString = TxProposal.formatNumbers(t, 'string');
+      TxProposal.formatNumbers(asString, 'number').outputs[0].createAta.rentLamports.should.equal(2039280);
+      should.not.exist(TxProposal.formatNumbers(t, 'string').outputs[1].createAta);
     });
 
     it('should keep a base-unit amount that a number cannot represent exactly', function() {

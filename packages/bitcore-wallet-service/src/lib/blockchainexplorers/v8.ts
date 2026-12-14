@@ -5,7 +5,6 @@ import {
   BitcoreLibDoge,
   BitcoreLibLtc
 } from '@bitpay-labs/crypto-wallet-core';
-import * as async from 'async';
 import { singleton } from 'preconditions';
 import * as request from 'request-promise-native';
 import * as io from 'socket.io-client';
@@ -557,61 +556,23 @@ export class V8 {
       });
   }
 
-  estimateFee(nbBlocks: number[], cb) {
-    nbBlocks = nbBlocks || [1, 2, 6, 24];
-    const result = {};
-
-    async.each(
-      nbBlocks,
-      (x: number, icb) => {
-        const url = this.baseUrl + '/fee/' + x;
-        this.request
-          .get(url, {})
-          .then(ret => {
-            try {
-              ret = JSON.parse(ret);
-
-              // only process right responses.
-              if (ret.blocks != null && ret.blocks != x) {
-                logger.info(`[v8.js] Ignoring response for ${x}: %o`, ret?.body || ret);
-                return icb();
-              }
-
-              result[x] = ret.feerate;
-            } catch (e) {
-              logger.warn('[v8.js] Fee error: %o', e);
-            }
-
-            return icb();
-          })
-          .catch(err => {
-            return icb(err);
-          });
-      },
-      err => {
-        if (err) {
-          return cb(err);
-        }
-        // TODO: normalize result
-        return cb(null, result);
-      }
-    );
-  }
-
-  estimateFeeV2(opts, cb) {
-    const txType = opts.txType;
-    if (Number(txType) !== 2) {
-      return this.estimateFee(opts, cb);
-    }
+  estimateFee(opts: { chain: string; network: string; txType?: number; nbBlocks?: number }, cb: (err: Error | null, result?: number) => void) {
+    const { txType } = opts;
     const nbBlocks = Number(opts.nbBlocks) || 2;
-    const url = this.baseUrl + `/fee/${nbBlocks}?txType=${txType}`;
-    let result;
+    const url = this.baseUrl + `/fee/${nbBlocks}${txType != null ? `?txType=${txType}` : ''}`;
+    let result: number;
     this.request
       .get(url, {})
       .then(ret => {
         try {
           ret = JSON.parse(ret);
-          result = ret.feerate;
+
+          // only process right responses.
+          if (ret.blocks != null && ret.blocks != nbBlocks) {
+            logger.info(`[v8.js] Ignoring response for ${nbBlocks}: %o`, ret?.body || ret);
+          } else {
+            result = ret.feerate;
+          }
         } catch (e) {
           logger.warn('[v8.js] Fee error: %o', e);
         }
@@ -622,9 +583,9 @@ export class V8 {
       });
   }
 
-  estimatePriorityFee(opts: { percentile: number }, cb) {
+  estimatePriorityFee(opts: { percentile: number }, cb: (err: Error | null, result?: number) => void) {
     const percentile = opts.percentile;
-    let result;
+    let result: number;
     const url = this.baseUrl + `/priorityFee/${percentile}`;
     this.request
       .get(url, {})

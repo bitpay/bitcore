@@ -454,12 +454,19 @@ export class Utils {
         outputOrder
       } = txp;
       const recipients = outputs.map(output => {
-        return {
+        const recipient: { amount: any; address: string; data: any; gasLimit: any; createAta?: { owner: string; tokenProgram?: string } } = {
           amount: output.amount,
           address: output.toAddress,
           data: output.data,
           gasLimit: output.gasLimit
         };
+        // SPL: BWS builds a Create for the recipient's ATA before the transfer, so the client must too, or
+        // it would sign different bytes. Forward the same fields BWS does (rentLamports isn't in the tx).
+        if (output.createAta) {
+          const { owner, tokenProgram } = output.createAta;
+          recipient.createAta = { owner, tokenProgram };
+        }
+        return recipient;
       });
       // Backwards compatibility BWC <= 8.9.0
       if (data) {

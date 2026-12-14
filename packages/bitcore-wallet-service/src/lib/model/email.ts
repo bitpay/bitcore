@@ -1,5 +1,5 @@
 import _ from 'lodash';
-import Uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 interface IEmail {
@@ -45,7 +45,7 @@ export class Email {
     x.version = 2;
     const now = Date.now();
     x.createdOn = Math.floor(now / 1000);
-    x.id = _.padStart(now.toString(), 14, '0') + Uuid.v4();
+    x.id = _.padStart(now.toString(), 14, '0') + uuidv4();
     x.walletId = opts.walletId;
     x.copayerId = opts.copayerId;
     x.from = opts.from;

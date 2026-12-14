@@ -16,12 +16,35 @@ export class SPLTxProvider extends SOLTxProvider {
     }
 
     const { recipients, from, fromAta, tokenAddress, decimals, instructions = [] } = params;
+    const createsAta = recipients.some(recipient => recipient.createAta);
+    if (createsAta && instructions?.length) {
+      // Custom instructions replace the generated ones below, so a Create would be dropped silently
+      // and the transfer would go to an account that doesn't exist.
+      throw new Error('createAta cannot be combined with custom instructions');
+    }
     // Start with custom instructions
     const allInstructions = [...instructions];
     if (recipients.length > 0 && !instructions?.length) {
+      const tokenProgram = SPLTxProvider.resolveTokenProgram(recipients);
+      // A no-op signer marks the fee payer as the Create's signer without holding a key. The fee payer
+      // already signs the transaction, so this adds no second signature.
+      const payer = SolKit.createNoopSigner(SolKit.address(from));
       // Add SPL token transfer instructions for each recipient
       for (const recipient of recipients) {
-        const { address: recipientAddress, amount: recipientAmount } = recipient;
+        const { address: recipientAddress, amount: recipientAmount, createAta } = recipient;
+        if (createAta) {
+          // Non-idempotent Create: if the ATA already exists when this lands, the whole transaction
+          // fails instead of charging rent for an account someone else created. The destination is
+          // not checked against ATA(owner, mint, tokenProgram) here because PDA derivation is async;
+          // callers check it with Utils.Sol.isAtaFor before building.
+          allInstructions.push(SolToken.getCreateAssociatedTokenInstruction({
+            payer,
+            ata: SolKit.address(recipientAddress),
+            owner: SolKit.address(createAta.owner),
+            mint: SolKit.address(tokenAddress),
+            tokenProgram
+          }));
+        }
         allInstructions.push(SolToken.getTransferCheckedInstruction({
           source: SolKit.address(fromAta), // ATA address
           authority: SolKit.address(from),
@@ -29,11 +52,25 @@ export class SPLTxProvider extends SOLTxProvider {
           destination: SolKit.address(recipientAddress), // ATA address
           amount: BigInt(recipientAmount),
           decimals: Number(decimals)
-        }));
+        }, { programAddress: tokenProgram }));
       }
     }
 
     return super.create({ ...params, txInstructions: allInstructions });
+  }
+
+  /**
+   * Every recipient in one transaction receives the same mint, and a mint belongs to exactly one token
+   * program, so the transaction uses a single token program for all its Creates and transfers. It comes
+   * from the recipients' createAta.tokenProgram and defaults to the classic Token program.
+   */
+  static resolveTokenProgram(recipients: CreateParams['recipients']): SolKit.Address {
+    const declared = new Set(recipients.map(recipient => recipient.createAta?.tokenProgram).filter(Boolean));
+    if (declared.size > 1) {
+      throw new Error('createAta.tokenProgram must be the same for every recipient');
+    }
+    const [tokenProgram] = declared;
+    return tokenProgram ? SolKit.address(tokenProgram) : SolToken.TOKEN_PROGRAM_ADDRESS;
   }
 
   static createAtokenInstructions(instructionType: InstructionType, params: any) {
@@ -144,7 +181,14 @@ export class SPLTxProvider extends SOLTxProvider {
 }
 
 interface CreateParams {
-  recipients: Array<{ address: string; amount: string; addressKeyPair?: SolKit.KeyPairSigner }>;
+  recipients: Array<{
+    address: string; // destination token account; the ATA to create when createAta is set
+    amount: string;
+    addressKeyPair?: SolKit.KeyPairSigner;
+    // Create the destination ATA in this transaction, paid for by `from`. `owner` is the wallet the ATA
+    // belongs to. `tokenProgram` defaults to the classic Token program.
+    createAta?: { owner: string; tokenProgram?: string };
+  }>;
   from: string;
   fee?: number;
   feeRate: number;
@@ -160,7 +204,7 @@ interface CreateParams {
   // account creation fields
   fromKeyPair?: SolKit.KeyPairSigner;
   space?: number; // amount of space to reserve a new account in bytes
-  instructions?: Array<SolKit.BaseTransactionMessage['instructions'][number]>;
+  instructions?: Array<SolKit.TransactionMessage['instructions'][number]>;
   // SPL token transfer fields (required for token transfers)
   tokenAddress: string; // mint address
   fromAta?: string;

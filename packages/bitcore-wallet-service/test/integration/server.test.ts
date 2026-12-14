@@ -523,6 +523,68 @@ describe('Wallet service', function() {
         wallet.network.should.equal('livenet');
       });
 
+      it('should reject query operators in id fields without storing a wallet', async function() {
+        const lookup = sinon.spy(helpers.getStorage(), 'fetchTssKeyGenSession');
+        for (const [field, value] of [
+          ['tssKeyId', { $regex: '.*' }],
+          ['id', { $ne: null }],
+          ['tssKeygenCopayerId', { $gt: '' }]
+        ] as const) {
+          const response = await postWallet({ tssKeyId: 'missing-session', [field]: value });
+          response.statusCode.should.equal(400);
+          response.body.should.deep.equal({ code: 'BADREQUEST', message: `Invalid ${field}` });
+        }
+        sinon.assert.notCalled(lookup);
+        (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+      });
+
+      it('should reject wrongly typed stored fields without storing a wallet', async function() {
+        for (const [field, value] of [
+          ['name', { a: 1 }],
+          ['name', ['my wallet']],
+          ['hardwareSourcePublicKey', { $regex: '.*' }],
+          ['clientDerivedPublicKey', ['key']],
+          ['tssVersion', '1.3'],
+          ['tssVersion', [1.3]]
+        ] as const) {
+          const response = await postWallet({ [field]: value });
+          response.statusCode.should.equal(400);
+          response.body.should.deep.equal({ code: 'BADREQUEST', message: `Invalid ${field}` });
+        }
+        (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+
+        const response = await postWallet({ hardwareSourcePublicKey: TestData.keyPair.pub });
+        response.statusCode.should.equal(200);
+      });
+
+      it('should reject non-integer copayer counts without storing a wallet', async function() {
+        for (const counts of [{ m: '1', n: 1 }, { m: 1, n: '1' }, { m: 1.5, n: 2 }, { m: [1], n: [1] }]) {
+          const response = await postWallet(counts);
+          response.statusCode.should.equal(400);
+          response.body.should.deep.equal({
+            code: 'BADREQUEST', message: 'Invalid combination of required copayers / total copayers'
+          });
+        }
+        (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
+
+        const response = await postWallet();
+        response.statusCode.should.equal(200);
+      });
+
+      it('should not use a storage error code as the HTTP status when storing a wallet fails', async function() {
+        const failure = Object.assign(new Error('The dollar ($) prefixed field \'$regex\' is not valid for storage.'), { code: 52 });
+        const store = sinon.stub(helpers.getStorage(), 'storeWallet').callsArgWith(1, failure);
+
+        const response = await postWallet();
+        response.statusCode.should.equal(500);
+        response.body.should.deep.equal({ error: failure.toString() });
+
+        store.restore();
+        const recovered = await postWallet();
+        recovered.statusCode.should.equal(200);
+        recovered.body.walletId.should.equal('http-create-wallet');
+      });
+
       for (const code of ['BADREQUEST', 'NOT_AUTHORIZED']) {
         it(`should preserve a rejected ClientError with code ${code}`, async function() {
           const failure = new ClientError(code, 'Invalid TSS session');
@@ -1812,6 +1874,131 @@ describe('Wallet service', function() {
           });
         });
       });
+    });
+
+    describe('wrongly typed or failing joins', function() {
+      async function join(server: WalletService, opts) {
+        return new Promise<{ err: any; result: any }>(resolve => {
+          server.joinWallet(opts, (err, result) => resolve({ err, result }));
+        });
+      }
+
+      it('should reject wrongly typed copayer fields without adding a copayer', async function() {
+        const server = new WalletService();
+        const walletId = await util.promisify(server.createWallet).call(server, {
+          name: 'my wallet', m: 1, n: 2, pubKey: TestData.keyPair.pub
+        });
+
+        const xPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
+        const requestPubKey = TestData.copayers[0].pubKey_1H_0;
+        let nested: any = [requestPubKey];
+        for (let i = 0; i < 200; i++) nested = [nested];
+        // The signed hash joins name, xPubKey and requestPubKey, so these arrays and objects
+        // are still validly signed.
+        for (const [field, value, message] of [
+          ['name', { a: 1 }, 'Invalid copayer name'],
+          ['name', ['me'], 'Invalid copayer name'],
+          ['xPubKey', new Bitcore.HDPublicKey(xPubKey).toObject(), 'Invalid xPubKey'],
+          ['requestPubKey', [requestPubKey], 'Invalid requestPubKey'],
+          ['requestPubKey', nested, 'Invalid requestPubKey'],
+          ['copayerSignature', { r: 1 }, 'Invalid copayerSignature'],
+          ['hardwareSourcePublicKey', { $regex: '.*' }, 'Invalid hardwareSourcePublicKey'],
+          ['clientDerivedPublicKey', ['key'], 'Invalid clientDerivedPublicKey'],
+          ['customData', { $gt: '' }, 'Invalid customData']
+        ] as const) {
+          const copayerOpts: any = helpers.getSignedCopayerOpts({
+            walletId,
+            name: 'me',
+            xPubKey,
+            requestPubKey,
+            ...(field === 'copayerSignature' ? {} : { [field]: value })
+          });
+          if (field === 'copayerSignature') copayerOpts.copayerSignature = value;
+          const { err, result } = await join(server, copayerOpts);
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal(message);
+        }
+
+        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
+        wallet.copayers.length.should.equal(0);
+      });
+
+      for (const method of ['fetchWallet', 'storeWalletAndUpdateCopayersLookup'] as const) {
+        it(`should not pass a ${method} storage error to the client`, async function() {
+          const server = new WalletService();
+          const walletId = await util.promisify(server.createWallet).call(server, {
+            name: 'my wallet', m: 1, n: 2, pubKey: TestData.keyPair.pub
+          });
+          const cause = Object.assign(new Error('connect ECONNREFUSED mongo.internal:27017'), { code: 11600 });
+          sinon.stub(helpers.getStorage(), method).callsArgWith(1, cause);
+          const logError = sinon.stub(logger, 'error');
+
+          const { err, result } = await join(server, helpers.getSignedCopayerOpts({
+            walletId,
+            name: 'me',
+            xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
+            requestPubKey: TestData.copayers[0].pubKey_1H_0
+          }));
+
+          should.not.exist(result);
+          err.should.not.be.instanceOf(ClientError);
+          err.message.should.equal('Internal server error');
+          should.not.exist(err.code);
+          sinon.assert.calledOnce(logError);
+          sinon.assert.match(logError.firstCall.args, ['Error joining wallet:', sinon.match.same(cause)]);
+        });
+      }
+
+      for (const failure of ['rejected TSS session lookup', 'throwing copayer id derivation']) {
+        it(`should answer a ${failure} with an error and release the wallet lock`, async function() {
+          const server = new WalletService();
+          const xPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
+          const session = TssKeyGenModel.create({
+            id: 'tss-join-failure-test-session',
+            message: { partyId: 0, broadcastMessages: [], p2pMessages: [], publicKey: 'dummy', round: 0 },
+            n: 1,
+            copayerId: Model.Copayer.xPubToCopayerId('btc', xPubKey),
+            version: Defaults.TSS_KEYGEN_SCHEME_VERSION
+          });
+          session.sharedPublicKey = 'dummy-shared-public-key';
+          await server.storage.db.collection('tss_keygen').deleteMany({ id: session.id });
+          await server.storage.storeTssKeyGenSession({ doc: session });
+          const walletId = await util.promisify(server.createWallet).call(server, {
+            name: 'tss wallet', m: 1, n: 1, pubKey: TestData.keyPair.pub, tssKeyId: session.id
+          });
+
+          const cause = Object.assign(new Error('connect ECONNREFUSED mongo.internal:27017'), { code: 11600 });
+          const stub = failure === 'rejected TSS session lookup'
+            ? sinon.stub(helpers.getStorage(), 'fetchTssKeyGenSession').rejects(cause)
+            : sinon.stub(Model.Copayer, 'xPubToCopayerId').throws(cause);
+          const logError = sinon.stub(logger, 'error');
+          const copayerOpts = helpers.getSignedCopayerOpts({
+            walletId,
+            name: 'me',
+            xPubKey,
+            requestPubKey: TestData.copayers[0].pubKey_1H_0
+          });
+
+          const failed = await join(server, copayerOpts);
+          should.not.exist(failed.result);
+          failed.err.should.not.be.instanceOf(ClientError);
+          failed.err.message.should.equal('Internal server error');
+          should.not.exist(failed.err.code);
+          sinon.assert.calledOnce(logError);
+          sinon.assert.match(logError.firstCall.args, ['Error joining wallet:', sinon.match.same(cause)]);
+          // The lock is released asynchronously after the reply, so check that it can be taken
+          // again within a bounded wait rather than counting lock documents straight away.
+          await new Promise<void>((resolve, reject) => {
+            server.lock.runLocked(walletId, { waitTime: 1000 }, err => err ? reject(err) : resolve(), done => done());
+          });
+
+          stub.restore();
+          const joined = await join(server, copayerOpts);
+          should.not.exist(joined.err);
+          joined.result.wallet.copayers.length.should.equal(1);
+        });
+      }
     });
 
     // SECURITY: this guards against a copayer joining a TSS wallet without ever being checked
@@ -3391,6 +3578,88 @@ describe('Wallet service', function() {
       });
     });
 
+    describe('#addAccess field types', function() {
+      beforeEach(async function() {
+        ({ server, wallet } = await helpers.createAndJoinWallet(1, 1));
+      });
+
+      async function addAccess(overrides) {
+        return new Promise<{ err: any; result: any }>(resolve => {
+          ws.addAccess({ ...opts, ...overrides }, (err, result) => resolve({ err, result }));
+        });
+      }
+
+      it('should reject wrongly typed fields without adding a request key', async function() {
+        let nested: any = ['x'];
+        for (let i = 0; i < 200; i++) nested = [nested];
+        for (const [field, value] of [
+          ['requestPubKey', [opts.requestPubKey]],
+          ['signature', { r: 1 }],
+          ['name', nested],
+          ['name', { $gt: '' }],
+          ['restrictions', nested],
+          ['restrictions', { $where: 1 }],
+          ['restrictions', { 'a.b': true }],
+          ['restrictions', { cannotProposeTXs: { $gt: '' } }]
+        ] as const) {
+          const { err, result } = await addAccess({ [field]: value });
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal(`Invalid ${field}`);
+        }
+        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+        stored.copayers[0].requestPubKeys.length.should.equal(1);
+      });
+
+      it('should reject restriction keys that BSON treats specially and keep existing access working', async function() {
+        for (const restrictions of [
+          { _bsontype: 'x' },
+          { _bsontype: 'ObjectId' },
+          { toBSON: true },
+          JSON.parse('{"__proto__": true}')
+        ]) {
+          const { err, result } = await addAccess({ restrictions });
+          should.not.exist(result);
+          err.should.be.instanceOf(ClientError);
+          err.message.should.equal('Invalid restrictions');
+        }
+
+        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+        stored.copayers[0].requestPubKeys.length.should.equal(1);
+        const lookup = await server.storage.fetchCopayerLookup(opts.copayerId);
+        should.exist(lookup);
+        const authed: any = await util.promisify(getAuthServer)(opts.copayerId, TestData.copayers[0].privKey_1H_0);
+        authed.copayerId.should.equal(opts.copayerId);
+      });
+
+      for (const method of ['fetchWallet', 'storeWalletAndUpdateCopayersLookup'] as const) {
+        it(`should not pass a ${method} storage error to the client`, async function() {
+          const cause = Object.assign(new Error('connect ECONNREFUSED mongo.internal:27017'), { code: 11600 });
+          sinon.stub(helpers.getStorage(), method).callsArgWith(1, cause);
+          const logError = sinon.stub(logger, 'error');
+
+          const { err, result } = await addAccess({});
+
+          should.not.exist(result);
+          err.should.not.be.instanceOf(ClientError);
+          err.message.should.equal('Internal server error');
+          should.not.exist(err.code);
+          sinon.assert.calledOnce(logError);
+          sinon.assert.match(logError.firstCall.args, ['Error adding access:', sinon.match.same(cause)]);
+        });
+      }
+
+      for (const restrictions of [undefined, 'cannotProposeTXs', { cannotProposeTXs: true }]) {
+        it(`should add a request key with restrictions ${JSON.stringify(restrictions)}`, async function() {
+          const { err, result } = await addAccess({ restrictions, name: 'access' });
+          should.not.exist(err);
+          const key = result.wallet.copayers[0].requestPubKeys[0];
+          key.name.should.equal('access');
+          key.restrictions.should.deep.equal(restrictions ?? {});
+        });
+      }
+    });
+
     describe('#addAccess 2-2', function() {
       beforeEach(async function() {
         ({ server, wallet } = await helpers.createAndJoinWallet(2, 2));
@@ -3498,15 +3767,18 @@ describe('Wallet service', function() {
         updatedLookup.requestPubKeys[0].key.should.equal(opts.requestPubKey);
       });
 
-      it('should handle an unexpected key update error before persisting', function() {
-        sinon.stub(wallet, 'addCopayerRequestKey').throws(new Error('Unexpected model error'));
+      it('should handle an unexpected key update error before persisting', async function() {
+        const failure = new Error('Unexpected model error');
+        sinon.stub(Model.Wallet.prototype, 'addCopayerRequestKey').throws(failure);
         const store = sinon.spy(ws.storage, 'storeWalletAndUpdateCopayersLookup');
-        const completed = sinon.spy();
+        const logError = sinon.stub(logger, 'error');
 
-        ws._addKeyToCopayer(wallet, wallet.copayers[0], opts, completed);
+        const err = await new Promise<any>(resolve => ws.addAccess(opts, resolve));
 
-        completed.calledOnce.should.equal(true);
-        completed.firstCall.args[0].message.should.equal('Internal server error');
+        err.should.not.be.instanceOf(ClientError);
+        err.message.should.equal('Internal server error');
+        sinon.assert.calledOnce(logError);
+        sinon.assert.match(logError.firstCall.args, ['Error adding access:', sinon.match.same(failure)]);
         store.called.should.equal(false);
       });
 
@@ -3683,6 +3955,69 @@ describe('Wallet service', function() {
     });
   });
 
+  describe('#estimatePriorityFee', function() {
+    let server: WalletService;
+
+    beforeEach(function() {
+      server = WalletService.getInstance();
+    });
+
+    it('should return the priority fee from the blockchain explorer', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1500000000);
+      const fee = await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+      fee.should.equal(1500000000);
+      blockchainExplorer.estimatePriorityFee.calledOnce.should.equal(true);
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].should.deep.equal({ chain: 'eth', network: 'livenet', percentile: 25 });
+    });
+
+    it('should get the explorer for the given chain and network', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      const spy = sinon.spy(server, '_getBlockchainExplorer');
+      await server.estimatePriorityFee({ chain: 'matic', network: 'testnet', percentile: 25 });
+      spy.calledOnceWith('matic', 'testnet').should.equal(true);
+    });
+
+    it('should default percentile to 60', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      await server.estimatePriorityFee({ chain: 'eth', network: 'livenet' });
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].percentile.should.equal(60);
+    });
+
+    it('should keep a percentile of 0', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 0 });
+      blockchainExplorer.estimatePriorityFee.firstCall.args[0].percentile.should.equal(0);
+    });
+
+    it('should return a zero priority fee', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 0);
+      const fee = await server.estimatePriorityFee({ chain: 'arb', network: 'livenet', percentile: 25 });
+      fee.should.equal(0);
+    });
+
+    it('should reject if the blockchain explorer fails', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, new Error('dummy error'));
+      try {
+        await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+        throw new Error('should have thrown');
+      } catch (err) {
+        err.message.should.equal('dummy error');
+      }
+    });
+
+    it('should reject if there is no blockchain explorer instance', async function() {
+      blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
+      sinon.stub(server, '_getBlockchainExplorer').returns(null);
+      try {
+        await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
+        throw new Error('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Could not get blockchain explorer instance');
+      }
+      blockchainExplorer.estimatePriorityFee.called.should.equal(false);
+    });
+  });
+
   describe('#getFeeLevels', function() {
     let server: WalletService;
     let wallet: Model.Wallet;
@@ -3690,6 +4025,7 @@ describe('Wallet service', function() {
 
     beforeEach(async function() {
       sinon.stub(Defaults, 'FEE_LEVELS').value({
+        ...Defaults.FEE_LEVELS,
         btc: [{
           name: 'urgent',
           nbBlocks: 1,
@@ -4076,6 +4412,147 @@ describe('Wallet service', function() {
             done();
           });
         });
+      });
+    });
+
+    describe('sampling', function() {
+      const getFeeLevels = (opts): Promise<{ fees: any[]; fromCache?: boolean }> => new Promise((resolve, reject) => {
+        server.getFeeLevels(opts, (err, fees, fromCache) => err ? reject(err) : resolve({ fees, fromCache }));
+      });
+      const byLevel = (fees: any[]) => Object.fromEntries(fees.map(item => [item.level, item]));
+
+      it('should call estimateFee once for each level and its fallbacks', async function() {
+        Defaults.FEE_LEVELS_FALLBACK.should.equal(2);
+        const stub = helpers.stubFeeLevels({ 1: 40000, 2: 20000, 6: 18000, 24: 9000 }, true);
+        await getFeeLevels({});
+        // levels at 1, 2, 6, 24 blocks, each with up to FEE_LEVELS_FALLBACK slower fallbacks
+        stub.args.map(args => args[0].nbBlocks).should.deep.equal([1, 2, 3, 4, 6, 7, 8, 24, 25, 26]);
+        for (const [args] of stub.args) {
+          args.chain.should.equal('btc');
+          args.network.should.equal('livenet');
+          should.not.exist(args.txType);
+        }
+      });
+
+      it('should pass chain, network and txType to estimateFee', async function() {
+        const stub = helpers.stubFeeLevels({ 1: 30e9, 2: 20e9, 3: 10e9, 4: 5e9 }, true, 'eth');
+        await getFeeLevels({ chain: 'eth', network: 'testnet', txType: '2' });
+        stub.called.should.equal(true);
+        for (const [args] of stub.args) {
+          args.chain.should.equal('eth');
+          args.network.should.equal('sepolia');
+          Number(args.txType).should.equal(2);
+        }
+      });
+
+      for (const chain of ['btc', 'xrp', 'sol']) {
+        it(`should ignore txType for non-EVM chain ${chain}`, async function() {
+          const stub = helpers.stubFeeLevels({ 1: 5000 }, true, chain);
+          let res = await getFeeLevels({ chain, txType: '2' });
+          should.not.exist(res.fromCache);
+          stub.called.should.equal(true);
+          for (const [args] of stub.args) {
+            args.chain.should.equal(chain);
+            should.not.exist(args.txType);
+          }
+
+          // Shares the cache entry of a request without txType
+          stub.resetHistory();
+          res = await getFeeLevels({ chain });
+          res.fromCache.should.equal(true);
+          stub.called.should.equal(false);
+        });
+      }
+
+      for (const chain of ['matic', 'arb', 'base', 'op']) {
+        it(`should keep txType for EVM chain ${chain}`, async function() {
+          const stub = helpers.stubFeeLevels({ 1: 30e9 }, true, chain);
+          await getFeeLevels({ chain, txType: '2' });
+          stub.called.should.equal(true);
+          for (const [args] of stub.args) {
+            Number(args.txType).should.equal(2);
+          }
+
+          // Does not share the cache entry of a request without txType
+          stub.resetHistory();
+          const res = await getFeeLevels({ chain });
+          should.not.exist(res.fromCache);
+          stub.called.should.equal(true);
+        });
+      }
+
+      it('should cache fee levels separately per txType', async function() {
+        helpers.stubFeeLevels({ 1: 30e9, 2: 20e9, 3: 10e9, 4: 5e9 }, true, 'eth');
+        let res = await getFeeLevels({ chain: 'eth' });
+        should.not.exist(res.fromCache);
+        byLevel(res.fees).urgent.feePerKb.should.equal(30e9);
+
+        helpers.stubFeeLevels({ 1: 3e9, 2: 2e9, 3: 1e9, 4: 5e8 }, true, 'eth');
+        res = await getFeeLevels({ chain: 'eth', txType: '2' });
+        should.not.exist(res.fromCache);
+        byLevel(res.fees).urgent.feePerKb.should.equal(3e9);
+
+        res = await getFeeLevels({ chain: 'eth', txType: '2' });
+        res.fromCache.should.equal(true);
+        byLevel(res.fees).urgent.feePerKb.should.equal(3e9);
+
+        res = await getFeeLevels({ chain: 'eth' });
+        res.fromCache.should.equal(true);
+        byLevel(res.fees).urgent.feePerKb.should.equal(30e9);
+      });
+
+      it('should stop sampling and use default values if estimateFee fails partway', async function() {
+        const stub = sinon.stub().callsFake(({ nbBlocks }, cb) => {
+          if (nbBlocks <= 2) return cb(null, 40000 / 1e8);
+          return cb(new Error('dummy error'));
+        });
+        blockchainExplorer.estimateFee = stub;
+        const { fees } = await getFeeLevels({});
+        stub.callCount.should.equal(3);
+        const defaults = Object.fromEntries(Defaults.FEE_LEVELS.btc.map(lvl => [lvl.name, lvl.defaultValue]));
+        for (const fee of fees) {
+          fee.feePerKb.should.equal(defaults[fee.level]);
+          should.not.exist(fee.nbBlocks);
+        }
+      });
+
+      it('should use expired cached values if estimateFee fails partway', async function() {
+        sinon.stub(Defaults, 'FEE_LEVEL_CACHE_DURATION').value(0);
+        helpers.stubFeeLevels({ 1: 40000, 2: 20000, 6: 18000, 24: 9000 }, true);
+        await getFeeLevels({});
+
+        blockchainExplorer.estimateFee = sinon.stub().callsFake(({ nbBlocks }, cb) => {
+          if (nbBlocks <= 2) return cb(null, 1000 / 1e8);
+          return cb(new Error('dummy error'));
+        });
+        const { fees, fromCache } = await getFeeLevels({});
+        fromCache.should.equal(true);
+        byLevel(fees).priority.feePerKb.should.equal(40000);
+        byLevel(fees).superEconomy.feePerKb.should.equal(9000);
+      });
+
+      it('should fail on invalid chain', async function() {
+        const stub = helpers.stubFeeLevels({ 1: 40000 });
+        try {
+          await getFeeLevels({ chain: 'nope' });
+          throw new Error('should have thrown');
+        } catch (err) {
+          err.should.be.instanceOf(ClientError);
+          err.message.should.contain('Invalid chain');
+        }
+        stub.called.should.equal(false);
+      });
+
+      it('should fail on invalid network', async function() {
+        const stub = helpers.stubFeeLevels({ 1: 40000 });
+        try {
+          await getFeeLevels({ chain: 'btc', network: 'nope' });
+          throw new Error('should have thrown');
+        } catch (err) {
+          err.should.be.instanceOf(ClientError);
+          err.message.should.contain('Invalid network');
+        }
+        stub.called.should.equal(false);
       });
     });
   });
@@ -12114,8 +12591,8 @@ describe('Wallet service', function() {
             should.exist(err);
             err.should.be.instanceof(ClientError);
             err.code.should.equal('INSUFFICIENT_ETH_FEE');
-            err.message.should.equal('Your linked ETH wallet does not have enough ETH for fee. RequiredFee: 3999999999999990000');
-            err.messageData.should.deep.equal({ requiredFee: 3999999999999990000 });
+            err.message.should.equal('Your linked ETH wallet does not have enough ETH for fee. RequiredFee: 4000000000000000000');
+            err.messageData.should.deep.equal({ requiredFee: 4e18 });
             server.getBalance({ tokenAddress: txOpts.tokenAddress }, function(err, tokenBalance) {
               should.not.exist(err);
               tokenBalance.totalAmount.should.equal(2 * ts);
@@ -12190,8 +12667,8 @@ describe('Wallet service', function() {
             should.exist(err);
             err.should.be.instanceof(ClientError);
             err.code.should.equal('INSUFFICIENT_MATIC_FEE');
-            err.message.should.equal('Your linked POLYGON wallet does not have enough MATIC for fee. RequiredFee: 3999999999999990000');
-            err.messageData.should.deep.equal({ requiredFee: 3999999999999990000 });
+            err.message.should.equal('Your linked POLYGON wallet does not have enough MATIC for fee. RequiredFee: 4000000000000000000');
+            err.messageData.should.deep.equal({ requiredFee: 4e18 });
             server.getBalance({ tokenAddress: txOpts.tokenAddress }, function(err, tokenBalance) {
               should.not.exist(err);
               tokenBalance.totalAmount.should.equal(2 * ts);

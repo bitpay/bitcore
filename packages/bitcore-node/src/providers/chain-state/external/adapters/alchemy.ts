@@ -12,6 +12,7 @@ import {
   type IIndexedAPIAdapter
 } from './IIndexedAPIAdapter';
 import { AdapterError, AdapterErrorCode } from './errors';
+import { isTimeoutError, timeoutOptions } from './timeout';
 import type { IMultiProviderConfig } from '../../../../types/Config';
 import type { IEVMTransactionTransformed } from '../../evm/types';
 import type { AxiosError } from 'axios';
@@ -151,7 +152,7 @@ export class AlchemyAdapter implements IIndexedAPIAdapter {
       const response = await axios.post(
         url,
         { jsonrpc: '2.0', id: 1, method, params },
-        { timeout: timeout ?? this.requestTimeout }
+        timeoutOptions(url, timeout ?? this.requestTimeout)
       );
 
       // Alchemy may return rate limits as HTTP status or inside JSON-RPC error
@@ -180,7 +181,7 @@ export class AlchemyAdapter implements IIndexedAPIAdapter {
       const status = (error as AxiosError).response?.status;
       if (status === 401 || status === 403) throw new AdapterError(this.name, AdapterErrorCode.AUTH, 'authentication failed');
       if (status === 429) throw new AdapterError(this.name, AdapterErrorCode.RATE_LIMIT, 'rate limited');
-      if (error.code === 'ECONNABORTED') throw new AdapterError(this.name, AdapterErrorCode.TIMEOUT, `request timed out after ${this.requestTimeout}ms`);
+      if (isTimeoutError(error)) throw new AdapterError(this.name, AdapterErrorCode.TIMEOUT, `request timed out after ${this.requestTimeout}ms`);
       if (status && status >= 500) throw new AdapterError(this.name, AdapterErrorCode.UPSTREAM, `HTTP ${status}`);
     }
     throw new AdapterError(this.name, AdapterErrorCode.UPSTREAM, (error as Error)?.message);
@@ -347,12 +348,12 @@ export class AlchemyAssetTransferStream extends ExternalApiStream {
           jsonrpc: '2.0', id: `${requestStamp}0`,
           method: 'alchemy_getAssetTransfers',
           params: [sendsRequest]
-        }, { timeout: this.requestTimeout }),
+        }, timeoutOptions(this.url, this.requestTimeout)),
         axios.post(this.url, {
           jsonrpc: '2.0', id: `${requestStamp}1`,
           method: 'alchemy_getAssetTransfers',
           params: [receivesRequest]
-        }, { timeout: this.requestTimeout })
+        }, timeoutOptions(this.url, this.requestTimeout))
       ]);
 
       const sendsData = sendsResponse.data.result;
@@ -401,7 +402,7 @@ export class AlchemyAssetTransferStream extends ExternalApiStream {
         const status = (error as AxiosError).response?.status;
         if (status === 429) this.emit('error', new AdapterError('Alchemy', AdapterErrorCode.RATE_LIMIT, 'rate limited'));
         else if (status === 401 || status === 403) this.emit('error', new AdapterError('Alchemy', AdapterErrorCode.AUTH, 'authentication failed'));
-        else if (error.code === 'ECONNABORTED') this.emit('error', new AdapterError('Alchemy', AdapterErrorCode.TIMEOUT, `request timed out after ${this.requestTimeout}ms`));
+        else if (isTimeoutError(error)) this.emit('error', new AdapterError('Alchemy', AdapterErrorCode.TIMEOUT, `request timed out after ${this.requestTimeout}ms`));
         else this.emit('error', new AdapterError('Alchemy', AdapterErrorCode.UPSTREAM, `HTTP ${status}`));
       } else {
         this.emit('error', new AdapterError('Alchemy', AdapterErrorCode.UPSTREAM, (error as Error)?.message));

@@ -460,6 +460,52 @@ describe('Utils', function() {
     });
   });
 
+  // ─── gweiToWei ───────────────────────────────────────────────────────────────
+
+  describe('gweiToWei', function() {
+    it('should convert gwei to wei', function() {
+      assert.strictEqual(Utils.gweiToWei(1), 1e9);
+      assert.strictEqual(Utils.gweiToWei(25), 25e9);
+    });
+
+    it('should handle fractional gwei', function() {
+      assert.strictEqual(Utils.gweiToWei(0.5), 5e8);
+      assert.strictEqual(Utils.gweiToWei(1.5), 1.5e9);
+    });
+
+    it('should return an integer when float math is imprecise', function() {
+      // 1.001 * 1e9 === 1000999999.9999999 in JS
+      assert.strictEqual(Utils.gweiToWei(1.001), 1001000000);
+      assert.strictEqual(Utils.gweiToWei('1.001'), 1001000000);
+      assert.ok(Number.isInteger(Utils.gweiToWei(1.001)));
+    });
+
+    it('should round sub-wei precision to the nearest wei', function() {
+      assert.strictEqual(Utils.gweiToWei(1.0000000004), 1000000000);
+      assert.strictEqual(Utils.gweiToWei(1.0000000006), 1000000001);
+      assert.strictEqual(Utils.gweiToWei(0.0000000001), 0);
+    });
+
+    it('should parse string input', function() {
+      assert.strictEqual(Utils.gweiToWei('2'), 2e9);
+      assert.strictEqual(Utils.gweiToWei('0.25'), 2.5e8);
+    });
+
+    it('should return 0 for 0', function() {
+      assert.strictEqual(Utils.gweiToWei(0), 0);
+      assert.strictEqual(Utils.gweiToWei('0'), 0);
+    });
+
+    it('should return NaN for a non-numeric string', function() {
+      assert.ok(Number.isNaN(Utils.gweiToWei('abc')));
+    });
+
+    it('should round-trip with displayFeeRate for EVM chains', function() {
+      assert.strictEqual(Utils.displayFeeRate('eth', Utils.gweiToWei(3)), '3 Gwei');
+      assert.strictEqual(Utils.displayFeeRate('eth', Utils.gweiToWei(1.001)), '1.001 Gwei');
+    });
+  });
+
   // ─── maxLength ───────────────────────────────────────────────────────────────
 
   describe('maxLength', function() {

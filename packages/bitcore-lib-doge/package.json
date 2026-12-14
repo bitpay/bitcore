@@ -1,6 +1,6 @@
 {
   "name": "@bitpay-labs/bitcore-lib-doge",
-  "version": "11.11.9",
+  "version": "11.11.11",
   "description": "A pure and powerful JavaScript Dogecoin library.",
   "author": "BitPay <dev@bitpay.com>",
   "main": "index.js",
@@ -35,7 +35,7 @@
     "request": "browser-request"
   },
   "dependencies": {
-    "bn.js": "=4.11.8",
+    "bn.js": "=4.12.5",
     "bs58": "^4.0.1",
     "buffer-compare": "=1.1.1",
     "elliptic": "^6.5.3",

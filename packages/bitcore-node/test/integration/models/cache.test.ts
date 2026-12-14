@@ -60,7 +60,7 @@ describe('Cache Model', function() {
 
   it('should not delete a refreshed entry with a stale delete', async () => {
     const freshValue = { hello: 'again' };
-    await CacheStorage.setGlobal(key, value, -1);
+    await CacheStorage.setGlobal(key, value, -1, Date.now() - 1000);
     const stale = await CacheStorage.collection.findOne({ key });
     // refresh reuses the same document; the stale-versioned delete must no-op
     await CacheStorage.setGlobal(key, freshValue, CacheStorage.Times.Hour);

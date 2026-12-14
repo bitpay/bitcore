@@ -315,6 +315,97 @@ describe('ExpressApp', function() {
         });
       });
 
+      describe('/v1/priorityFee', function() {
+        let estimatePriorityFee;
+
+        beforeEach(function() {
+          estimatePriorityFee = sinon.stub().resolves(1500000000);
+          sandbox.stub(WalletService, 'initialize').callsArg(1);
+          sandbox.stub(WalletService, 'getInstance').returns({ estimatePriorityFee } as any);
+        });
+
+        const get = (query: string, cb) => {
+          request({ url: testHost + ':' + testPort + config.basePath + '/v1/priorityFee' + query, json: true }, cb);
+        };
+
+        it('should return the priority fee', function(done) {
+          start(ExpressApp, function() {
+            get('?chain=eth&network=livenet&percentile=25', function(err, res, body) {
+              should.not.exist(err);
+              res.statusCode.should.equal(200);
+              body.should.equal(1500000000);
+              res.headers['cache-control'].should.equal('public, max-age=15, stale-if-error=150');
+              estimatePriorityFee.calledOnceWithExactly({ chain: 'eth', network: 'livenet', percentile: 25 }).should.equal(true);
+              done();
+            });
+          });
+        });
+
+        it('should leave percentile undefined when omitted', function(done) {
+          start(ExpressApp, function() {
+            get('?chain=eth&network=livenet', function(err, res) {
+              should.not.exist(err);
+              res.statusCode.should.equal(200);
+              estimatePriorityFee.calledOnceWithExactly({ chain: 'eth', network: 'livenet', percentile: undefined }).should.equal(true);
+              done();
+            });
+          });
+        });
+
+        for (const query of ['?network=livenet', '?chain=eth', '']) {
+          it(`should fail without chain and network (${query || 'no query'})`, function(done) {
+            start(ExpressApp, function() {
+              get(query, function(err, res, body) {
+                should.not.exist(err);
+                res.statusCode.should.equal(400);
+                body.message.should.contain('Missing required query parameter');
+                estimatePriorityFee.called.should.equal(false);
+                done();
+              });
+            });
+          });
+        }
+
+        for (const percentile of ['percentile=abc', 'percentile=-1', 'percentile=100.5', 'percentile=101', 'percentile=Infinity', 'percentile[]=50', 'percentile=50&percentile=60']) {
+          it(`should fail on an invalid percentile (${percentile})`, function(done) {
+            start(ExpressApp, function() {
+              get(`?chain=eth&network=livenet&${percentile}`, function(err, res, body) {
+                should.not.exist(err);
+                res.statusCode.should.equal(400);
+                body.message.should.contain('percentile must be a number between 0 and 100');
+                estimatePriorityFee.called.should.equal(false);
+                done();
+              });
+            });
+          });
+        }
+
+        for (const percentile of [0, 0.5, 100]) {
+          it(`should accept a percentile of ${percentile}`, function(done) {
+            start(ExpressApp, function() {
+              get(`?chain=eth&network=livenet&percentile=${percentile}`, function(err, res) {
+                should.not.exist(err);
+                res.statusCode.should.equal(200);
+                estimatePriorityFee.calledOnceWithExactly({ chain: 'eth', network: 'livenet', percentile }).should.equal(true);
+                done();
+              });
+            });
+          });
+        }
+
+        it('should return estimation errors', function(done) {
+          estimatePriorityFee.rejects(new Error('dummy error'));
+          start(ExpressApp, function() {
+            get('?chain=eth&network=livenet&percentile=25', function(err, res, body) {
+              should.not.exist(err);
+              res.statusCode.should.equal(500);
+              body.error.should.contain('dummy error');
+              done();
+            });
+          });
+        });
+      });
+
       it('/v1/sendmaxinfo', function(done) {
         const server = {
           getSendMaxInfo: sinon.stub().callsArgWith(1, null, {

@@ -10,6 +10,8 @@ import { instructionKeys, parseJsonParsedInstructions } from '../lib/sol/transac
 const SYSTEM = '11111111111111111111111111111111';
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 const MEMO = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+const MEMO_V1 = 'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo';
+const MEMO_V4 = 'Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH';
 const ASSOCIATED_TOKEN = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 const COMPUTE_BUDGET = 'ComputeBudget111111111111111111111111111111';
 
@@ -83,6 +85,16 @@ describe('parseJsonParsedInstructions', function() {
   it('returns a memo as the plain string jsonParsed gives, unlike the object top-level memos are parsed into', function() {
     const parsed = parseJsonParsedInstructions([{ programId: MEMO, program: 'spl-memo', parsed: 'hi' }]);
     expect(parsed[instructionKeys.MEMO]).to.deep.equal(['hi']);
+  });
+
+  it('returns memos from the v1 and v4 Memo programs too', function() {
+    // Mainnet RPC gives v4 memos the same jsonParsed shape as v3 ones
+    const parsed = parseJsonParsedInstructions([
+      { programId: MEMO_V1, program: 'spl-memo', parsed: 'v1' },
+      { programId: MEMO_V4, program: 'spl-memo', parsed: 'v4' }
+    ]);
+    expect(parsed[instructionKeys.MEMO]).to.deep.equal(['v1', 'v4']);
+    expect(parsed).to.not.have.property(instructionKeys.UNKNOWN);
   });
 
   it('keeps associated token account instructions under unknown', function() {

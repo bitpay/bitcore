@@ -220,5 +220,24 @@ describe('Locks', function() {
 
       lock.runLocked('123', {}, end, task);
     });
+
+    it('should release the lock when the callback throws', function(done) {
+      const failure = new Error('reply failed');
+
+      lock.runLocked('123', {}, () => { throw failure; }, release => {
+        let thrown;
+        try {
+          release();
+        } catch (err) {
+          thrown = err;
+        }
+        expect(thrown).to.equal(failure);
+
+        lock.runLocked('123', { waitTime: 500 }, err => {
+          should.not.exist(err);
+          done();
+        }, release2 => release2());
+      });
+    });
   });
 });
