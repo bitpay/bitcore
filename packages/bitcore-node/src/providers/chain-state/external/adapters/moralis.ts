@@ -55,10 +55,8 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
     });
 
     try {
-      const response = await axios.get(
-        `${this.baseUrl}/transaction/${txId}${query}`,
-        { headers: this.headers, ...timeoutOptions(this.requestTimeout) }
-      );
+      const url = `${this.baseUrl}/transaction/${txId}${query}`;
+      const response = await axios.get(url, { headers: this.headers, ...timeoutOptions(url, this.requestTimeout) });
       if (!response.data) return undefined;
       return transformMoralisTransaction({ chain, network, ...response.data });
     } catch (error) {
@@ -130,10 +128,8 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
     });
 
     try {
-      const response = await axios.get(
-        `${this.baseUrl}/dateToBlock${queryStr}`,
-        { headers: this.headers, ...timeoutOptions(this.requestTimeout) }
-      );
+      const url = `${this.baseUrl}/dateToBlock${queryStr}`;
+      const response = await axios.get(url, { headers: this.headers, ...timeoutOptions(url, this.requestTimeout) });
       return response.data.block as number;
     } catch (error) {
       this._classifyAndThrow(error);
@@ -142,10 +138,8 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
 
   async healthCheck(): Promise<boolean> {
     try {
-      await axios.get(`${this.baseUrl}/web3/version`, {
-        headers: this.headers,
-        ...timeoutOptions(5000)
-      });
+      const url = `${this.baseUrl}/web3/version`;
+      await axios.get(url, { headers: this.headers, ...timeoutOptions(url, 5000) });
       return true;
     } catch {
       return false;

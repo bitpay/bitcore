@@ -152,7 +152,7 @@ export class AlchemyAdapter implements IIndexedAPIAdapter {
       const response = await axios.post(
         url,
         { jsonrpc: '2.0', id: 1, method, params },
-        timeoutOptions(timeout ?? this.requestTimeout)
+        timeoutOptions(url, timeout ?? this.requestTimeout)
       );
 
       // Alchemy may return rate limits as HTTP status or inside JSON-RPC error
@@ -348,12 +348,12 @@ export class AlchemyAssetTransferStream extends ExternalApiStream {
           jsonrpc: '2.0', id: `${requestStamp}0`,
           method: 'alchemy_getAssetTransfers',
           params: [sendsRequest]
-        }, timeoutOptions(this.requestTimeout)),
+        }, timeoutOptions(this.url, this.requestTimeout)),
         axios.post(this.url, {
           jsonrpc: '2.0', id: `${requestStamp}1`,
           method: 'alchemy_getAssetTransfers',
           params: [receivesRequest]
-        }, timeoutOptions(this.requestTimeout))
+        }, timeoutOptions(this.url, this.requestTimeout))
       ]);
 
       const sendsData = sendsResponse.data.result;

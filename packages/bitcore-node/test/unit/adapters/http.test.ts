@@ -445,24 +445,45 @@ describe('External adapters over HTTP', function() {
   });
 
   // Axios tunnels HTTPS requests through a proxy with CONNECT, and its own timeout
-  // doesn't cover that handshake. These use a proxy that takes the connection and
-  // never answers, so only the adapters' deadline can end the request.
+  // doesn't cover that handshake. These use a proxy from HTTPS_PROXY that takes the
+  // connection and never answers, so only the adapters' deadline can end the request,
+  // and only their own tunnel closes the proxy connection when it does.
   describe('through an HTTPS proxy that never answers CONNECT', function() {
+    // Every variable proxy-from-env reads, cleared so the environment running the tests can't interfere
+    const proxyEnvKeys = [
+      'HTTPS_PROXY', 'https_proxy', 'npm_config_https_proxy', 'npm_config_proxy', 'ALL_PROXY', 'all_proxy',
+      'NO_PROXY', 'no_proxy', 'npm_config_no_proxy'
+    ];
+    const savedProxyEnv: { [key: string]: string | undefined } = {};
     let proxy: net.Server;
-    let proxySockets: net.Socket[];
+    let proxySockets: { socket: net.Socket; closed: Promise<void> }[];
     let proxyRequests: string[];
 
     before(async function() {
       proxy = net.createServer(socket => {
-        proxySockets.push(socket);
+        proxySockets.push({ socket, closed: new Promise(resolve => socket.once('close', () => resolve())) });
         socket.once('data', chunk => proxyRequests.push(chunk.toString().split('\r\n')[0]));
       });
       await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', () => resolve()));
-      axios.defaults.proxy = { protocol: 'http', host: '127.0.0.1', port: (proxy.address() as net.AddressInfo).port };
+      for (const key of proxyEnvKeys) {
+        savedProxyEnv[key] = process.env[key];
+        delete process.env[key];
+      }
+      process.env.HTTPS_PROXY = `http://127.0.0.1:${(proxy.address() as net.AddressInfo).port}`;
+      // Axios's default proxy handling, as outside these tests, so axios would tunnel through
+      // HTTPS_PROXY itself if the adapters didn't
+      axios.defaults.proxy = savedProxy;
     });
 
     after(async function() {
       axios.defaults.proxy = false;
+      for (const key of proxyEnvKeys) {
+        if (savedProxyEnv[key] === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = savedProxyEnv[key];
+        }
+      }
       await new Promise(resolve => proxy.close(resolve));
     });
 
@@ -472,7 +493,7 @@ describe('External adapters over HTTP', function() {
     });
 
     afterEach(function() {
-      for (const socket of proxySockets) {
+      for (const { socket } of proxySockets) {
         socket.destroy();
       }
     });
@@ -483,7 +504,19 @@ describe('External adapters over HTTP', function() {
       expect(Date.now() - start).to.be.lessThan(2000);
     }
 
-    it('should throw TIMEOUT from a Moralis request', async function() {
+    // The client has to close each proxy connection itself, before afterEach destroys it
+    async function expectProxySocketsClosed(count: number) {
+      expect(proxySockets).to.have.length(count);
+      let timer: NodeJS.Timeout | undefined;
+      const stillOpen = new Promise<string>(resolve => {
+        timer = setTimeout(() => resolve('open'), 500);
+      });
+      const result = await Promise.race([Promise.all(proxySockets.map(s => s.closed)).then(() => 'closed'), stillOpen]);
+      clearTimeout(timer);
+      expect(result, 'proxy connection left open after the deadline').to.equal('closed');
+    }
+
+    it('should throw TIMEOUT from a Moralis request and close its proxy connection', async function() {
       const adapter = new MoralisAdapter({ name: 'moralis', priority: 1, requestTimeout: 200 });
       (adapter as any).baseUrl = 'https://moralis.invalid/api/v2.2';
       await expectPromptAdapterError(
@@ -492,9 +525,10 @@ describe('External adapters over HTTP', function() {
         'Moralis: timed out after 200ms'
       );
       expect(proxyRequests).to.deep.equal(['CONNECT moralis.invalid:443 HTTP/1.1']);
+      await expectProxySocketsClosed(1);
     });
 
-    it('should throw TIMEOUT from an Alchemy request', async function() {
+    it('should throw TIMEOUT from an Alchemy request and close its proxy connections', async function() {
       const adapter = new AlchemyAdapter({ name: 'alchemy', priority: 1, requestTimeout: 200 });
       sandbox.stub(adapter as any, 'getBaseUrl').returns('https://alchemy.invalid/v2/test-alchemy-key');
       await expectPromptAdapterError(
@@ -502,10 +536,12 @@ describe('External adapters over HTTP', function() {
         AdapterErrorCode.TIMEOUT,
         'Alchemy: request timed out after 200ms'
       );
-      expect(proxyRequests[0]).to.equal('CONNECT alchemy.invalid:443 HTTP/1.1');
+      // getTransaction asks for the transaction and its receipt at once
+      expect(proxyRequests).to.deep.equal(['CONNECT alchemy.invalid:443 HTTP/1.1', 'CONNECT alchemy.invalid:443 HTTP/1.1']);
+      await expectProxySocketsClosed(2);
     });
 
-    it('should emit TIMEOUT from an Alchemy transfer stream', async function() {
+    it('should emit TIMEOUT from an Alchemy transfer stream and close its proxy connections', async function() {
       const stream = new AlchemyAssetTransferStream(
         'https://alchemy.invalid/v2/test-alchemy-key',
         { chain: 'ETH', network: 'mainnet', address: VALID_ADDRESS, args: { pageSize: 10 }, requestTimeout: 200 },
@@ -516,7 +552,9 @@ describe('External adapters over HTTP', function() {
       expect(Date.now() - start).to.be.lessThan(2000);
       expect(err).to.be.instanceOf(AdapterError);
       expect(err.code).to.equal(AdapterErrorCode.TIMEOUT);
-      expect(proxyRequests[0]).to.equal('CONNECT alchemy.invalid:443 HTTP/1.1');
+      // One request for sends and one for receives
+      expect(proxyRequests).to.deep.equal(['CONNECT alchemy.invalid:443 HTTP/1.1', 'CONNECT alchemy.invalid:443 HTTP/1.1']);
+      await expectProxySocketsClosed(2);
     });
   });
 });
