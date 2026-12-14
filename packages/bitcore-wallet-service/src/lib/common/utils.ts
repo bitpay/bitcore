@@ -314,9 +314,9 @@ export const Utils = {
   parseVersion(version) {
     const v: {
       agent?: string;
-      major?: number;
-      minor?: number;
-      patch?: number;
+      major?: number | null;
+      minor?: number | null;
+      patch?: number | null;
     } = {};
 
     if (!version) return null;
@@ -338,9 +338,9 @@ export const Utils = {
   parseAppVersion(agent) {
     const v: {
       app?: string;
-      major?: number;
-      minor?: number;
-      patch?: number;
+      major?: number | null;
+      minor?: number | null;
+      patch?: number | null;
     } = {};
     if (!agent) return null;
     agent = agent.toLowerCase();

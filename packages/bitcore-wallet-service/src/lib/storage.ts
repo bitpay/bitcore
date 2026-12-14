@@ -1589,7 +1589,7 @@ export class Storage {
     );
   }
 
-  streamActiveTxConfirmationSubs(copayerId: string, txids: string[]) {
+  streamActiveTxConfirmationSubs(copayerId: string | null, txids: string[]) {
     // This should only happens in certain tests.
     if (!this.db) {
       logger.warn('Trying to fetch notifications with closed DB');

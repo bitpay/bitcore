@@ -131,8 +131,8 @@ export interface IWalletService {
   walletId: string;
   copayerId: string;
   appName: string | null;
-  appVersion: { agent?: string; major?: number; minor?: number } | null;
-  parsedClientVersion?: { agent?: string; major?: number; minor?: number } | null;
+  appVersion: { agent?: string; major?: number | null; minor?: number | null } | null;
+  parsedClientVersion?: { agent?: string; major?: number | null; minor?: number | null } | null;
   clientVersion: string;
   copayerIsSupportStaff: boolean;
   copayerIsMarketingStaff: boolean;
@@ -157,8 +157,8 @@ export class WalletService implements IWalletService {
   walletId: string;
   copayerId: string;
   appName: string | null;
-  appVersion: { agent?: string; major?: number; minor?: number; patch?: number } | null;
-  parsedClientVersion?: { agent?: string; major?: number; minor?: number } | null;
+  appVersion: { agent?: string; major?: number | null; minor?: number | null; patch?: number | null } | null;
+  parsedClientVersion?: { agent?: string; major?: number | null; minor?: number | null } | null;
   clientVersion: string;
   copayerIsSupportStaff: boolean;
   copayerIsMarketingStaff: boolean;
