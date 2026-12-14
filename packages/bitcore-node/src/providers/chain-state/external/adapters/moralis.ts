@@ -16,6 +16,7 @@ import {
   transformMoralisTokenTransfer,
   transformMoralisTransaction
 } from './moralis-utils';
+import { isTimeoutError, timeoutOptions } from './timeout';
 import type { IMultiProviderConfig } from '../../../../types/Config';
 import type { IEVMTransactionTransformed } from '../../evm/types';
 import type { AxiosError } from 'axios';
@@ -56,7 +57,7 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
     try {
       const response = await axios.get(
         `${this.baseUrl}/transaction/${txId}${query}`,
-        { headers: this.headers, timeout: this.requestTimeout }
+        { headers: this.headers, ...timeoutOptions(this.requestTimeout) }
       );
       if (!response.data) return undefined;
       return transformMoralisTransaction({ chain, network, ...response.data });
@@ -131,7 +132,7 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
     try {
       const response = await axios.get(
         `${this.baseUrl}/dateToBlock${queryStr}`,
-        { headers: this.headers, timeout: this.requestTimeout }
+        { headers: this.headers, ...timeoutOptions(this.requestTimeout) }
       );
       return response.data.block as number;
     } catch (error) {
@@ -143,7 +144,7 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
     try {
       await axios.get(`${this.baseUrl}/web3/version`, {
         headers: this.headers,
-        timeout: 5000
+        ...timeoutOptions(5000)
       });
       return true;
     } catch {
@@ -160,7 +161,7 @@ export class MoralisAdapter implements IIndexedAPIAdapter {
       if (status === 429) {
         throw new AdapterError(this.name, AdapterErrorCode.RATE_LIMIT);
       }
-      if ((error as any).code === 'ECONNABORTED') {
+      if (isTimeoutError(error)) {
         throw new AdapterError(this.name, AdapterErrorCode.TIMEOUT, `timed out after ${this.requestTimeout}ms`);
       }
       if (status && status >= 500) {

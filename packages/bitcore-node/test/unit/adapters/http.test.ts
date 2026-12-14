@@ -1,5 +1,5 @@
 import * as http from 'http';
-import { AddressInfo } from 'net';
+import * as net from 'net';
 import axios from 'axios';
 import { expect } from 'chai';
 import sinon from 'sinon';
@@ -97,7 +97,7 @@ describe('External adapters over HTTP', function() {
       });
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    baseUrl = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
   });
 
   after(async function() {
@@ -239,7 +239,7 @@ describe('External adapters over HTTP', function() {
     it('should throw UPSTREAM when the connection is refused', async function() {
       const closed = http.createServer();
       await new Promise<void>(resolve => closed.listen(0, '127.0.0.1', () => resolve()));
-      const port = (closed.address() as AddressInfo).port;
+      const port = (closed.address() as net.AddressInfo).port;
       await new Promise(resolve => closed.close(resolve));
       (adapter as any).baseUrl = `http://127.0.0.1:${port}`;
       await expectAdapterError(
@@ -441,6 +441,82 @@ describe('External adapters over HTTP', function() {
       expect(err.response.status).to.equal(500);
       expect(err.response.data).to.deep.equal({ message: 'boom' });
       expect(err.message).to.equal('Request failed with status code 500');
+    });
+  });
+
+  // Axios tunnels HTTPS requests through a proxy with CONNECT, and its own timeout
+  // doesn't cover that handshake. These use a proxy that takes the connection and
+  // never answers, so only the adapters' deadline can end the request.
+  describe('through an HTTPS proxy that never answers CONNECT', function() {
+    let proxy: net.Server;
+    let proxySockets: net.Socket[];
+    let proxyRequests: string[];
+
+    before(async function() {
+      proxy = net.createServer(socket => {
+        proxySockets.push(socket);
+        socket.once('data', chunk => proxyRequests.push(chunk.toString().split('\r\n')[0]));
+      });
+      await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', () => resolve()));
+      axios.defaults.proxy = { protocol: 'http', host: '127.0.0.1', port: (proxy.address() as net.AddressInfo).port };
+    });
+
+    after(async function() {
+      axios.defaults.proxy = false;
+      await new Promise(resolve => proxy.close(resolve));
+    });
+
+    beforeEach(function() {
+      proxySockets = [];
+      proxyRequests = [];
+    });
+
+    afterEach(function() {
+      for (const socket of proxySockets) {
+        socket.destroy();
+      }
+    });
+
+    async function expectPromptAdapterError(promise: Promise<any>, code: AdapterErrorCode, message?: string) {
+      const start = Date.now();
+      await expectAdapterError(promise, code, message);
+      expect(Date.now() - start).to.be.lessThan(2000);
+    }
+
+    it('should throw TIMEOUT from a Moralis request', async function() {
+      const adapter = new MoralisAdapter({ name: 'moralis', priority: 1, requestTimeout: 200 });
+      (adapter as any).baseUrl = 'https://moralis.invalid/api/v2.2';
+      await expectPromptAdapterError(
+        adapter.getTransaction({ chain: 'ETH', network: 'mainnet', chainId: '1', txId: VALID_TX_HASH }),
+        AdapterErrorCode.TIMEOUT,
+        'Moralis: timed out after 200ms'
+      );
+      expect(proxyRequests).to.deep.equal(['CONNECT moralis.invalid:443 HTTP/1.1']);
+    });
+
+    it('should throw TIMEOUT from an Alchemy request', async function() {
+      const adapter = new AlchemyAdapter({ name: 'alchemy', priority: 1, requestTimeout: 200 });
+      sandbox.stub(adapter as any, 'getBaseUrl').returns('https://alchemy.invalid/v2/test-alchemy-key');
+      await expectPromptAdapterError(
+        adapter.getTransaction({ chain: 'ETH', network: 'mainnet', chainId: '1', txId: VALID_TX_HASH }),
+        AdapterErrorCode.TIMEOUT,
+        'Alchemy: request timed out after 200ms'
+      );
+      expect(proxyRequests[0]).to.equal('CONNECT alchemy.invalid:443 HTTP/1.1');
+    });
+
+    it('should emit TIMEOUT from an Alchemy transfer stream', async function() {
+      const stream = new AlchemyAssetTransferStream(
+        'https://alchemy.invalid/v2/test-alchemy-key',
+        { chain: 'ETH', network: 'mainnet', address: VALID_ADDRESS, args: { pageSize: 10 }, requestTimeout: 200 },
+        transfer => transfer.hash
+      );
+      const start = Date.now();
+      const err = await firstError(stream);
+      expect(Date.now() - start).to.be.lessThan(2000);
+      expect(err).to.be.instanceOf(AdapterError);
+      expect(err.code).to.equal(AdapterErrorCode.TIMEOUT);
+      expect(proxyRequests[0]).to.equal('CONNECT alchemy.invalid:443 HTTP/1.1');
     });
   });
 });
