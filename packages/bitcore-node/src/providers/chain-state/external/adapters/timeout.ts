@@ -18,7 +18,8 @@ export function timeoutOptions(url: string, timeoutMs: number): AxiosRequestConf
   if (!(timeoutMs > 0)) {
     return { timeout: timeoutMs };
   }
-  const signal = AbortSignal.timeout(timeoutMs);
+  // AbortSignal.timeout throws unless it gets a whole number of milliseconds a timer can hold
+  const signal = AbortSignal.timeout(Math.min(Math.ceil(timeoutMs), 2 ** 31 - 1));
   // Empty when no proxy is set for the URL's protocol or NO_PROXY matches it
   const proxyUrl: string = url.startsWith('https:') ? getProxyForUrl(url) : '';
   if (!proxyUrl) {
