@@ -1,4 +1,5 @@
 import assert from 'assert';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import sinon from 'sinon';
@@ -668,6 +669,151 @@ describe('Utils', function() {
       const result = Utils.colorizeChain('btc');
       assert.ok(result.includes('btc'));
       assert.ok(result.includes('\x1b['));
+    });
+  });
+
+  // ─── copyToClipboard ─────────────────────────────────────────────────────────
+
+  describe('copyToClipboard', function() {
+    // Fake clipboard tools are shell scripts put alone on PATH.
+    this.timeout(10000);
+    const text = 'clipboard text';
+    let toolDir: string;
+    let originalPath: string | undefined;
+
+    before(function() {
+      if (process.platform === 'win32') {
+        this.skip();
+      }
+    });
+
+    beforeEach(function() {
+      toolDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bitcore-cli-clipboard-'));
+      originalPath = process.env.PATH;
+      process.env.PATH = toolDir;
+    });
+
+    afterEach(function() {
+      process.env.PATH = originalPath;
+      fs.rmSync(toolDir, { recursive: true, force: true });
+    });
+
+    function writeTool(name: string, body: string) {
+      fs.writeFileSync(path.join(toolDir, name), `#!/bin/sh\nPATH=/usr/bin:/bin\n${body}\n`, { mode: 0o755 });
+    }
+
+    // Copies stdin to <name>.out and its arguments to <name>.args.
+    function copyingTool(name: string) {
+      writeTool(name, `echo "$@" > "${toolDir}/${name}.args"\ncat > "${toolDir}/${name}.out"`);
+    }
+
+    // Like copyingTool, but leaves a background process holding the inherited
+    // stdout/stderr, the way wl-copy, xclip and xsel keep serving the clipboard.
+    function forkingTool(name: string) {
+      writeTool(name, `cat > "${toolDir}/${name}.out"\nsleep 3 &`);
+    }
+
+    function failingTool(name: string, code: number, stderr = '') {
+      writeTool(name, `cat > /dev/null\n${stderr ? `echo "${stderr}" >&2\n` : ''}exit ${code}`);
+    }
+
+    function copied(name: string) {
+      return fs.readFileSync(path.join(toolDir, `${name}.out`), 'utf8');
+    }
+
+    function args(name: string) {
+      return fs.readFileSync(path.join(toolDir, `${name}.args`), 'utf8').trim();
+    }
+
+    function copyPromptly() {
+      const start = Date.now();
+      Utils.copyToClipboard(text);
+      const ms = Date.now() - start;
+      assert.ok(ms < 1500, `copyToClipboard took ${ms}ms`);
+    }
+
+    describe('on linux', function() {
+      beforeEach(function() {
+        sandbox.stub(os, 'platform').returns('linux');
+      });
+
+      it('should copy with wl-copy and not wait for its background process', function() {
+        forkingTool('wl-copy');
+        copyPromptly();
+        assert.strictEqual(copied('wl-copy'), text);
+      });
+
+      it('should fall back to xclip when wl-copy fails', function() {
+        failingTool('wl-copy', 1);
+        copyingTool('xclip');
+        Utils.copyToClipboard(text);
+        assert.strictEqual(copied('xclip'), text);
+        assert.strictEqual(args('xclip'), '-selection clipboard');
+      });
+
+      it('should fall back to xsel when wl-copy and xclip are not installed', function() {
+        copyingTool('xsel');
+        Utils.copyToClipboard(text);
+        assert.strictEqual(copied('xsel'), text);
+        assert.strictEqual(args('xsel'), '--clipboard --input');
+      });
+
+      it('should throw when no clipboard tool is installed', function() {
+        assert.throws(() => Utils.copyToClipboard(text), {
+          message: 'No clipboard utility found. Tried: wl-copy, xclip, xsel'
+        });
+      });
+
+      it('should report failed and missing tools', function() {
+        failingTool('wl-copy', 1);
+        failingTool('xclip', 2);
+        assert.throws(() => Utils.copyToClipboard(text), {
+          message: 'Failed to copy to clipboard. Failures: wl-copy: exited with code 1 | xclip: exited with code 2 ; Not installed: xsel'
+        });
+      });
+    });
+
+    describe('on darwin', function() {
+      beforeEach(function() {
+        sandbox.stub(os, 'platform').returns('darwin');
+      });
+
+      it('should copy with pbcopy', function() {
+        copyingTool('pbcopy');
+        Utils.copyToClipboard(text);
+        assert.strictEqual(copied('pbcopy'), text);
+      });
+
+      it('should include pbcopy stderr when it fails', function() {
+        failingTool('pbcopy', 1, 'boom');
+        assert.throws(() => Utils.copyToClipboard(text), {
+          message: 'Failed to copy to clipboard. Failures: pbcopy: boom'
+        });
+      });
+    });
+
+    describe('on win32', function() {
+      beforeEach(function() {
+        sandbox.stub(os, 'platform').returns('win32');
+      });
+
+      it('should copy with clip', function() {
+        copyingTool('clip');
+        Utils.copyToClipboard(text);
+        assert.strictEqual(copied('clip'), text);
+      });
+
+      it('should include clip stderr when it fails', function() {
+        failingTool('clip', 1, 'boom');
+        assert.throws(() => Utils.copyToClipboard(text), {
+          message: 'Failed to copy to clipboard. Failures: clip: boom'
+        });
+      });
+    });
+
+    it('should throw on an unsupported platform', function() {
+      sandbox.stub(os, 'platform').returns('aix');
+      assert.throws(() => Utils.copyToClipboard(text), { message: 'Unsupported platform: aix' });
     });
   });
 });
