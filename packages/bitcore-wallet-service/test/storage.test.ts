@@ -3,6 +3,7 @@
 import * as chai from 'chai';
 import 'chai/register-should';
 import mongodb from 'mongodb';
+import sinon from 'sinon';
 import util from 'util';
 import { Storage } from '../src/lib/storage';
 import * as Model from '../src/lib/model';
@@ -516,5 +517,56 @@ describe('Storage', function() {
     });
 
 
+  });
+
+  describe('Onramp webhook events', function() {
+    function webhookEvent(updatedAt: string) {
+      return {
+        partner: 'moonpay',
+        externalId: 'tx1',
+        status: 'pending',
+        eventName: 'transaction_updated',
+        updatedAt,
+        deliveryVersion: updatedAt,
+        rawPayload: {},
+        receivedAt: Date.now(),
+        env: 'production'
+      };
+    }
+
+    it('should store a delivery once and report its retry as a duplicate', async function() {
+      const first = await storage.storeOnrampWebhookEvent({ event: webhookEvent('2024-01-01T00:05:00.000Z') });
+      first.inserted.should.equal(true);
+      first.isStale.should.equal(false);
+
+      const retry = await storage.storeOnrampWebhookEvent({ event: webhookEvent('2024-01-01T00:05:00.000Z') });
+      retry.inserted.should.equal(false);
+    });
+
+    it('should report a delivery older than a stored one as stale', async function() {
+      await storage.storeOnrampWebhookEvent({ event: webhookEvent('2024-01-01T00:10:00.000Z') });
+
+      const older = await storage.storeOnrampWebhookEvent({ event: webhookEvent('2024-01-01T00:05:00.000Z') });
+      older.inserted.should.equal(true);
+      older.isStale.should.equal(true);
+    });
+
+    it('should not store a delivery whose stale check failed, so its retry is processed', async function() {
+      const collection = storage.db.collection('onramp_webhook_events');
+      sinon.stub(collection, 'findOne').rejects(new Error('connection lost'));
+      const dbCollection = sinon.stub(storage.db, 'collection').returns(collection);
+      try {
+        await storage.storeOnrampWebhookEvent({ event: webhookEvent('2024-01-01T00:05:00.000Z') });
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('connection lost');
+      } finally {
+        dbCollection.restore();
+      }
+
+      const retry = await storage.storeOnrampWebhookEvent({ event: webhookEvent('2024-01-01T00:05:00.000Z') });
+      retry.inserted.should.equal(true);
+      retry.isStale.should.equal(false);
+    });
   });
 });

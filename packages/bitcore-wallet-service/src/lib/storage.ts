@@ -2194,23 +2194,25 @@ export class Storage {
       ...(event.isEmbedded !== undefined && { isEmbedded: event.isEmbedded })
     };
 
+    // The stale check runs before the insert: once the delivery is stored, its
+    // retry counts as a duplicate, so nothing may fail after the insert.
+    let isStale = false;
+    if (storedEvent.updatedAt) {
+      const newer = await this.db.collection(collections.ONRAMP_WEBHOOK_EVENTS).findOne(
+        {
+          partner: event.partner,
+          env: event.env,
+          externalId: event.externalId,
+          _id: { $ne: id },
+          updatedAt: { $gt: storedEvent.updatedAt }
+        },
+        { projection: { _id: 1 } }
+      );
+      isStale = !!newer;
+    }
+
     try {
       await this.db.collection(collections.ONRAMP_WEBHOOK_EVENTS).insertOne(storedEvent);
-      let isStale = false;
-      if (storedEvent.updatedAt) {
-        const newer = await this.db.collection(collections.ONRAMP_WEBHOOK_EVENTS).findOne(
-          {
-            partner: event.partner,
-            env: event.env,
-            externalId: event.externalId,
-            _id: { $ne: id },
-            updatedAt: { $gt: storedEvent.updatedAt }
-          },
-          { projection: { _id: 1 } }
-        );
-        isStale = !!newer;
-      }
-
       return { inserted: true, id, event: storedEvent, isStale };
     } catch (err) {
       if (!isDuplicateKeyError(err)) throw err;
