@@ -1940,6 +1940,30 @@ describe('Transak integration', () => {
       refreshCalls.length.should.equal(2);
     });
 
+    it('should verify a delivery signed with the previous partner token that arrives after the refresh', async () => {
+      tokens = ['oldToken', 'newToken'];
+      await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
+      await updatePartnerTokenCache({ $set: { 'result.expiresAt': Date.now() } });
+      const { event } = await server.externalServices.transak.handleWebhook(signedReq('oldToken'));
+      event.env.should.equal('production');
+      refreshCalls.length.should.equal(2);
+    });
+
+    it('should not verify with the previous partner token once the delivery window has passed', async () => {
+      delete config.transak.sandbox;
+      tokens = ['oldToken', 'newToken'];
+      await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
+      await updatePartnerTokenCache({ $set: { 'result.expiresAt': Date.now() } });
+      await server.externalServices.transak.transakGetSignedPaymentUrl(newReq('production'));
+      await updatePartnerTokenCache({ $set: { 'result.fetchedAt': Date.now() - 11 * 60 * 1000 } });
+      try {
+        await server.externalServices.transak.handleWebhook(signedReq('oldToken'));
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Transak webhook signature verification failed');
+      }
+    });
+
     it('should throw if the JWT signature does not match, without refreshing a recently fetched token', async () => {
       for (let i = 0; i < 3; i++) {
         try {

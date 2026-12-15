@@ -26,6 +26,8 @@ interface TransakPartnerToken {
   expiresAt: number;
   /** Unix epoch in milliseconds */
   fetchedAt: number;
+  /** The token this one replaced. Webhooks Transak sent before the refresh are signed with it. */
+  previousAccessToken?: string;
 }
 
 // The partner access token from /partners/api/v2/refresh-token is scoped to
@@ -97,6 +99,10 @@ function transakErrorDetail(data): string {
 }
 
 const WEBHOOK_FORCED_REFRESH_MIN_AGE = 10 * 60 * 1000;
+// Transak signs each webhook with the token current when it sends it, and
+// never retries a delivery, so a webhook sent just before a refresh arrives
+// signed with the previous token. Accept it for this long after the refresh.
+const WEBHOOK_PREVIOUS_TOKEN_WINDOW = 10 * 60 * 1000;
 
 type WebhookEnv = 'sandbox' | 'production';
 
@@ -361,6 +367,7 @@ export class TransakService {
       const recheck = await this.checkPartnerTokenCache(id, staleToken);
       if (recheck) return recheck;
 
+      const replaced = await this.readCachedPartnerToken(id);
       let fresh: TransakPartnerToken;
       try {
         fresh = await this.fetchPartnerToken(keys, userIp);
@@ -368,7 +375,10 @@ export class TransakService {
         await this.markRefreshFailed(id);
         throw err;
       }
-      await this.storeCachedPartnerToken(id, fresh);
+      await this.storeCachedPartnerToken(id, {
+        ...fresh,
+        ...(replaced?.accessToken && { previousAccessToken: replaced.accessToken })
+      });
       return fresh.accessToken;
     } finally {
       release();
@@ -1080,23 +1090,31 @@ export class TransakService {
   private async transakWebhookSigningEnv(envs: WebhookEnv[], signedWith: (token: string) => boolean): Promise<WebhookEnv> {
     let unavailable = false;
     const tokens: Partial<Record<WebhookEnv, string>> = {};
+    const cachedTokens: Partial<Record<WebhookEnv, TransakPartnerToken>> = {};
     for (const env of envs) {
+      const keys = this.transakKeysForEnv(env);
       try {
-        tokens[env] = await this.getPartnerToken(this.transakKeysForEnv(env), '');
+        tokens[env] = await this.getPartnerToken(keys, '');
       } catch {
         unavailable = true;
         continue;
       }
       if (signedWith(tokens[env])) return env;
+
+      const cached = await this.readCachedPartnerToken(this.partnerTokenId(keys));
+      if (cached?.accessToken !== tokens[env]) continue;
+      cachedTokens[env] = cached;
+      if (cached.previousAccessToken
+        && Date.now() - (cached.fetchedAt || 0) < WEBHOOK_PREVIOUS_TOKEN_WINDOW
+        && signedWith(cached.previousAccessToken)) return env;
     }
 
     for (const env of envs) {
       if (!tokens[env]) continue;
-      const keys = this.transakKeysForEnv(env);
-      const cached = await this.readCachedPartnerToken(this.partnerTokenId(keys));
-      if (cached?.accessToken === tokens[env] && Date.now() - (cached.fetchedAt || 0) < WEBHOOK_FORCED_REFRESH_MIN_AGE) continue;
+      const cached = cachedTokens[env];
+      if (cached && Date.now() - (cached.fetchedAt || 0) < WEBHOOK_FORCED_REFRESH_MIN_AGE) continue;
       try {
-        if (signedWith(await this.getPartnerToken(keys, '', tokens[env]))) return env;
+        if (signedWith(await this.getPartnerToken(this.transakKeysForEnv(env), '', tokens[env]))) return env;
       } catch {
         unavailable = true;
       }
