@@ -751,6 +751,19 @@ describe('Utils', function() {
         assert.strictEqual(args('xclip'), '-selection clipboard');
       });
 
+      it('should copy with xclip and not wait for its background process', function() {
+        failingTool('wl-copy', 1);
+        forkingTool('xclip');
+        copyPromptly();
+        assert.strictEqual(copied('xclip'), text);
+      });
+
+      it('should copy with xsel and not wait for its background process', function() {
+        forkingTool('xsel');
+        copyPromptly();
+        assert.strictEqual(copied('xsel'), text);
+      });
+
       it('should fall back to xsel when wl-copy and xclip are not installed', function() {
         copyingTool('xsel');
         Utils.copyToClipboard(text);
