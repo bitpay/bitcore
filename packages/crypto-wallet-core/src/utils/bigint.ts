@@ -237,20 +237,26 @@ export function abs(val: bigint | number): bigint | number {
 
 
 /**
- * Sorts an array of bigints or numbers in ascending order. The array is sorted in place and returned.
- * The values are subtracted, so bigints and numbers can't be mixed in one array.
+ * Orders two bigints or numbers. Relational operators compare a bigint and a number exactly, so the two can be
+ * mixed without converting either and losing precision.
+ */
+function compareBigIntOrNumber(a: bigint | number, b: bigint | number): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Sorts an array of bigints and/or numbers in ascending order. The array is sorted in place and returned.
  */
 export function sortAsc<T extends bigint | number>(arr: Array<T>): Array<T> {
-  return arr.sort((a, b) => Number((a as bigint) - (b as bigint)));
+  return arr.sort(compareBigIntOrNumber);
 };
 
 
 /**
- * Sorts an array of bigints or numbers in descending order. The array is sorted in place and returned.
- * The values are subtracted, so bigints and numbers can't be mixed in one array.
+ * Sorts an array of bigints and/or numbers in descending order. The array is sorted in place and returned.
  */
 export function sortDesc<T extends bigint | number>(arr: Array<T>): Array<T> {
-  return arr.sort((a, b) => Number((b as bigint) - (a as bigint)));
+  return arr.sort((a, b) => compareBigIntOrNumber(b, a));
 };
 
 /**

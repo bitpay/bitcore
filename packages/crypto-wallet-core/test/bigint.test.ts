@@ -334,6 +334,15 @@ describe('BigInt', function() {
   });
 
   describe('sortAsc', function() {
+    it('should sort mixed bigints and numbers in ascending order', function() {
+      expect(BI.sortAsc([3n, 1, 2n ** 70n, 2.5, -5n, 2n ** 70n + 1n])).to.deep.equal([-5n, 1, 2.5, 3n, 2n ** 70n, 2n ** 70n + 1n]);
+    });
+
+    it('should keep bigints above 2^53 that differ by one in order', function() {
+      const big = 2n ** 60n;
+      expect(BI.sortAsc([big + 1n, big, big + 2n])).to.deep.equal([big, big + 1n, big + 2n]);
+    });
+
     it('should sort bigints in ascending order', function() {
       expect(BI.sortAsc([3n, 1n, 2n])).to.deep.equal([1n, 2n, 3n]);
     });
@@ -350,6 +359,15 @@ describe('BigInt', function() {
   });
 
   describe('sortDesc', function() {
+    it('should sort mixed bigints and numbers in descending order', function() {
+      expect(BI.sortDesc([3n, 1, 2n ** 70n, 2.5, -5n, 2n ** 70n + 1n])).to.deep.equal([2n ** 70n + 1n, 2n ** 70n, 3n, 2.5, 1, -5n]);
+    });
+
+    it('should keep bigints above 2^53 that differ by one in order', function() {
+      const big = 2n ** 60n;
+      expect(BI.sortDesc([big + 1n, big, big + 2n])).to.deep.equal([big + 2n, big + 1n, big]);
+    });
+
     it('should sort bigints in descending order', function() {
       expect(BI.sortDesc([1n, 3n, 2n])).to.deep.equal([3n, 2n, 1n]);
     });
