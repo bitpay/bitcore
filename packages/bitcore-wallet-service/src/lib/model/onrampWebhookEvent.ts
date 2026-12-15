@@ -12,7 +12,7 @@ export interface IOnrampWebhookEvent {
   externalTransactionId?: string;
   fiatAmount?: number;
   fiatCurrency?: string;
-  cryptoAmount?: number;   // amount of crypto (quoteCurrencyAmount)
+  cryptoAmount?: number;   // amount of crypto
   cryptoCurrency?: string;
   paymentMethod?: string;
   walletAddress?: string;

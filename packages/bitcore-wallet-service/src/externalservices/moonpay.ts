@@ -705,6 +705,12 @@ export class MoonpayService {
       throw new Error('MoonPay webhook missing valid updatedAt');
     }
 
+    // Buy: base is the fiat paid and quote the crypto bought. Sell (sell_*
+    // events): base is the crypto sold and quote the fiat paid out.
+    const isSell = body.type.startsWith('sell_');
+    const fiatAmount = isSell ? data.quoteCurrencyAmount : data.baseCurrencyAmount;
+    const cryptoAmount = isSell ? data.baseCurrencyAmount : data.quoteCurrencyAmount;
+
     const event = OnrampWebhookEvent.create({
       partner: 'moonpay',
       externalId: data.id,
@@ -714,11 +720,11 @@ export class MoonpayService {
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
       deliveryVersion: data.updatedAt,
-      fiatAmount: data.baseCurrencyAmount != null ? Number(data.baseCurrencyAmount) : undefined,
-      fiatCurrency: data.baseCurrency?.code?.toUpperCase(),
-      cryptoAmount: data.quoteCurrencyAmount != null ? Number(data.quoteCurrencyAmount) : undefined,
-      cryptoCurrency: data.currency?.code?.toUpperCase(),
-      paymentMethod: data.paymentMethod,
+      fiatAmount: fiatAmount != null ? Number(fiatAmount) : undefined,
+      fiatCurrency: (isSell ? data.quoteCurrency : data.baseCurrency)?.code?.toUpperCase(),
+      cryptoAmount: cryptoAmount != null ? Number(cryptoAmount) : undefined,
+      cryptoCurrency: (isSell ? data.baseCurrency : data.currency)?.code?.toUpperCase(),
+      paymentMethod: isSell ? data.payoutMethod : data.paymentMethod,
       walletAddress: data.walletAddress,
       walletAddressTag: data.walletAddressTag,
       userId: data.externalCustomerId || body.externalCustomerId,

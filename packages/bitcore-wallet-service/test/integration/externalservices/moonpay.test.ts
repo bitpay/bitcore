@@ -1057,11 +1057,40 @@ describe('Moonpay integration', () => {
       event.fiatCurrency.should.equal('USD');
       event.cryptoAmount.should.equal(0.002);
       event.cryptoCurrency.should.equal('BTC');
+      event.paymentMethod.should.equal('credit_debit_card');
       event.walletAddress.should.equal('bc1qxyz');
       event.walletAddressTag.should.equal('tag1');
       event.userId.should.equal('user1');
       event.env.should.equal('production');
       event.isEmbedded.should.equal(false);
+    });
+
+    it('should map the amounts, currencies and payout method of a sell payload', () => {
+      req.body = body = {
+        type: 'sell_transaction_updated',
+        data: {
+          id: 'sell1',
+          status: 'completed',
+          createdAt: '2024-02-23T00:58:26.577Z',
+          updatedAt: '2024-02-23T01:10:00.000Z',
+          baseCurrencyAmount: 0.575,
+          baseCurrency: { type: 'crypto', code: 'usdc' },
+          quoteCurrencyAmount: 1521.11,
+          quoteCurrency: { type: 'fiat', code: 'gbp' },
+          payoutMethod: 'gbp_bank_transfer',
+          externalCustomerId: 'user1'
+        }
+      };
+      signRequest();
+      const { event } = server.externalServices.moonpay.handleWebhook(req);
+      event.eventName.should.equal('sell_transaction_updated');
+      event.externalId.should.equal('sell1');
+      event.fiatAmount.should.equal(1521.11);
+      event.fiatCurrency.should.equal('GBP');
+      event.cryptoAmount.should.equal(0.575);
+      event.cryptoCurrency.should.equal('USDC');
+      event.paymentMethod.should.equal('gbp_bank_transfer');
+      event.userId.should.equal('user1');
     });
 
     it('should mark the event as embedded when verified with the embedded secret', () => {
