@@ -6,6 +6,7 @@ import { Utils } from '../lib/common/utils';
 import { ClientError } from '../lib/errors/clienterror';
 import { Lock } from '../lib/lock';
 import logger from '../lib/logger';
+import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
 import { Storage } from '../lib/storage';
 import type { ExternalServicesConfig } from '../types/externalservices';
@@ -25,6 +26,8 @@ interface TransakPartnerToken {
   expiresAt: number;
   /** Unix epoch in milliseconds */
   fetchedAt: number;
+  /** The token this one replaced. Webhooks Transak sent before the refresh are signed with it. */
+  previousAccessToken?: string;
 }
 
 // The partner access token from /partners/api/v2/refresh-token is scoped to
@@ -95,6 +98,14 @@ function transakErrorDetail(data): string {
   return ` (${text.slice(0, 200)})`;
 }
 
+const WEBHOOK_FORCED_REFRESH_MIN_AGE = 10 * 60 * 1000;
+// Transak signs each webhook with the token current when it sends it, and
+// never retries a delivery, so a webhook sent just before a refresh arrives
+// signed with the previous token. Accept it for this long after the refresh.
+const WEBHOOK_PREVIOUS_TOKEN_WINDOW = 10 * 60 * 1000;
+
+type WebhookEnv = 'sandbox' | 'production';
+
 export class TransakService {
   request: any = request;
   storage: Storage;
@@ -120,7 +131,11 @@ export class TransakService {
       delete req.body.context;
     }
 
-    const keys: TransakKeys = {
+    return this.transakKeysForEnv(env);
+  }
+
+  private transakKeysForEnv(env: string): TransakKeys {
+    return {
       ENV: env,
       API: config.transak[env].api,
       API_KEY: config.transak[env].apiKey,
@@ -128,8 +143,6 @@ export class TransakService {
       SECRET_KEY: config.transak[env].secretKey,
       WIDGET_API: config.transak[env].widgetApi
     };
-
-    return keys;
   }
 
   // Web requests are proxied through the bitpay backend, so the IP on the
@@ -246,7 +259,7 @@ export class TransakService {
         'Content-Type': 'application/json',
         'api-secret': SECRET_KEY,
         'x-api-key': API_KEY,
-        'x-user-ip': userIp,
+        ...(userIp && { 'x-user-ip': userIp }),
       };
 
       const body = {
@@ -354,6 +367,7 @@ export class TransakService {
       const recheck = await this.checkPartnerTokenCache(id, staleToken);
       if (recheck) return recheck;
 
+      const replaced = await this.readCachedPartnerToken(id);
       let fresh: TransakPartnerToken;
       try {
         fresh = await this.fetchPartnerToken(keys, userIp);
@@ -361,7 +375,10 @@ export class TransakService {
         await this.markRefreshFailed(id);
         throw err;
       }
-      await this.storeCachedPartnerToken(id, fresh);
+      await this.storeCachedPartnerToken(id, {
+        ...fresh,
+        ...(replaced?.accessToken && { previousAccessToken: replaced.accessToken })
+      });
       return fresh.accessToken;
     } finally {
       release();
@@ -1000,5 +1017,115 @@ export class TransakService {
       userAuth: true,
       requiredParams: ['orderId']
     });
+  }
+
+  /**
+   * Handles incoming Transak webhook events.
+   * The payload data field is a signed HS256 JWT. https://docs.transak.com/features/webhooks
+   *
+   * the JWT must be verified with the Partner Access Token https://docs.transak.com/guides/how-to-decrypt-webhook-payload,
+   *
+   * The env is determined by which env's access token verifies the JWT,
+   * not by the request.
+   *
+   * Decoded payload docs: https://docs.transak.com/api/public/get-webhooks
+   */
+  async handleWebhook(req): Promise<{ event: OnrampWebhookEvent }> {
+    if (!config.transak) throw new Error('Transak missing credentials');
+
+    const jwtToken: string | undefined = req.body?.data;
+    if (!jwtToken || typeof jwtToken !== 'string') {
+      throw new Error('Transak webhook missing JWT data field');
+    }
+    const parts = jwtToken.split('.');
+    if (parts.length !== 3) {
+      throw new Error('Invalid JWT format');
+    }
+
+    const envs: WebhookEnv[] = (['production', 'sandbox'] as WebhookEnv[]).filter(e => !!config.transak[e]);
+
+    // Verify HS256 JWT manually using Node crypto (no external library needed)
+    const signingInput = `${parts[0]}.${parts[1]}`;
+    const given = Buffer.from(parts[2], 'base64url');
+    const signedWith = (token: string) => {
+      const expected = crypto.createHmac('sha256', token).update(signingInput).digest();
+      return expected.length === given.length && crypto.timingSafeEqual(expected, given);
+    };
+    const env = await this.transakWebhookSigningEnv(envs, signedWith);
+
+    let webhookData: any = {};
+    let eventID: string | undefined;
+    try {
+      const decoded = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      webhookData = decoded.webhookData || {};
+      eventID = decoded.eventID;
+    } catch {
+      throw new Error('Transak webhook JWT payload is not valid JSON');
+    }
+
+    const event = OnrampWebhookEvent.create({
+      partner: 'transak',
+      externalId: webhookData.id,
+      status: webhookData.status || '',
+      eventName: eventID,
+      createdAt: webhookData.createdAt,
+      // webhookData.updatedAt is the last time this order's state changed at
+      // Transak - used as the delivery version key for idempotency/out-of-order detection.
+      updatedAt: webhookData.updatedAt,
+      deliveryVersion: webhookData.updatedAt,
+      fiatAmount: webhookData.fiatAmount != null ? Number(webhookData.fiatAmount) : undefined,
+      fiatCurrency: webhookData.fiatCurrency,
+      cryptoAmount: webhookData.cryptoAmount != null ? Number(webhookData.cryptoAmount) : undefined,
+      cryptoCurrency: webhookData.cryptoCurrency,
+      paymentMethod: webhookData.paymentOptionId,
+      walletAddress: webhookData.walletAddress,
+      userId: webhookData.userId,
+      rawPayload: req.body || {},
+      env
+    });
+
+    return { event };
+  }
+
+  private async transakWebhookSigningEnv(envs: WebhookEnv[], signedWith: (token: string) => boolean): Promise<WebhookEnv> {
+    let unavailable = false;
+    const tokens: Partial<Record<WebhookEnv, string>> = {};
+    const cachedTokens: Partial<Record<WebhookEnv, TransakPartnerToken>> = {};
+    for (const env of envs) {
+      const keys = this.transakKeysForEnv(env);
+      try {
+        tokens[env] = await this.getPartnerToken(keys, '');
+      } catch {
+        unavailable = true;
+        continue;
+      }
+      if (signedWith(tokens[env])) return env;
+
+      const cached = await this.readCachedPartnerToken(this.partnerTokenId(keys));
+      if (cached?.accessToken !== tokens[env]) continue;
+      cachedTokens[env] = cached;
+      if (cached.previousAccessToken
+        && Date.now() - (cached.fetchedAt || 0) < WEBHOOK_PREVIOUS_TOKEN_WINDOW
+        && signedWith(cached.previousAccessToken)) return env;
+    }
+
+    for (const env of envs) {
+      if (!tokens[env]) continue;
+      const cached = cachedTokens[env];
+      if (cached && Date.now() - (cached.fetchedAt || 0) < WEBHOOK_FORCED_REFRESH_MIN_AGE) continue;
+      try {
+        if (signedWith(await this.getPartnerToken(this.transakKeysForEnv(env), '', tokens[env]))) return env;
+      } catch {
+        unavailable = true;
+      }
+    }
+
+    if (unavailable) {
+      const err: any = new Error('Transak webhook access token unavailable');
+      err.retryable = true;
+      throw err;
+    }
+    logger.warn('Transak webhook JWT error: signature mismatch');
+    throw new Error('Transak webhook signature verification failed');
   }
 }
