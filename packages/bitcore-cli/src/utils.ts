@@ -447,16 +447,16 @@ export class Utils {
 
   static copyToClipboard(text: string): void {
     const platform = os.platform();
-    let attempts: Array<{ cmd: string; args: string[] }>;
+    let attempts: Array<{ cmd: string; args: string[]; forks?: boolean }>;
 
     if (platform === 'darwin') {
       attempts = [{ cmd: 'pbcopy', args: [] }];
     } else if (platform === 'linux') {
       // Prefer wl-copy first (Wayland), then fall back to X11 tools.
       attempts = [
-        { cmd: 'wl-copy', args: [] },
-        { cmd: 'xclip', args: ['-selection', 'clipboard'] },
-        { cmd: 'xsel', args: ['--clipboard', '--input'] }
+        { cmd: 'wl-copy', args: [], forks: true },
+        { cmd: 'xclip', args: ['-selection', 'clipboard'], forks: true },
+        { cmd: 'xsel', args: ['--clipboard', '--input'], forks: true }
       ];
     } else if (platform === 'win32') {
       attempts = [{ cmd: 'clip', args: [] }];
@@ -468,9 +468,10 @@ export class Utils {
     const failures: string[] = [];
 
     for (const attempt of attempts) {
-      // wl-copy can fork and keep inherited pipes open; piping stderr/stdout can
-      // cause spawnSync to block even after successful copy.
-      const stdio: StdioOptions = attempt.cmd === 'wl-copy'
+      // wl-copy, xclip and xsel fork a background process that keeps serving the
+      // clipboard and inherits our pipes; piping stdout/stderr makes spawnSync
+      // block until something else takes the clipboard.
+      const stdio: StdioOptions = attempt.forks
         ? ['pipe', 'ignore', 'ignore']
         : ['pipe', 'ignore', 'pipe'];
 
