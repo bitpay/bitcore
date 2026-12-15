@@ -4384,10 +4384,20 @@ describe('Wallet service', function() {
               const opts = { txProposalId, feePerKb: 123e2 };
               const output = { toAddress: addressStr, amount: 8000 };
 
-              for (const outputs of [[], output, ['invalid'], [{ ...output, toAddress: 1 }], [{ ...output, amount: {} }]]) {
+              const invalidOutputs = [
+                [],
+                output,
+                [null],
+                ['invalid'],
+                [Object.create(output)],
+                [{ ...output, toAddress: 1 }],
+                [{ ...output, amount: {} }]
+              ];
+              for (const outputs of invalidOutputs) {
                 await assert.rejects(createTx({ ...opts, outputs }), { code: 'BADREQUEST' });
-                sinon.assert.notCalled(runLocked);
               }
+              await assert.rejects(createTx({ ...opts, outputs: [{ ...output, script: false }] }), { code: 'SCRIPT_TYPE' });
+              sinon.assert.notCalled(runLocked);
               assert.equal(await fetchTx(wallet.id, txProposalId), undefined);
 
               await helpers.stubUtxos(server, wallet, [1, 2], { coin });
@@ -4561,7 +4571,9 @@ describe('Wallet service', function() {
                     }],
                   feePerKb: 100e2,
                 }, flags);
+                const runLocked = sinon.spy(server, '_runLocked');
                 server.createTx(txOpts, function(err, tx) {
+                  sinon.assert.notCalled(runLocked);
                   should.not.exist(tx);
                   should.exist(err);
                   err.message.should.equal('Script must be a valid data type');

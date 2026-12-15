@@ -2903,14 +2903,18 @@ export class WalletService implements IWalletService {
     }
 
     for (const [index, output] of outputs.entries()) {
-      if (!_.isPlainObject(output)) {
+      if (!Utils.isPlainObject(output)) {
         return cb(new ClientError(`Invalid output #${index + 1}`));
       }
-      // Script outputs are checked by the chain, and sendMax fills in its amount later.
-      if (typeof output.toAddress !== 'string' && !(output.toAddress == null && output.script)) {
+      const { toAddress, script, amount } = output;
+      if (script != null && typeof script !== 'string') {
+        return cb(Errors.SCRIPT_TYPE);
+      }
+      // The chain validates script contents, and sendMax fills in the amount later.
+      if (!(typeof toAddress === 'string' || (toAddress == null && script))) {
         return cb(new ClientError(`Invalid destination in output #${index + 1}`));
       }
-      if (!(sendMax && output.amount == null) && typeof output.amount !== 'number' && typeof output.amount !== 'string') {
+      if (!((sendMax && amount == null) || typeof amount === 'number' || typeof amount === 'string')) {
         return cb(new ClientError('Invalid amount'));
       }
     }

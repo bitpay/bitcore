@@ -115,6 +115,15 @@ export const Utils = {
   },
 
   /**
+   * True for plain objects, including those created with a null prototype.
+   */
+  isPlainObject(obj: unknown): obj is Record<string, any> {
+    if (!Utils.isObject(obj)) return false;
+    const prototype = Object.getPrototypeOf(obj);
+    return prototype === Object.prototype || prototype === null;
+  },
+
+  /**
    * Checks if val is numeric within the confines of Number
    * e.g. '1', 1, '1.1', -1, '-1', 0, '0' are all valid numbers. Null is not. BigInts are not.
    * @param val
