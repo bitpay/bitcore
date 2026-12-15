@@ -533,6 +533,16 @@ describe('Block Routes', function() {
     });
   });
 
+  it('should return a plain-text 404 when the provider returns no fee data', async () => {
+    sandbox.stub(ChainStateProvider, 'getBlockFee').resolves(undefined);
+
+    await request.get('/api/BTC/regtest/block/999/fee')
+      .expect(404)
+      .expect('Content-Type', /^text\/plain\b/)
+      .expect('X-Content-Type-Options', 'nosniff')
+      .expect('block not found');
+  });
+
   describe('EVM', function() {
     it('should get tip', done => {
       request.get('/api/BASE/testnet/block/tip').expect(200, (err, res) => {
