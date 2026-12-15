@@ -263,8 +263,8 @@ module.exports = {
   //   webhookCallbackBaseUrl: 'https://bws.bitpay.com/bws/api',
   //   sandbox: {
   //     apiKey: 'ramp_sandbox_api_key_here',
-  //     api: 'https://api.demo.rampnetwork.com/api',
-  //     widgetApi: 'https://app.demo.rampnetwork.com/',
+  //     api: 'https://api.dev.ramp-network.org/api',
+  //     widgetApi: 'https://app.dev.ramp-network.org/',
   //     signingKey: 'ramp_sandbox_signing_key_here',
   //     webhookSigningKey: 'ramp_sandbox_webhook_signing_key_here',
   //   },
@@ -277,8 +277,8 @@ module.exports = {
   //   },
   //   sandboxWeb: {
   //     apiKey: 'ramp_sandbox_web_api_key_here',
-  //     api: 'https://api.demo.rampnetwork.com/api',
-  //     widgetApi: 'https://app.demo.rampnetwork.com/',
+  //     api: 'https://api.dev.ramp-network.org/api',
+  //     widgetApi: 'https://app.dev.ramp-network.org/',
   //     signingKey: 'ramp_sandbox_web_signing_key_here',
   //   },
   //   productionWeb: {
