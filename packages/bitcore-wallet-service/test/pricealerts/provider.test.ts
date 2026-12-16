@@ -58,6 +58,36 @@ describe('Price alert asset resolution and current prices', () => {
     try { await cg.resolvePriceAlertAsset({ ...token, coin: 'DAI' }); throw new Error('Expected mismatch'); }
     catch (err) { expect(err.message).to.equal('tokenAddress does not match coin'); }
   });
+  it('checks matching snapshot timestamps in a single MongoDB 3.4-compatible token lookup', async () => {
+    const assetKey = `token:eth:${address}`;
+    const updatedAt = Date.now();
+    const tokenMarkets = { [assetKey]: { id: 'cached', name: 'USD Coin', symbol: 'usdc' } };
+    const findOne = sinon.stub().resolves({ updatedAt, tokenMarketsUpdatedAt: updatedAt, tokenMarkets });
+    cache.db = { collection: () => ({ findOne }) };
+    get.callsArgWith(2, null, { statusCode: 200, body: { id: 'direct', name: 'USD Coin', symbol: 'usdc' } });
+
+    expect((await cg.resolvePriceAlertAsset(token)).providerId).to.equal('cached');
+    expect(get.called).to.equal(false);
+    expect(findOne.calledOnce).to.equal(true);
+    const [filter, options] = findOne.firstCall.args;
+    expect(filter).not.to.have.property('$expr');
+    expect(options.projection).to.deep.equal({
+      _id: 0, updatedAt: 1, tokenMarketsUpdatedAt: 1, [`tokenMarkets.${assetKey}`]: 1
+    });
+
+    findOne.resolves({ updatedAt, tokenMarketsUpdatedAt: updatedAt - 1, tokenMarkets });
+    expect((await cg.resolvePriceAlertAsset(token)).providerId).to.equal('direct');
+    expect(get.calledOnce).to.equal(true);
+  });
+  it('falls back if the snapshot cannot be read', async () => {
+    const findOne = sinon.stub().rejects(new Error('read failed'));
+    cache.db = { collection: () => ({ findOne }) };
+    get.callsArgWith(2, null, { statusCode: 200, body: { id: 'usd-coin', name: 'USD Coin', symbol: 'usdc' } });
+    const resolved = await cg.resolvePriceAlertAsset(token);
+    expect(resolved.providerId).to.equal('usd-coin');
+    expect(get.callCount).to.equal(1);
+    expect(get.firstCall.args[0]).to.include('/v3/coins/ethereum/contract/' + address);
+  });
   it('rejects unsupported tokens, inconsistent platforms and missing names', async () => {
     for (const body of [{}, { id: 'token', symbol: 'T', name: 'Token', asset_platform_id: 'solana' }, { id: 'token', symbol: 'T' }]) {
       get.callsFake((_url, _opts, cb) => cb(null, { statusCode: 200, body }));
