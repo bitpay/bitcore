@@ -4563,7 +4563,9 @@ export class WalletService implements IWalletService {
       tx.proposalType = proposal.type;
       tx.creatorName = proposal.creatorName;
       tx.message = proposal.message;
-      tx.nonce = proposal.nonce;
+      // proposal.txid is the hash of the last signed raw
+      const signedRawCount = Array.isArray(proposal.raw) ? proposal.raw.length : 1;
+      tx.nonce = signedRawCount > 1 ? Number(proposal.nonce ?? 0) + signedRawCount - 1 : proposal.nonce;
       tx.actions = proposal.actions.map(action => {
         return _.pick(action, ['createdOn', 'type', 'copayerId', 'copayerName', 'comment']);
       });
