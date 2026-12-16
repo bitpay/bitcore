@@ -182,7 +182,8 @@ router.get('/:blockId/fee', async function(req: Request, res: Response) {
   const fee = await ChainStateProvider.getBlockFee({ chain, network, blockId });  
   if (!fee) {
     logger.error(`block not found with id ${blockId}`);
-    return res.status(404).send(`block not found with id ${blockId}`);
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.status(404).type('text/plain').send('block not found');
   }
   feeCache.set(feeCacheKey, fee);
   return res.json(fee);
