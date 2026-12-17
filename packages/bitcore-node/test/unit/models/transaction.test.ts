@@ -723,6 +723,12 @@ describe('Transaction Model', function() {
     });
 
     describe('getEffects', function() {
+      const word = (hex: string) => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+      const transfer = (to: string, value: number) => '0xa9059cbb' + word(to) + word(value.toString(16));
+      const addr = (n: number) => Web3.utils.toChecksumAddress('0x' + n.toString(16).padStart(40, '0'));
+      const call = (type: string, depth: string, from: string, to: string, input: string) =>
+        ({ type, depth, from, to, input, value: '0x0', abiType: EVMTransactionStorage.abiDecode(input) });
+
       it('should get effects for simple USDC transaction', async () => {
         const effects = EVMTransactionStorage.getEffects(EvmTxData.SimpleUSDCTransfer);
         expect(effects).to.deep.equal([{
@@ -733,6 +739,55 @@ describe('Transaction Model', function() {
           contractAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
           callStack: '0'
         }]);
+      });
+
+      it('should attribute DELEGATECALL transfers to the calling contract', async () => {
+        const [txTo, txFrom, router, proxyA, implA, tokenB, implB, tokenC, other] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(addr);
+        const tx = {
+          txid: '0xabc',
+          to: txTo,
+          from: txFrom,
+          calls: [
+            // proxy forwarding the same call to its implementation: one effect, not two
+            call('CALL', '0', router, proxyA, transfer(addr(100), 5)),
+            call('DELEGATECALL', '0_0', proxyA, implA, transfer(addr(100), 5)),
+            // the caller's input differs: the delegated transfer counts, as the calling contract's
+            call('CALL', '1', router, tokenB, '0xdeadbeef'),
+            call('DELEGATECALL', '1_0', tokenB, implB, transfer(addr(101), 7)),
+            // a top-level DELEGATECALL has no parent call: it falls back to the transaction's to/from
+            call('DELEGATECALL', '2', txTo, implA, transfer(addr(102), 9)),
+            // same input but called from elsewhere: not the parent proxy forwarding, so it counts
+            call('CALL', '3', router, tokenC, transfer(addr(103), 11)),
+            call('DELEGATECALL', '3_0', other, implB, transfer(addr(103), 11))
+          ]
+        } as any;
+
+        const effects = EVMTransactionStorage.getEffects(tx);
+        expect(effects).to.deep.equal([
+          { type: 'ERC20:transfer', to: addr(100), from: router, amount: '5', contractAddress: proxyA, callStack: '0' },
+          { type: 'ERC20:transfer', to: addr(101), from: router, amount: '7', contractAddress: tokenB, callStack: '1_0' },
+          { type: 'ERC20:transfer', to: addr(102), from: txFrom, amount: '9', contractAddress: txTo, callStack: '2' },
+          { type: 'ERC20:transfer', to: addr(103), from: router, amount: '11', contractAddress: tokenC, callStack: '3' },
+          { type: 'ERC20:transfer', to: addr(103), from: router, amount: '11', contractAddress: tokenC, callStack: '3_0' }
+        ]);
+      });
+
+      it('should take the first call at the parent depth as the DELEGATECALL parent', async () => {
+        const [router, first, second, impl] = [3, 4, 5, 6].map(addr);
+        const tx = {
+          txid: '0xabc',
+          to: addr(1),
+          from: addr(2),
+          calls: [
+            call('CALL', '0', router, first, '0xdeadbeef'),
+            call('CALL', '0', router, second, '0xdeadbeef'),
+            call('DELEGATECALL', '0_0', first, impl, transfer(addr(100), 5)),
+            call('DELEGATECALL', '0_1', second, impl, transfer(addr(101), 6))
+          ]
+        } as any;
+
+        const effects = EVMTransactionStorage.getEffects(tx);
+        expect(effects.map(e => [e.contractAddress, e.callStack])).to.deep.equal([[first, '0_0'], [first, '0_1']]);
       });
 
       it('should get effects for USDC MultiSend transaction', async () => {
