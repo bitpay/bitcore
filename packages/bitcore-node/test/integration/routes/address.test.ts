@@ -7,6 +7,7 @@ import { resetDatabase, testCoin } from '../../helpers';
 import { CoinStorage, ICoin } from '../../../src/models/coin';
 import { ChainStateProvider } from '../../../src/providers/chain-state';
 import { BaseEVMStateProvider } from '../../../src/providers/chain-state/evm/api/csp';
+import { Config } from '../../../src/services/config';
 
 describe('Address Routes', function () {
   const request = supertest(app);
@@ -312,6 +313,17 @@ describe('Address Routes', function () {
         expect(res.body.unconfirmed).to.equal(address1Balance.unconfirmed);
         done();
       });
+  });
+
+  it('returns the same coins and balance when services.api sets a read preference', async function() {
+    const base = '/api/BTC/regtest/address/bcrt1qanzmr0rzxynktedz30epzcrsvfzl8005ppz0d8';
+    const paths = [`${base}/txs?limit=5`, `${base}/coins?unspent=true`, `${base}/balance`];
+    const fetchAll = () => Promise.all(paths.map(path => request.get(path).expect(200).then(res => res.body)));
+    const withDefault = await fetchAll();
+    const api = Config.for('api');
+    sandbox.stub(Config, 'for').callThrough()
+      .withArgs('api').returns({ ...api, readPreference: 'secondaryPreferred', maxStalenessSeconds: 90 } as any);
+    expect(await fetchAll()).to.deep.equal(withDefault);
   });
 
   describe('EVM', function() {
