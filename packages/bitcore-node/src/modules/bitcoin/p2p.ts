@@ -65,7 +65,7 @@ export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
       network,
       config: chainConfig,
       callbacks: {
-        getHeaders: () => this.getHeadersForSync(),
+        getHeaders: (locators) => this.getHeadersForSync(locators),
         processBlock: (block) => this.processBlock(block),
         getLocalTip: () => ChainStateProvider.getLocalTip({ chain, network }),
         deserializeBlock: (rawHex) => new this.bitcoreLib.Block(Buffer.from(rawHex, 'hex'))
@@ -300,7 +300,10 @@ export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
   }
 
   // Get headers using locator hashes (shared between sync modes)
-  private async getHeadersForSync(): Promise<BitcoinHeaderObj[]> {
+  private async getHeadersForSync(candidateLocators?: string[]): Promise<BitcoinHeaderObj[]> {
+    if (candidateLocators?.length) {
+      return this.getHeaders(candidateLocators);
+    }
     const { chain, network } = this;
     let locators = await ChainStateProvider.getLocatorHashes({ chain, network });
     if (locators.length === 1 && locators[0] === Array(65).join('0') && this.chainConfig.syncStartHash) {
