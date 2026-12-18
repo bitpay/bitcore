@@ -87,4 +87,28 @@ describe('MongoWriteStream', function() {
     expect(written.slice(0, 50000)).to.deep.equal(makeOps(50000));
     expect(written.slice(50000)).to.deep.equal(makeOps(5, 50000));
   });
+
+  it('should write a batch of 30 ops as one bulkWrite', async () => {
+    const collection = fakeCollection();
+    await run(collection, [makeOps(30)]);
+    expect(collection.calls).to.have.length(1);
+    expect(collection.calls[0].ops).to.have.length(30);
+  });
+
+  it('should not write chunks smaller than 100 ops except the last', async () => {
+    const collection = fakeCollection();
+    await run(collection, [makeOps(1000)]);
+    expect(collection.calls).to.have.length(10);
+    expect(collection.calls.every(c => c.ops.length === 100)).to.equal(true);
+    const collection2 = fakeCollection();
+    await run(collection2, [makeOps(201)]);
+    expect(collection2.calls.map(c => c.ops.length)).to.deep.equal([100, 100, 1]);
+  });
+
+  it('should write unordered', async () => {
+    const collection = fakeCollection();
+    await run(collection, [makeOps(30), makeOps(5000)]);
+    expect(collection.calls.length).to.be.greaterThan(1);
+    expect(collection.calls.every(c => c.options && c.options.ordered === false)).to.equal(true);
+  });
 });

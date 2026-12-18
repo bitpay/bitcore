@@ -75,4 +75,24 @@ describe('Partition', () => {
   it('should round a fractional chunk size up', () => {
     expect(partition([1, 2, 3, 4, 5, 6, 7], 2.5)).to.deep.equal([[1, 2, 3], [4, 5, 6], [7]]);
   });
+
+  it('should copy each element once, however many chunks there are', () => {
+    const big = Array.from({ length: 2000 }, (_, i) => i);
+    const originalSlice = Array.prototype.slice;
+    let copied = 0;
+    Array.prototype.slice = function(this: any[], ...args: any[]) {
+      const result = originalSlice.apply(this, args as any);
+      copied += result.length;
+      return result;
+    };
+    let partitioned: number[][];
+    try {
+      partitioned = partition(big, 1);
+    } finally {
+      Array.prototype.slice = originalSlice;
+    }
+    expect(partitioned).to.have.length(2000);
+    expect(partitioned[1999]).to.deep.equal([1999]);
+    expect(copied).to.be.at.most(big.length);
+  });
 });
