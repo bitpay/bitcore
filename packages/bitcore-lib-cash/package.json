@@ -1,6 +1,6 @@
 {
   "name": "@bitpay-labs/bitcore-lib-cash",
-  "version": "11.12.0",
+  "version": "11.12.1",
   "description": "A pure and powerful JavaScript Bitcoin Cash library.",
   "author": "BitPay <dev@bitpay.com>",
   "main": "index.js",
