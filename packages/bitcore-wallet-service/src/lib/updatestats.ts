@@ -1,6 +1,7 @@
 import * as async from 'async';
 import moment from 'moment';
 import * as mongodb from 'mongodb';
+import { Utils } from './common/utils';
 import { Storage } from './storage';
 
 const ObjectID = mongodb.ObjectID;
@@ -26,7 +27,7 @@ export class UpdateStats {
 
     // Always for stats!
     uri = uri + 'readPreference=secondaryPreferred';
-    console.log('Connected to ', uri);
+    console.log('Connected to ', Utils.redactMongoUri(uri));
 
     if (!dbConfig.dbname) {
       return cb(new Error('No dbname at config.'));

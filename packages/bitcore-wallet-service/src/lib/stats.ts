@@ -3,6 +3,7 @@ import * as _ from 'lodash';
 import moment from 'moment';
 import * as mongodb from 'mongodb';
 import config from '../config';
+import { Utils } from './common/utils';
 import logger from './logger';
 
 const INITIAL_DATE = '2015-01-01';
@@ -30,7 +31,7 @@ export class Stats {
 
     // Always for stats!
     uri = uri + 'readPreference=secondaryPreferred';
-    console.log('Connected to ', uri);
+    console.log('Connected to ', Utils.redactMongoUri(uri));
 
     if (!dbConfig.dbname) {
       return cb(new Error('No dbname at config.'));

@@ -624,4 +624,30 @@ describe('Utils', function() {
       Utils.range(24, 24 + 2 + 1).should.deep.equal([24, 25, 26]);
     });
   });
+
+  describe('#redactMongoUri', function() {
+    it('should hide the user name and password', function() {
+      Utils.redactMongoUri('mongodb://bws:s3cr3t@db1.example.com:27017,db2.example.com:27017/bws')
+        .should.equal('mongodb://***@db1.example.com:27017,db2.example.com:27017/bws');
+      Utils.redactMongoUri('mongodb+srv://bws:s3cr3t@cluster0.example.net/bws')
+        .should.equal('mongodb+srv://***@cluster0.example.net/bws');
+      Utils.redactMongoUri('mongodb://bws:p@ss@db.example.com/bws').should.equal('mongodb://***@db.example.com/bws');
+    });
+
+    it('should leave out the query string', function() {
+      Utils.redactMongoUri('mongodb://bws:s3cr3t@db.example.com/bws?replicaSet=rs0&tlsCertificateKeyFilePassword=pw')
+        .should.equal('mongodb://***@db.example.com/bws');
+      Utils.redactMongoUri('mongodb://db.example.com/bws?authMechanismProperties=AWS_SESSION_TOKEN:tok')
+        .should.equal('mongodb://db.example.com/bws');
+    });
+
+    it('should keep a connection string without credentials unchanged', function() {
+      Utils.redactMongoUri('mongodb://0.0.0.0:27017/bws').should.equal('mongodb://0.0.0.0:27017/bws');
+    });
+
+    it('should accept empty values', function() {
+      Utils.redactMongoUri(undefined).should.equal('');
+      Utils.redactMongoUri(null).should.equal('');
+    });
+  });
 });
