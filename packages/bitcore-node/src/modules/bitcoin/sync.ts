@@ -41,6 +41,8 @@ export class UtxoMultiThreadSync extends EventEmitter {
   private headerQueueIdx: number = 0;
   private nextProcessHeight: number = 0;
   private isProcessing: boolean = false;
+  // The running processing loop, so a new run can wait for the block a discarded run is still writing
+  private processing?: Promise<void>;
   private idleThreads: Set<Thread> = new Set();
   private waiters: Array<{ done: () => boolean; resolve: () => void }> = [];
   private failure?: Error;
@@ -69,8 +71,17 @@ export class UtxoMultiThreadSync extends EventEmitter {
       return false;
     }
     this.syncing = true;
+    // Forget everything a failed or stopped run left behind
+    // A discarded run's processing loop may still be writing a block. Wait for it, so the new run does not read the
+    // tip, and fetch and write that same block, while the old write is still going.
+    await this.processing?.catch(() => undefined);
     this.failure = undefined;
     this.blockBuffer.clear();
+    this.headerQueue = [];
+    this.headerQueueIdx = 0;
+    this.nextProcessHeight = 0;
+    this.isProcessing = false;
+    this.retries.clear();
 
     const { chain, network } = this;
 
@@ -117,8 +128,6 @@ export class UtxoMultiThreadSync extends EventEmitter {
     if (headers.length > 0 && !this.stopping) {
       const tip = await this.callbacks.getLocalTip();
       const baseHeight = tip ? tip.height : this.config.syncStartHeight || 0;
-      this.headerQueue = [];
-      this.headerQueueIdx = 0;
       this.nextProcessHeight = baseHeight + 1;
     }
     while (headers.length > 0 && !this.stopping && !this.failure) {
@@ -226,7 +235,7 @@ export class UtxoMultiThreadSync extends EventEmitter {
       );
       // Retry the same block on the same thread after a pause
       setTimeout(() => {
-        if (!this.stopping && !this.failure && this.threads.includes(thread)) {
+        if (!this.stopping && this.threads.includes(thread)) {
           thread.postMessage({ message: 'sync', hash: msg.hash, height: msg.height });
         }
       }, delay);
@@ -240,15 +249,19 @@ export class UtxoMultiThreadSync extends EventEmitter {
       // addBlock rejects with a plain string when it finds a reorg
       const error = err instanceof Error ? err : new Error(String(err));
       logger.error(`Error processing block at height ${this.nextProcessHeight}: ${error.message}`);
-      this.failure = error;
-      this.notifyWaiters();
+      this.fail(error);
     });
     this.assignIdleThreads();
   }
 
-  private async processOrderedBlocks() {
-    if (this.isProcessing) return;
+  private processOrderedBlocks(): Promise<void> {
+    if (this.isProcessing) return Promise.resolve();
     this.isProcessing = true;
+    this.processing = this.processLoop();
+    return this.processing;
+  }
+
+  private async processLoop() {
     try {
       while (this.blockBuffer.has(this.nextProcessHeight) && !this.stopping) {
         const rawHex = this.blockBuffer.get(this.nextProcessHeight)!;
@@ -264,6 +277,11 @@ export class UtxoMultiThreadSync extends EventEmitter {
     } finally {
       this.isProcessing = false;
     }
+  }
+
+  private fail(error: Error) {
+    this.failure = error;
+    this.notifyWaiters();
   }
 
   getWorkerThread(workerData): Thread {
@@ -296,6 +314,11 @@ export class UtxoMultiThreadSync extends EventEmitter {
         const idx = this.threads.indexOf(thread);
         if (idx !== -1) {
           this.threads.splice(idx, 1);
+          if (this.syncing && !this.stopping) {
+            // The block the thread was fetching is lost with it, which would stall the window. Fail the run, so that
+            // the next one starts with a fresh set of threads.
+            this.fail(new Error(`UTXO sync thread exited unexpectedly with code ${code}`));
+          }
         }
         if (code !== 0) {
           logger.error('UTXO sync thread exited with non-zero code: %o', code);
