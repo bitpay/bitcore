@@ -251,4 +251,81 @@ describe('UTXO op builders', function() {
       expect($set.hash).to.eq(block.hash);
     });
   });
+  describe('repeated hashing and serialization', () => {
+    const { Transaction, Script, Block } = BitcoreLib as any;
+
+    it('should hash each tx once across the mint, spend and tx ops', async () => {
+      const hashes = sandbox.spy(Transaction.prototype, '_getHash');
+      for (const raw of Object.values(raws)) {
+        hashes.resetHistory();
+        await build(parseTx(raw));
+        expect(hashes.callCount).to.eq(1);
+      }
+    });
+
+    it('should keep a hash that is already set on the tx', async () => {
+      // a sentinel that differs from the computed hash shows the cached value is used rather than recomputed
+      const sentinel = 'f'.repeat(64);
+      const tx = parseTx(raws.legacy);
+      tx._hash = sentinel;
+      const { mint, spend, tx: txOps } = await build(tx);
+      expect(mint.every(op => op.updateOne.filter.mintTxid === sentinel)).to.eq(true);
+      expect(spend.every(op => op.updateOne.update.$set.spentTxid === sentinel)).to.eq(true);
+      expect(txOps[0].updateOne.filter.txid).to.eq(sentinel);
+    });
+
+    it('should not hash a tx that already has its hash', async () => {
+      const tx = parseTx(raws.legacy);
+      expect(tx.hash).to.eq(expected.legacy.txid);
+      const hashes = sandbox.spy(Transaction.prototype, '_getHash');
+      const { mint, spend, tx: txOps } = await build(tx);
+      expect(hashes.callCount).to.eq(0);
+      expect(mint[0].updateOne.filter.mintTxid).to.eq(expected.legacy.txid);
+      expect(spend[0].updateOne.update.$set.spentTxid).to.eq(expected.legacy.txid);
+      expect(txOps[0].updateOne.filter.txid).to.eq(expected.legacy.txid);
+    });
+
+    it('should read spent outpoints without building each input object or parsing its script', () => {
+      const tx = parseTx(raws.legacy);
+      tx._hash = expected.legacy.txid;
+      const toObject = sandbox.spy(Transaction.Input.prototype, 'toObject');
+      const fromBuffer = sandbox.spy(Script, 'fromBuffer');
+      const spent = collect();
+      TransactionStorage.streamSpendOps({ txs: [tx], height: HEIGHT, chain: 'BTC', network: 'mainnet', spentStream: spent.stream });
+      expect(spent.ops().length).to.eq(2);
+      expect(toObject.callCount).to.eq(0);
+      expect(fromBuffer.callCount).to.eq(0);
+    });
+
+    it('should not serialize a tx to get its size', async () => {
+      const tx = parseTx(raws.segwit);
+      tx._hash = expected.segwit.txid;
+      stubReads(tx);
+      const toBuffer = sandbox.spy(Transaction.prototype, 'toBuffer');
+      const txOps = collect();
+      await TransactionStorage.streamTxOps({ txs: [tx], height: HEIGHT, initialSyncComplete: false, chain: 'BTC', network: 'mainnet', txStream: txOps.stream });
+      expect(txOps.ops()[0].updateOne.update.$set.size).to.eq(raws.segwit.length);
+      expect(toBuffer.callCount).to.eq(0);
+    });
+
+    it('should store the output script bytes as parsed rather than a re-serialized copy', async () => {
+      const tx = parseTx(raws.legacy);
+      const { mint } = await build(tx);
+      mint.forEach((op, index) => {
+        expect(op.updateOne.update.$set.script).to.equal(tx.outputs[index]._scriptBuffer);
+      });
+    });
+
+    it('should not serialize a block to get its size', async () => {
+      const header = Buffer.alloc(80);
+      const txs = Object.values(raws);
+      const raw = Buffer.concat([header, varint(txs.length), ...txs]);
+      const block = new Block(raw);
+      stubCollection(BitcoinBlockStorage, { findOne: sandbox.stub().resolves(null) });
+      const toBuffer = sandbox.spy(Block.prototype, 'toBuffer');
+      const op = await BitcoinBlockStorage.getBlockOp({ block, chain: 'BTC', network: 'mainnet' });
+      expect(op.updateOne.update.$set.size).to.eq(raw.length);
+      expect(toBuffer.callCount).to.eq(0);
+    });
+  });
 });
