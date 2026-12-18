@@ -617,6 +617,18 @@ export const Utils = {
     return new Promise(resolve => setTimeout(resolve, ms));
   },
 
+  /**
+   * A MongoDB connection string that is safe to log: the user name and password are replaced by
+   * '***', and the query string is left out because its options can hold credentials too
+   * (e.g. tlsCertificateKeyFilePassword, authMechanismProperties).
+   */
+  redactMongoUri(uri: unknown): string {
+    return String(uri ?? '')
+      // up to the last '@', so a password with an unencoded '@' is still covered
+      .replace(/^([a-z][a-z0-9+.-]*:\/\/).*@/i, '$1***@')
+      .split('?')[0];
+  },
+
   convertXPubKeyForNetwork(xPubKey: string, chain: string, network: string) {
     // Convert named network for non-UTXO chains to generic name (e.g. sepolia -> testnet)
     network = !Bitcore_[chain] ? Utils.getGenericName(network) : network;

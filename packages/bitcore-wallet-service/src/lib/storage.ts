@@ -245,7 +245,7 @@ export class Storage {
       this.db = client.db(config.dbname);
       this.client = client;
 
-      logger.info(`Connection established to db: ${config.uri}`);
+      logger.info(`Connection established to db: ${Utils.redactMongoUri(config.uri)}`);
 
       Storage.createIndexes(this.db);
       return cb();

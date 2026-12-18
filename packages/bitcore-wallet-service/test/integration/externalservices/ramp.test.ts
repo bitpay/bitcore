@@ -903,4 +903,47 @@ describe('Ramp integration', () => {
       get.args[0][0].should.match(/\/host-api\/v3\/offramp\/sale\/id1\?secret=tok%26a%3D1$/);
     });
   });
+
+  describe('credential redaction in logs', () => {
+    const failingRequest = (statusCode: number) => ({
+      get: (_url, _opts, cb) => cb(null, { statusCode, body: {} }),
+      post: (_url, _opts, cb) => cb(null, { statusCode, body: {} }),
+    });
+
+    it('should not log the host API key when a quote request fails', async () => {
+      server.externalServices.ramp.request = failingRequest(400);
+      req = { headers: {}, body: { env: 'sandbox', cryptoAssetSymbol: 'BTC_BTC', fiatValue: 50, fiatCurrency: 'USD' } };
+      await server.externalServices.ramp.rampGetQuote(req);
+      await server.externalServices.ramp.rampGetSellQuote(req);
+      loggerWarn.callCount.should.equal(2);
+      loggerWarn.args[0][0].should.equal('Ramp request failed with status code 400: api1/host-api/v3/onramp/quote/all?hostApiKey=***');
+      loggerWarn.args[1][0].should.equal('Ramp request failed with status code 400: api1/host-api/v3/offramp/quote/all?hostApiKey=***');
+    });
+
+    it('should not log the host API key when an assets request fails', async () => {
+      server.externalServices.ramp.request = failingRequest(400);
+      req = { headers: {}, body: { env: 'sandbox', currencyCode: 'USD' } };
+      await server.externalServices.ramp.rampGetAssets(req);
+      loggerWarn.callCount.should.equal(1);
+      loggerWarn.args[0][0].should.contain('hostApiKey=***');
+      loggerWarn.args[0][0].should.not.contain('apiKey1');
+    });
+
+    it('should not log the host API key when the request error quotes the URL', async () => {
+      server.externalServices.ramp.request = {
+        post: (url, _opts, cb) => cb(new Error(`Invalid URI "${url}"`), null),
+      };
+      req = { headers: {}, body: { env: 'sandbox', cryptoAssetSymbol: 'BTC_BTC', fiatValue: 50, fiatCurrency: 'USD' } };
+      try {
+        await server.externalServices.ramp.rampGetQuote(req);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Failed to get Ramp quote');
+      }
+      loggerError.callCount.should.equal(1);
+      loggerError.args[0][0].should.contain('(api1/host-api/v3/onramp/quote/all?hostApiKey=***)');
+      loggerError.args[0][0].should.contain('Invalid URI "api1/host-api/v3/onramp/quote/all?hostApiKey=***"');
+      loggerError.args[0][0].should.not.contain('apiKey1');
+    });
+  });
 });

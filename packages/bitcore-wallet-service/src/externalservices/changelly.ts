@@ -5,6 +5,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import { Errors } from '../lib/errors/errordefinitions';
 import logger from '../lib/logger';
 import { checkRequired } from '../lib/server';
+import { redactUrl } from './utils/redact';
 
 export class ChangellyService {
   request: any = request;
@@ -96,12 +97,12 @@ export class ChangellyService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Changelly request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Changelly request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to fetch Changelly currencies'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Changelly did not return currencies'));
@@ -155,12 +156,12 @@ export class ChangellyService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Changelly request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Changelly request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to fetch Changelly pairs params'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Changelly did not return pairs params'));
@@ -215,12 +216,12 @@ export class ChangellyService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Changelly request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Changelly request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to fetch Changelly fix rate for amount'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Changelly did not return fix rate for amount'));
@@ -286,12 +287,12 @@ export class ChangellyService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Changelly request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Changelly request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to create Changelly fix transaction'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Changelly did not return fix transaction'));
@@ -344,12 +345,12 @@ export class ChangellyService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Changelly request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Changelly request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Changelly transactions'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Changelly did not return transactions'));
@@ -400,12 +401,12 @@ export class ChangellyService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Changelly request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Changelly request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Changelly status'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Changelly request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Changelly did not return status'));
