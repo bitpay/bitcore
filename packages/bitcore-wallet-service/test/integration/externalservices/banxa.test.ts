@@ -376,6 +376,41 @@ describe('Banxa integration', () => {
       signatureSpy.args[0][4].should.equal(sentBody);
     });
 
+    it('should return only the order id and checkout_url', async () => {
+      server.externalServices.banxa.request = {
+        post: (_url, _opts, cb) => cb(null, {
+          statusCode: 200,
+          body: {
+            data: {
+              order: {
+                id: 'order_id1',
+                account_id: 'account_id1',
+                account_reference: 'account_reference1',
+                country: 'US',
+                wallet_address: 'wallet_address1',
+                checkout_url: 'checkout_url1'
+              }
+            }
+          }
+        }),
+      };
+
+      const data = await server.externalServices.banxa.banxaCreateOrder(req);
+
+      data.should.deep.equal({ data: { order: { id: 'order_id1', checkout_url: 'checkout_url1' } } });
+    });
+
+    it('should return the error body as is when Banxa does not return an order', async () => {
+      const errorBody = { errors: { status: 422, code: 1000, title: 'title1' } };
+      server.externalServices.banxa.request = {
+        post: (_url, _opts, cb) => cb(null, { statusCode: 422, body: errorBody }),
+      };
+
+      const data = await server.externalServices.banxa.banxaCreateOrder(req);
+
+      data.should.deep.equal(errorBody);
+    });
+
     it('should not send payment_method_id when payment_method is other', async () => {
       const banxa = server.externalServices.banxa;
       let sentBody;

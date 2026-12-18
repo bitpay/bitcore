@@ -276,7 +276,11 @@ export class BanxaService {
             if (!data.body) {
               return reject(new ClientError('Banxa did not return order'));
             }
-            return resolve(data.body);
+            const order = data.body.data?.order;
+            if (!order) {
+              return resolve(data.body);
+            }
+            return resolve({ data: { order: { id: order.id, checkout_url: order.checkout_url } } });
           }
         }
       );
