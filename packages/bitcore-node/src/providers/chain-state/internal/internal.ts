@@ -4,7 +4,7 @@ import { Validation } from '@bitpay-labs/crypto-wallet-core';
 import { LRUCache } from 'lru-cache';
 import { LoggifyClass } from '../../../decorators/Loggify';
 import logger from '../../../logger';
-import { BitcoinBlockStorage, type IBtcBlock } from '../../../models/block';
+import { BitcoinBlockStorage, type IBtcBlock, calcFeeData } from '../../../models/block';
 import { CacheStorage } from '../../../models/cache';
 import { CoinStorage, type ICoin } from '../../../models/coin';
 import { StateStorage } from '../../../models/state';
@@ -649,6 +649,7 @@ export class InternalStateProvider implements IChainStateService {
         };
     const locatorBlocks = await BitcoinBlockStorage.collection
       .find(query).sort({ height: -1 }).limit(30)
+      .project({ hash: 1 })
       .addCursorFlag('noCursorTimeout', true)
       .toArray();
     if (locatorBlocks.length < 2) {
@@ -709,36 +710,13 @@ export class InternalStateProvider implements IChainStateService {
     blockId: string;
   }) {
     const { chain, network, blockId } = params;
-    const transactions = blockId.length >= 64 
-      ? await TransactionStorage.collection.find({ chain, network, blockHash: blockId }).toArray()
-      : await TransactionStorage.collection.find({ chain, network, blockHeight: parseInt(blockId, 10) }).toArray();
-    if (transactions.length <= 1)
-      return { feeTotal: 0, mean: 0, median: 0, mode: 0 };
-
-    let feeRateSum = 0;
-    let feeTotal = 0;
-    const feeRates: number[] = [];
-    const freq = {};
-    let mode = 0, maxCount = 0;
-    for (const tx of transactions) {
-      if (tx.coinbase) continue; // skip coinbase transaction
-      const rate = tx.fee && tx.size ? tx.fee / tx.size : 0; // does not add fee rate 0 or divide by zero
-      feeRates.push(rate);
-      feeRateSum += rate;
-      feeTotal += tx.fee || 0;
-      
-      freq[rate] = (freq[rate] || 0) + 1;
-      if (freq[rate] > maxCount) {
-        mode = rate;
-        maxCount = freq[rate];
-      }
-    }
-    const mean = feeRateSum / feeRates.length;
-    feeRates.sort((a, b) => a - b);
-    const median = feeRates.length % 2 === 1
-      ? feeRates[Math.floor(feeRates.length / 2)]
-      : (feeRates[feeRates.length / 2 - 1] + feeRates[feeRates.length / 2]) / 2;
-
-    return { feeTotal, mean, median, mode };
+    const query = blockId.length >= 64
+      ? { chain, network, blockHash: blockId }
+      : { chain, network, blockHeight: parseInt(blockId, 10) };
+    const transactions = await TransactionStorage.collection
+      .find(query)
+      .project({ coinbase: 1, fee: 1, size: 1 })
+      .toArray();
+    return calcFeeData(transactions);
   }
 }

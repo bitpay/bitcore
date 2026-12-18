@@ -16,6 +16,7 @@ import { BaseTransaction, ITransaction } from './baseTransaction';
 import { CoinStorage, ICoin } from './coin';
 import { EventStorage } from './events';
 import { IWalletAddress, WalletAddressStorage } from './walletAddress';
+import type { TxFeeRow } from './block';
 
 export { ITransaction };
 
@@ -213,7 +214,7 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
     chain: string;
     network: string;
     initialSyncComplete: boolean;
-  }) {
+  }): Promise<Array<TxFeeRow>> {
     const { initialSyncComplete, height, chain, network } = params;
     const mintStream = new Readable({
       objectMode: true,
@@ -247,7 +248,7 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
         .on('finish', r)
     );
 
-    this.streamTxOps({ ...params, txs: params.txs as TaggedBitcoinTx[], txStream });
+    const txFees = this.streamTxOps({ ...params, txs: params.txs as TaggedBitcoinTx[], txStream });
     await new Promise(r =>
       txStream
         .pipe(new MempoolSafeTransform(height))
@@ -255,6 +256,7 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
         .pipe(new MempoolTxEventTransform(height))
         .on('finish', r)
     );
+    return txFees;
   }
 
   async streamTxOps(params: {
@@ -270,7 +272,8 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
     network: string;
     mempoolTime?: Date;
     txStream: Readable;
-  }) {
+  }): Promise<Array<TxFeeRow>> {
+    const txFees = new Array<TxFeeRow>();
     const {
       blockHash,
       blockTime,
@@ -286,6 +289,9 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
       const parentTxs = await TransactionStorage.collection
         .find({ blockHeight: height, chain: parentChain, network })
         .toArray();
+      for (const parentTx of parentTxs) {
+        txFees.push({ coinbase: parentTx.coinbase, fee: parentTx.fee, size: parentTx.size });
+      }
       params.txStream.push(
         parentTxs.map(parentTx => {
           return {
@@ -316,6 +322,7 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
           };
         })
       );
+      params.txStream.push(null);
     } else {
       let spentQuery;
       if (height > 0) {
@@ -346,6 +353,8 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
       let txBatch = new Array<TxOp>();
       for (const tx of params.txs) {
         const txid = tx._hash!;
+        const size = tx.toBuffer().length;
+        const coinbase = tx.isCoinbase();
         const spent = groupedSpends[txid] || {};
         const mintedWallets = tx.wallets || [];
         const spentWallets = spent.wallets || [];
@@ -371,9 +380,9 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
                 blockHash,
                 blockTime,
                 blockTimeNormalized,
-                coinbase: tx.isCoinbase(),
+                coinbase,
                 fee,
-                size: tx.toBuffer().length,
+                size,
                 locktime: tx.nLockTime,
                 inputCount: tx.inputs.length,
                 outputCount: tx.outputs.length,
@@ -387,6 +396,8 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
           }
         });
 
+        txFees.push({ coinbase, fee, size });
+
         if (txBatch.length > MAX_BATCH_SIZE) {
           params.txStream.push(txBatch);
           txBatch = new Array<TxOp>();
@@ -397,6 +408,7 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
       }
       params.txStream.push(null);
     }
+    return txFees;
   }
 
   async tagMintBatch(params: {
