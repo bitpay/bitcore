@@ -37,4 +37,20 @@ describe('ApiService: services.api read preference settings', function() {
       expect(storageService.start.callCount).to.equal(1);
     });
   }
+
+  const invalid: Array<[string, object, RegExp]> = [
+    ['an unknown mode', { readPreference: 'secondaryOnly' }, /Invalid read preference mode secondaryOnly/],
+    ['maxStalenessSeconds below 90', { readPreference: 'secondaryPreferred', maxStalenessSeconds: 89 }, /maxStalenessSeconds/],
+    ['a fractional maxStalenessSeconds', { readPreference: 'secondaryPreferred', maxStalenessSeconds: 90.5 }, /maxStalenessSeconds/],
+    ['a string maxStalenessSeconds', { readPreference: 'secondaryPreferred', maxStalenessSeconds: '90' }, /maxStalenessSeconds/],
+    ['maxStalenessSeconds with primary', { readPreference: 'primary', maxStalenessSeconds: 90 }, /Primary read preference cannot be combined with maxStalenessSeconds/],
+    ['maxStalenessSeconds without a mode', { maxStalenessSeconds: 90 }, /requires services\.api\.readPreference/]
+  ];
+  for (const [name, api, error] of invalid) {
+    it(`refuses to start with ${name}, before connecting to storage`, async function() {
+      const { service, storageService } = serviceWith(api);
+      expect((await startError(service)).message).to.match(error);
+      expect(storageService.start.callCount).to.equal(0);
+    });
+  }
 });
