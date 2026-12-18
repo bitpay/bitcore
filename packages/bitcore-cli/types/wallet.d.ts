@@ -76,7 +76,7 @@ export interface IWallet {
   getTokenFromChain(args: { address: string }): Promise<ITokenObj>;
   getNativeCurrency(fallback?: boolean): Promise<ITokenObj | null>;
   getWalletPassword(): Promise<string>;
-  signTxp(args: { txp: Txp }): Promise<Array<string>>;
+  signTxp(args: { txp: Txp }): Promise<{ txp: Txp; signatures: string[] }>;
   signAndBroadcastTxp(args: { txp: Txp }): Promise<Txp>;
   signMessage(args: {
     message: string;
