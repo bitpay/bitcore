@@ -8,6 +8,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { checkRequired } from '../lib/server';
 import { Storage } from '../lib/storage';
+import { queryParam } from './utils/urlsafety';
 
 export class OneInchService {
   request: any = request;
@@ -62,12 +63,12 @@ export class OneInchService {
       };
 
       const qs: string[] = [];
-      qs.push('fromTokenAddress=' + req.body.fromTokenAddress);
-      qs.push('toTokenAddress=' + req.body.toTokenAddress);
-      qs.push('amount=' + req.body.amount);
-      qs.push('fromAddress=' + req.body.fromAddress);
-      qs.push('slippage=' + req.body.slippage);
-      qs.push('destReceiver=' + req.body.destReceiver);
+      qs.push(queryParam('fromTokenAddress', req.body.fromTokenAddress));
+      qs.push(queryParam('toTokenAddress', req.body.toTokenAddress));
+      qs.push(queryParam('amount', req.body.amount));
+      qs.push(queryParam('fromAddress', req.body.fromAddress));
+      qs.push(queryParam('slippage', req.body.slippage));
+      qs.push(queryParam('destReceiver', req.body.destReceiver));
 
       if (credentials.referrerFee) qs.push('fee=' + credentials.referrerFee);
       if (credentials.referrerAddress) qs.push('referrerAddress=' + credentials.referrerAddress);

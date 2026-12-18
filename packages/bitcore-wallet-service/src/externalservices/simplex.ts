@@ -7,6 +7,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { queryParam } from './utils/urlsafety';
 
 export class SimplexService {
   request: any = request;
@@ -154,10 +155,10 @@ export class SimplexService {
       }
 
       const qs: string[] = [];
-      qs.push('base_currency=' + req.body.base_currency);
-      qs.push('base_amount=' + req.body.base_amount);
-      qs.push('quote_currency=' + req.body.quote_currency);
-      qs.push('pp_payment_method=' + req.body.pp_payment_method);
+      qs.push(queryParam('base_currency', req.body.base_currency));
+      qs.push(queryParam('base_amount', req.body.base_amount));
+      qs.push(queryParam('quote_currency', req.body.quote_currency));
+      qs.push(queryParam('pp_payment_method', req.body.pp_payment_method));
 
       const URL: string = API + `/v3/quote?${qs.join('&')}`;
 

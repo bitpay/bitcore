@@ -3,6 +3,7 @@ import config from '../config';
 import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { checkRequired } from '../lib/server';
+import { queryParam } from './utils/urlsafety';
 
 export class ThorswapService {
   request: any = request;
@@ -91,7 +92,7 @@ export class ThorswapService {
       };
 
       const qs: string[] = [];
-      qs.push('categories=' + (req?.body?.categories ?? 'all'));
+      qs.push(queryParam('categories', req?.body?.categories ?? 'all'));
 
       const uriPath: string = '/tokenlist/utils/currencies' + (req?.body?.includeDetails ? '/details' : '');
       const URL: string = API + `${uriPath}?${qs.join('&')}`;
@@ -139,20 +140,20 @@ export class ThorswapService {
       if (!checkRequired(req.body, ['sellAsset', 'buyAsset', 'sellAmount'])) {
         return reject(new ClientError("Thorswap's request missing arguments"));
       }
-      qs.push('sellAsset=' + req.body.sellAsset);
-      qs.push('buyAsset=' + req.body.buyAsset);
-      qs.push('sellAmount=' + req.body.sellAmount);
-      if (req.body.senderAddress) qs.push('senderAddress=' + req.body.senderAddress);
-      if (req.body.recipientAddress) qs.push('recipientAddress=' + req.body.recipientAddress);
-      if (req.body.slippage) qs.push('slippage=' + req.body.slippage);
-      if (req.body.limit) qs.push('limit=' + req.body.limit);
-      if (req.body.providers) qs.push('providers=' + req.body.providers);
-      if (req.body.subProviders) qs.push('subProviders=' + req.body.subProviders);
-      if (req.body.preferredProvider) qs.push('preferredProvider=' + req.body.preferredProvider);
-      if (req.body.affiliateAddress) qs.push('affiliateAddress=' + req.body.affiliateAddress);
-      if (req.body.affiliateBasisPoints) qs.push('affiliateBasisPoints=' + req.body.affiliateBasisPoints);
-      if (req.body.isAffiliateFeeFlat) qs.push('isAffiliateFeeFlat=' + req.body.isAffiliateFeeFlat);
-      if (req.body.allowSmartContractRecipient) qs.push('allowSmartContractRecipient=' + req.body.allowSmartContractRecipient);
+      qs.push(queryParam('sellAsset', req.body.sellAsset));
+      qs.push(queryParam('buyAsset', req.body.buyAsset));
+      qs.push(queryParam('sellAmount', req.body.sellAmount));
+      if (req.body.senderAddress) qs.push(queryParam('senderAddress', req.body.senderAddress));
+      if (req.body.recipientAddress) qs.push(queryParam('recipientAddress', req.body.recipientAddress));
+      if (req.body.slippage) qs.push(queryParam('slippage', req.body.slippage));
+      if (req.body.limit) qs.push(queryParam('limit', req.body.limit));
+      if (req.body.providers) qs.push(queryParam('providers', req.body.providers));
+      if (req.body.subProviders) qs.push(queryParam('subProviders', req.body.subProviders));
+      if (req.body.preferredProvider) qs.push(queryParam('preferredProvider', req.body.preferredProvider));
+      if (req.body.affiliateAddress) qs.push(queryParam('affiliateAddress', req.body.affiliateAddress));
+      if (req.body.affiliateBasisPoints) qs.push(queryParam('affiliateBasisPoints', req.body.affiliateBasisPoints));
+      if (req.body.isAffiliateFeeFlat) qs.push(queryParam('isAffiliateFeeFlat', req.body.isAffiliateFeeFlat));
+      if (req.body.allowSmartContractRecipient) qs.push(queryParam('allowSmartContractRecipient', req.body.allowSmartContractRecipient));
 
       const URL: string = API + `/aggregator/tokens/quote?${qs.join('&')}`;
 

@@ -1177,4 +1177,67 @@ describe('Moonpay integration', () => {
       }
     });
   });
+
+  describe('URL injection', () => {
+    const badIds = ['', '.', '..', '../../x', 'a/b', '?a=1', 'a?b', 'a#b', 'a%2Fb', 'a'.repeat(129), 123, ['abc'], { a: 1 }, null];
+
+    for (const method of ['moonpayGetQuote', 'moonpayGetSellQuote', 'moonpayGetCurrencyLimits']) {
+      for (const bad of badIds) {
+        it(`${method} should reject currencyAbbreviation ${JSON.stringify(bad)} without calling Moonpay`, async () => {
+          const get = sandbox.spy(fakeRequest, 'get');
+          server.externalServices.moonpay.request = fakeRequest;
+          req = { headers: {}, body: { env: 'sandbox', currencyAbbreviation: bad, baseCurrencyAmount: 100, baseCurrencyCode: 'usd', quoteCurrencyCode: 'usd' } };
+          try {
+            await server.externalServices.moonpay[method](req);
+            should.fail('should have thrown');
+          } catch (err) {
+            err.message.should.equal('Moonpay\'s \'currencyAbbreviation\' property is invalid');
+          }
+          get.called.should.equal(false);
+        });
+      }
+    }
+
+    const txMethods = [['moonpayGetTransactionDetails', 'get'], ['moonpayGetSellTransactionDetails', 'get'], ['moonpayCancelSellTransaction', 'delete']];
+    for (const [method, verb] of txMethods) {
+      // externalId is free-form, so only values that could reroute the path are rejected
+      const badExternalIds = ['', '.', '..', '../../x', 'a/b', 'a\\b', 'a%2Fb', 'a\nb', 'a'.repeat(257), 123, ['abc'], { a: 1 }, null];
+      for (const field of ['transactionId', 'externalId']) {
+        for (const bad of field === 'externalId' ? badExternalIds : badIds) {
+          it(`${method} should reject ${field} ${JSON.stringify(bad)} without calling Moonpay`, async () => {
+            const spy = sandbox.spy(fakeRequest, verb);
+            server.externalServices.moonpay.request = fakeRequest;
+            req = { headers: {}, body: { env: 'sandbox', [field]: bad } };
+            try {
+              await server.externalServices.moonpay[method](req);
+              should.fail('should have thrown');
+            } catch (err) {
+              // a falsy transactionId falls through to externalId, which is then missing
+              err.message.should.match(/^Moonpay's '(transactionId|externalId)' property is invalid$/);
+            }
+            spy.called.should.equal(false);
+          });
+        }
+      }
+    }
+
+    for (const [method, verb] of txMethods) {
+      it(`${method} should accept and encode a free-form externalId`, async () => {
+        const spy = sandbox.spy(fakeRequest, verb);
+        server.externalServices.moonpay.request = fakeRequest;
+        req = { headers: {}, body: { env: 'sandbox', externalId: 'order.1 a+b@x:y?z#w&v=u' } };
+        await server.externalServices.moonpay[method](req);
+        spy.args[0][0].should.contain('/ext/order.1%20a%2Bb%40x%3Ay%3Fz%23w%26v%3Du');
+      });
+    }
+
+    it('should encode quote query values', async () => {
+      const get = sandbox.spy(fakeRequest, 'get');
+      server.externalServices.moonpay.request = fakeRequest;
+      req = { headers: {}, body: { env: 'sandbox', currencyAbbreviation: 'usdc_polygon', baseCurrencyAmount: '100&a=1', baseCurrencyCode: 'usd' } };
+      await server.externalServices.moonpay.moonpayGetQuote(req);
+      get.args[0][0].should.contain('/v3/currencies/usdc_polygon/buy_quote/?');
+      get.args[0][0].should.contain('baseCurrencyAmount=100%26a%3D1');
+    });
+  });
 });

@@ -7,6 +7,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { isSafeId, isSafePathSegment, queryParam } from './utils/urlsafety';
 
 export class MoonpayService {
   request: any = request;
@@ -88,18 +89,22 @@ export class MoonpayService {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
 
+      if (!isSafeId(req.body.currencyAbbreviation, 64)) {
+        return reject(new ClientError("Moonpay's 'currencyAbbreviation' property is invalid"));
+      }
+
       const headers = {
         'Content-Type': 'application/json'
       };
 
       const qs: string[] = [];
       qs.push('apiKey=' + API_KEY);
-      qs.push('baseCurrencyAmount=' + req.body.baseCurrencyAmount);
-      qs.push('baseCurrencyCode=' + req.body.baseCurrencyCode);
+      qs.push(queryParam('baseCurrencyAmount', req.body.baseCurrencyAmount));
+      qs.push(queryParam('baseCurrencyCode', req.body.baseCurrencyCode));
 
-      if (req.body.extraFeePercentage) qs.push('extraFeePercentage=' + req.body.extraFeePercentage);
-      if (req.body.paymentMethod) qs.push('paymentMethod=' + req.body.paymentMethod);
-      if (req.body.areFeesIncluded) qs.push('areFeesIncluded=' + req.body.areFeesIncluded);
+      if (req.body.extraFeePercentage) qs.push(queryParam('extraFeePercentage', req.body.extraFeePercentage));
+      if (req.body.paymentMethod) qs.push(queryParam('paymentMethod', req.body.paymentMethod));
+      if (req.body.areFeesIncluded) qs.push(queryParam('areFeesIncluded', req.body.areFeesIncluded));
 
       const URL: string = API + `/v3/currencies/${req.body.currencyAbbreviation}/buy_quote/?${qs.join('&')}`;
 
@@ -138,17 +143,21 @@ export class MoonpayService {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
 
+      if (!isSafeId(req.body.currencyAbbreviation, 64)) {
+        return reject(new ClientError("Moonpay's 'currencyAbbreviation' property is invalid"));
+      }
+
       const headers = {
         'Content-Type': 'application/json'
       };
 
       const qs: string[] = [];
       qs.push('apiKey=' + API_KEY);
-      qs.push('quoteCurrencyCode=' + req.body.quoteCurrencyCode);
-      qs.push('baseCurrencyAmount=' + req.body.baseCurrencyAmount);
+      qs.push(queryParam('quoteCurrencyCode', req.body.quoteCurrencyCode));
+      qs.push(queryParam('baseCurrencyAmount', req.body.baseCurrencyAmount));
 
-      if (req.body.extraFeePercentage) qs.push('extraFeePercentage=' + req.body.extraFeePercentage);
-      if (req.body.payoutMethod) qs.push('payoutMethod=' + req.body.payoutMethod);
+      if (req.body.extraFeePercentage) qs.push(queryParam('extraFeePercentage', req.body.extraFeePercentage));
+      if (req.body.payoutMethod) qs.push(queryParam('payoutMethod', req.body.payoutMethod));
 
       const URL: string = API + `/v3/currencies/${req.body.currencyAbbreviation}/sell_quote?${qs.join('&')}`;
 
@@ -185,6 +194,10 @@ export class MoonpayService {
 
       if (!checkRequired(req.body, ['currencyAbbreviation', 'baseCurrencyCode'])) {
         return reject(new ClientError("Moonpay's request missing arguments"));
+      }
+
+      if (!isSafeId(req.body.currencyAbbreviation, 64)) {
+        return reject(new ClientError("Moonpay's 'currencyAbbreviation' property is invalid"));
       }
 
       const headers = {
@@ -379,6 +392,11 @@ export class MoonpayService {
       if (!checkRequired(req.body, ['transactionId']) && !checkRequired(req.body, ['externalId'])) {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
+      // transactionId is a Moonpay UUID; externalId is free-form (chosen by the client), so it is
+      // only checked for values that could reroute the path, and encoded below
+      if (req.body.transactionId ? !isSafeId(req.body.transactionId) : !isSafePathSegment(req.body.externalId)) {
+        return reject(new ClientError(`Moonpay's '${req.body.transactionId ? 'transactionId' : 'externalId'}' property is invalid`));
+      }
 
       const headers = {
         'Content-Type': 'application/json'
@@ -390,7 +408,7 @@ export class MoonpayService {
       if (req.body.transactionId) {
         URL = API + `/v1/transactions/${req.body.transactionId}?${qs.join('&')}`;
       } else if (req.body.externalId) {
-        URL = API + `/v1/transactions/ext/${req.body.externalId}?${qs.join('&')}`;
+        URL = API + `/v1/transactions/ext/${encodeURIComponent(req.body.externalId)}?${qs.join('&')}`;
       }
 
       this.request.get(
@@ -427,6 +445,11 @@ export class MoonpayService {
       if (!checkRequired(req.body, ['transactionId']) && !checkRequired(req.body, ['externalId'])) {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
+      // transactionId is a Moonpay UUID; externalId is free-form (chosen by the client), so it is
+      // only checked for values that could reroute the path, and encoded below
+      if (req.body.transactionId ? !isSafeId(req.body.transactionId) : !isSafePathSegment(req.body.externalId)) {
+        return reject(new ClientError(`Moonpay's '${req.body.transactionId ? 'transactionId' : 'externalId'}' property is invalid`));
+      }
 
       const headers = {
         'Content-Type': 'application/json'
@@ -438,7 +461,7 @@ export class MoonpayService {
       if (req.body.transactionId) {
         URL = API + `/v3/sell_transactions/${req.body.transactionId}?${qs.join('&')}`;
       } else if (req.body.externalId) {
-        URL = API + `/v3/sell_transactions/ext/${req.body.externalId}?${qs.join('&')}`;
+        URL = API + `/v3/sell_transactions/ext/${encodeURIComponent(req.body.externalId)}?${qs.join('&')}`;
       }
 
       this.request.get(
@@ -475,6 +498,11 @@ export class MoonpayService {
       if (!checkRequired(req.body, ['transactionId']) && !checkRequired(req.body, ['externalId'])) {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
+      // transactionId is a Moonpay UUID; externalId is free-form (chosen by the client), so it is
+      // only checked for values that could reroute the path, and encoded below
+      if (req.body.transactionId ? !isSafeId(req.body.transactionId) : !isSafePathSegment(req.body.externalId)) {
+        return reject(new ClientError(`Moonpay's '${req.body.transactionId ? 'transactionId' : 'externalId'}' property is invalid`));
+      }
 
       const headers = {
         Authorization: 'Api-Key ' + SECRET_KEY,
@@ -485,7 +513,7 @@ export class MoonpayService {
       if (req.body.transactionId) {
         URL = API + `/v3/sell_transactions/${req.body.transactionId}`;
       } else if (req.body.externalId) {
-        URL = API + `/v3/sell_transactions/ext/${req.body.externalId}`;
+        URL = API + `/v3/sell_transactions/ext/${encodeURIComponent(req.body.externalId)}`;
       }
 
       this.request.delete(
