@@ -110,6 +110,14 @@ export interface ConfigType {
   services: {
     api: {
       disabled?: boolean;
+      /**
+       * Read preference for the heavy read-only lookups behind the address coins/txs/balance and tx coins
+       * routes, e.g. 'secondaryPreferred'. Unset: the connection's default. Wallet routes, the tip and sync
+       * are unaffected.
+       */
+      readPreference?: string;
+      /** Skip secondaries further behind than this many seconds (at least 90). Requires a non-primary readPreference. */
+      maxStalenessSeconds?: number;
       rateLimiter?: {
         disabled?: boolean;
         whitelist: string[];

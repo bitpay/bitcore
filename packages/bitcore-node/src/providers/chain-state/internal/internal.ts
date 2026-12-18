@@ -12,6 +12,7 @@ import { type ITransaction, TransactionStorage } from '../../../models/transacti
 import { type IWallet, WalletStorage } from '../../../models/wallet';
 import { type IWalletAddress, WalletAddressStorage } from '../../../models/walletAddress';
 import { RPC } from '../../../rpc';
+import { apiReadOptions } from '../../../services/apiReadPreference';
 import { Config } from '../../../services/config';
 import { Event } from '../../../services/event';
 import { Storage } from '../../../services/storage';
@@ -86,7 +87,7 @@ export class InternalStateProvider implements IChainStateService {
     const { args } = params;
     const { limit, since } = args;
     const query = this.getAddressQuery(params);
-    return Storage.apiStreamingFind(CoinStorage, query, { limit, since, paging: '_id' });
+    return Storage.apiStreamingFind(CoinStorage, query, { limit, since, paging: '_id', ...apiReadOptions() });
   }
 
   async getBalanceForAddress(params: GetBalanceForAddressParams): Promise<WalletBalanceType> {
@@ -98,7 +99,7 @@ export class InternalStateProvider implements IChainStateService {
       spentHeight: { $lt: SpentHeightIndicators.minimum },
       mintHeight: { $gt: SpentHeightIndicators.conflicting }
     };
-    const balance = await CoinStorage.getBalance({ query });
+    const balance = await CoinStorage.getBalance({ query }, apiReadOptions());
     return balance;
   }
 
@@ -532,7 +533,8 @@ export class InternalStateProvider implements IChainStateService {
   }
 
   async getCoinsForTx({ chain, network, txid }: { chain: string; network: string; txid: string }) {
-    const tx = await TransactionStorage.collection.findOne({ txid });
+    const readOptions = apiReadOptions();
+    const tx = await TransactionStorage.collection.findOne({ txid }, readOptions);
     if (!tx) {
       throw new Error(`No such transaction ${txid}`);
     }
@@ -545,7 +547,7 @@ export class InternalStateProvider implements IChainStateService {
         chain,
         network,
         spentTxid: txid
-      })
+      }, readOptions)
       .addCursorFlag('noCursorTimeout', true)
       .toArray();
 
@@ -554,7 +556,7 @@ export class InternalStateProvider implements IChainStateService {
         chain,
         network,
         mintTxid: txid
-      })
+      }, readOptions)
       .addCursorFlag('noCursorTimeout', true)
       .toArray();
 

@@ -139,6 +139,9 @@ export class StorageService {
     if (originalOptions.limit) {
       options.limit = Number(originalOptions.limit);
     }
+    if (originalOptions.readPreference) {
+      options.readPreference = originalOptions.readPreference;
+    }
     return { query, options };
   }
 
