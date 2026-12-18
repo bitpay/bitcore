@@ -1,5 +1,8 @@
 import { expect } from 'chai';
 import { EventEmitter } from 'events';
+import express from 'express';
+import http from 'http';
+import type { AddressInfo } from 'net';
 import sinon from 'sinon';
 import { PassThrough, Readable } from 'stream';
 import logger from '../../../src/logger';
@@ -323,5 +326,60 @@ describe('streamJsonArray', function() {
     expect(caught).to.be.instanceOf(Error);
     expect(caught.message).to.contain('destroyed');
     expect(writes.join('')).to.equal('');
+  });
+});
+
+describe('streamJsonArray over HTTP', function() {
+  let server: http.Server;
+  let port: number;
+  let handle: (req: express.Request, res: express.Response) => void;
+
+  before(function(done) {
+    const app = express();
+    app.get('/', (req, res) => handle(req, res));
+    server = app.listen(0, '127.0.0.1', () => {
+      port = (server.address() as AddressInfo).port;
+      done();
+    });
+  });
+
+  after(function(done) {
+    server.close(() => done());
+  });
+
+  /** A cursor-like source: rows are pushed by the test, and close() is how the route releases it. */
+  function cursorLike() {
+    const stream = new Readable({ objectMode: true, read() {} }) as Readable & { close: sinon.SinonStub };
+    stream.close = sinon.stub().resolves();
+    return stream;
+  }
+
+  function get() {
+    const client = http.get({ host: '127.0.0.1', port, path: '/' });
+    client.on('error', () => {});
+    return client;
+  }
+
+  /** Resolves with the result, or with 'unsettled' if streamJsonArray hasn't settled within `ms`. */
+  function settledWithin(promise: Promise<any>, ms: number) {
+    return Promise.race([promise, new Promise(resolve => setTimeout(() => resolve('unsettled'), ms))]);
+  }
+
+  it('closes the source and settles when the client disconnects while rows stream', async function() {
+    const stream = cursorLike();
+    const streaming = new Promise<{ result: Promise<any> }>(resolve => {
+      handle = (req, res) => {
+        const result = streamJsonArray(stream, req, res);
+        stream.push({ a: 1 });
+        resolve({ result }); // wrapped, so awaiting this doesn't wait for the result too
+      };
+    });
+    const client = get();
+    client.on('response', response => response.once('data', () => client.destroy()));
+
+    const result = await settledWithin((await streaming).result, 2000);
+
+    expect(result).to.deep.include({ success: false, reason: 'client-disconnect' });
+    expect(stream.close.callCount).to.equal(1);
   });
 });
