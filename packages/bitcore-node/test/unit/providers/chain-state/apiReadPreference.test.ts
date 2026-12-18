@@ -1,10 +1,12 @@
 import { expect } from 'chai';
+import { ReadPreference } from 'mongodb';
 import * as sinon from 'sinon';
 import { BitcoinBlockStorage } from '../../../../src/models/block';
 import { CoinStorage } from '../../../../src/models/coin';
 import { TransactionStorage } from '../../../../src/models/transaction';
 import { InternalStateProvider } from '../../../../src/providers/chain-state/internal/internal';
 import { Config } from '../../../../src/services/config';
+import { Storage } from '../../../../src/services/storage';
 import { unitAfterHelper, unitBeforeHelper } from '../../../helpers/unit';
 
 const chain = 'BTC';
@@ -196,5 +198,147 @@ describe('InternalStateProvider: read preference of API lookups (services.api.re
     await provider.getBalanceForAddress({ chain, network, address, args: {} } as any);
 
     expectReadPreference(collections.coins.aggregate.firstCall.args[1], 'nearest', undefined);
+  });
+});
+
+describe('InternalStateProvider: when configured secondary reads fall back or stay on the connection default', function() {
+  before(unitBeforeHelper);
+  after(unitAfterHelper);
+
+  const sandbox = sinon.createSandbox();
+  let provider: InternalStateProvider;
+
+  const hasReadPreference = (options: any) => Boolean(options && options.readPreference);
+
+  type Side = { tx: any; inputs: number; outputs: number };
+  const fullTx = (fields: object = {}) => ({ txid, blockHeight: 100, coinbase: false, inputCount: 2, outputCount: 2, ...fields });
+  const coinDocs = (count: number, fields: (i: number) => object) =>
+    Array.from({ length: count }, (_, i) => ({ chain, network, address, value: 1, script: Buffer.alloc(0), ...fields(i) }));
+
+  /** `secondary` answers the reads sent with a read preference, `primary` the reads sent without one. */
+  function pinTxAndCoins(sides: { secondary: Side; primary: Side }) {
+    const sideFor = (options: any) => (hasReadPreference(options) ? sides.secondary : sides.primary);
+    const tx = { findOne: sinon.stub().callsFake(async (_query: any, options: any) => sideFor(options).tx) };
+    const coins = {
+      find: sinon.stub().callsFake((query: any, options: any) => {
+        const side = sideFor(options);
+        return fakeCursor(
+          query.spentTxid
+            ? coinDocs(side.inputs, i => ({ mintTxid: 'b'.repeat(64), mintIndex: i, spentTxid: txid }))
+            : coinDocs(side.outputs, i => ({ mintTxid: txid, mintIndex: i, spentTxid: '' }))
+        );
+      })
+    };
+    sandbox.stub(TransactionStorage, 'collection').get(() => tx);
+    sandbox.stub(CoinStorage, 'collection').get(() => coins);
+    sandbox.stub(BitcoinBlockStorage, 'collection').get(() => ({ findOne: sinon.stub().resolves({ height: 110 }) }));
+    return { tx, coins };
+  }
+
+  function configure(settings: object) {
+    const api = Config.for('api');
+    sandbox.stub(Config, 'for').callThrough()
+      .withArgs('api').returns({ ...api, ...settings } as any);
+  }
+
+  beforeEach(function() {
+    provider = new InternalStateProvider(chain);
+    configure({ readPreference: 'secondaryPreferred', maxStalenessSeconds: 90 });
+  });
+
+  afterEach(function() {
+    sandbox.restore();
+  });
+
+  it('getCoinsForTx keeps the secondary result when it has the tx and all its coins', async function() {
+    const pinned = pinTxAndCoins({ secondary: { tx: fullTx(), inputs: 2, outputs: 2 }, primary: { tx: null, inputs: 0, outputs: 0 } });
+
+    const { inputs, outputs } = await provider.getCoinsForTx({ chain, network, txid });
+
+    expect([inputs.length, outputs.length]).to.deep.equal([2, 2]);
+    expect(pinned.tx.findOne.callCount).to.equal(1);
+    expect(pinned.coins.find.callCount).to.equal(2);
+  });
+
+  it('getCoinsForTx rereads from the connection default when the secondary has not got the tx yet', async function() {
+    const pinned = pinTxAndCoins({ secondary: { tx: null, inputs: 0, outputs: 0 }, primary: { tx: fullTx(), inputs: 2, outputs: 2 } });
+
+    const { inputs, outputs } = await provider.getCoinsForTx({ chain, network, txid });
+
+    expect([inputs.length, outputs.length]).to.deep.equal([2, 2]);
+    expect(pinned.tx.findOne.getCalls().map(call => hasReadPreference(call.args[1]))).to.deep.equal([true, false]);
+    expect(pinned.coins.find.getCalls().map(call => hasReadPreference(call.args[1]))).to.deep.equal([false, false]);
+  });
+
+  it('getCoinsForTx rereads from the connection default when the secondary lacks some inputs', async function() {
+    const pinned = pinTxAndCoins({ secondary: { tx: fullTx(), inputs: 1, outputs: 2 }, primary: { tx: fullTx(), inputs: 2, outputs: 2 } });
+
+    const { inputs, outputs } = await provider.getCoinsForTx({ chain, network, txid });
+
+    expect([inputs.length, outputs.length]).to.deep.equal([2, 2]);
+    expect(pinned.tx.findOne.callCount).to.equal(2);
+    expect(pinned.coins.find.getCalls().map(call => hasReadPreference(call.args[1]))).to.deep.equal([true, true, false, false]);
+  });
+
+  it('getCoinsForTx rereads from the connection default when the secondary lacks some outputs', async function() {
+    pinTxAndCoins({ secondary: { tx: fullTx(), inputs: 2, outputs: 1 }, primary: { tx: fullTx(), inputs: 2, outputs: 2 } });
+
+    const { inputs, outputs } = await provider.getCoinsForTx({ chain, network, txid });
+
+    expect([inputs.length, outputs.length]).to.deep.equal([2, 2]);
+  });
+
+  it('getCoinsForTx expects no input coins for a coinbase tx', async function() {
+    const coinbase = fullTx({ coinbase: true, inputCount: 1, outputCount: 1 });
+    const pinned = pinTxAndCoins({ secondary: { tx: coinbase, inputs: 0, outputs: 1 }, primary: { tx: null, inputs: 0, outputs: 0 } });
+
+    const { inputs, outputs } = await provider.getCoinsForTx({ chain, network, txid });
+
+    expect([inputs.length, outputs.length]).to.deep.equal([0, 1]);
+    expect(pinned.tx.findOne.callCount).to.equal(1);
+  });
+
+  it('getCoinsForTx still throws when neither read has the tx', async function() {
+    pinTxAndCoins({ secondary: { tx: null, inputs: 0, outputs: 0 }, primary: { tx: null, inputs: 0, outputs: 0 } });
+
+    let error: Error | undefined;
+    await provider.getCoinsForTx({ chain, network, txid }).catch(err => (error = err));
+
+    expect(error && error.message).to.equal(`No such transaction ${txid}`);
+  });
+
+  it('streamAddressTransactions keeps unspent listings on the connection default', async function() {
+    const collections = pinCollections(sandbox);
+
+    await provider.streamAddressTransactions({ chain, network, address, args: { unspent: 'true', limit: 10 } } as any);
+
+    expect(collections.coins.find.firstCall.args).to.deep.equal([
+      { chain, network, address, spentHeight: { $lt: 0 } },
+      { sort: { _id: -1 }, limit: 10 }
+    ]);
+  });
+
+  it('reuses one read preference while services.api is unchanged, and rebuilds it when it changes', async function() {
+    const collections = pinCollections(sandbox);
+    const balance = () => provider.getBalanceForAddress({ chain, network, address, args: {} } as any);
+
+    await balance();
+    await balance();
+    const [first, second] = collections.coins.aggregate.getCalls().map(call => call.args[1]);
+    expect(second).to.not.equal(first);
+    expect(second.readPreference).to.equal(first.readPreference);
+
+    (Config.for as sinon.SinonStub).withArgs('api').returns({ ...Config.for('api'), readPreference: 'nearest', maxStalenessSeconds: undefined });
+    await balance();
+    expect(collections.coins.aggregate.thirdCall.args[1].readPreference.mode).to.equal('nearest');
+  });
+});
+
+describe('StorageService: getFindOptions read preference', function() {
+  it('passes on a ReadPreference object and drops anything else', function() {
+    const readPreference = new ReadPreference('secondaryPreferred', undefined as any);
+
+    expect(Storage.getFindOptions(CoinStorage, { readPreference }).options.readPreference).to.equal(readPreference);
+    expect(Storage.getFindOptions(CoinStorage, { readPreference: 'secondary' as any }).options).to.deep.equal({});
   });
 });
