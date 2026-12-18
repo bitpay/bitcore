@@ -675,4 +675,202 @@ describe('UtxoMultiThreadSync', function() {
       expect(posted.length).to.equal(2);
     });
   });
+
+  describe('restarting after a failed run', function() {
+    it('should finish a restarted run whose first headers are empty, whatever the failed run left queued', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 12));
+      callbacks.getHeaders.onCall(1).resolves([]);
+      callbacks.getHeaders.resolves([]);
+      callbacks.processBlock.onFirstCall().callsFake(async () => { throw 'reorg'; });
+      callbacks.processBlock.callsFake(async () => undefined);
+      stubThreads(sync, (_msg, reply) => reply());
+      const first = await Promise.race([
+        sync.sync().then(() => 'resolved', () => 'rejected'),
+        sleep(1000).then(() => 'hung')
+      ]);
+      expect(first).to.equal('rejected');
+      (sync as any).blockBuffer.set(150, 'left over');
+      let done = false;
+      sync.once('INITIALSYNCDONE', () => { done = true; });
+
+      const second = await Promise.race([
+        sync.sync().then(() => 'resolved', () => 'rejected'),
+        sleep(1000).then(() => 'hung')
+      ]);
+
+      expect(second).to.equal('resolved');
+      expect(done).to.equal(true);
+      expect((sync as any).blockBuffer.size).to.equal(0);
+    });
+
+    it('should not let the processing of a discarded run move the next run', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 3));
+      let processingStarted!: () => void;
+      const started = new Promise<void>(r => { processingStarted = r; });
+      // the request for more headers fails while the first block is being processed
+      callbacks.getHeaders.onCall(1).callsFake(async () => {
+        await started;
+        throw new Error('peer went away');
+      });
+      callbacks.getHeaders.resolves([]);
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      callbacks.processBlock.onFirstCall().callsFake(async () => { processingStarted(); await gate; });
+      callbacks.processBlock.callsFake(async () => undefined);
+      stubThreads(sync, (_msg, reply) => reply());
+
+      const first = await Promise.race([
+        sync.sync().then(() => 'resolved', (err: any) => err.message),
+        sleep(1000).then(() => 'hung')
+      ]);
+      expect(first).to.equal('peer went away');
+      const second = sync.sync(); // waits for the block of the first run to be written
+      await drain();
+
+      release(); // the first run's block is now processed
+      expect(await second).to.equal(true);
+
+      // the first run did not count its block: the next run started from the local tip (100) and had no blocks
+      expect((sync as any).nextProcessHeight).to.equal(0);
+      expect((sync as any).currentHeight).to.equal(100);
+    });
+
+    it('should not start processing in a new run before the discarded run has finished writing its block', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 3));
+      let processingStarted!: () => void;
+      const started = new Promise<void>(r => { processingStarted = r; });
+      callbacks.getHeaders.onCall(1).callsFake(async () => {
+        await started;
+        throw new Error('peer went away');
+      });
+      callbacks.getHeaders.onCall(2).resolves(headerBatch('g', 2));
+      callbacks.getHeaders.resolves([]);
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      let oldWriteDone = false;
+      let startedBeforeOldDone = false;
+      callbacks.processBlock.onFirstCall().callsFake(async () => {
+        processingStarted();
+        await gate;
+        oldWriteDone = true;
+      });
+      callbacks.processBlock.callsFake(async () => {
+        startedBeforeOldDone = startedBeforeOldDone || !oldWriteDone;
+      });
+      stubThreads(sync, (_msg, reply) => reply());
+      await Promise.race([sync.sync().catch(() => 'rejected'), sleep(1000).then(() => 'hung')]);
+
+      const second = sync.sync();
+      await drain();
+      expect(callbacks.processBlock.callCount).to.equal(1); // nothing of the new run is written yet
+      release();
+      expect(await Promise.race([second, sleep(1000).then(() => 'hung')])).to.equal(true);
+
+      expect(startedBeforeOldDone).to.equal(false);
+      expect(callbacks.processBlock.callCount).to.equal(3);
+    });
+
+    it('should forget the retries of an earlier run when it starts', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.resolves([]);
+      stubThreads(sync, () => undefined);
+      (sync as any).retries.set(101, 5);
+
+      await sync.sync();
+
+      expect((sync as any).retries.size).to.equal(0);
+    });
+
+    it('should not let a discarded run fail the next one when its block fails to process', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 3));
+      let processingStarted!: () => void;
+      const started = new Promise<void>(r => { processingStarted = r; });
+      callbacks.getHeaders.onCall(1).callsFake(async () => {
+        await started;
+        throw new Error('peer went away');
+      });
+      callbacks.getHeaders.resolves([]);
+      let fail!: () => void;
+      const gate = new Promise<void>((_resolve, reject) => { fail = () => reject(new Error('late failure')); });
+      callbacks.processBlock.onFirstCall().callsFake(async () => { processingStarted(); await gate; });
+      callbacks.processBlock.callsFake(async () => undefined);
+      stubThreads(sync, (_msg, reply) => reply());
+      await Promise.race([sync.sync().catch(() => 'rejected'), sleep(1000).then(() => 'hung')]);
+      const second = sync.sync(); // waits for the block of the first run to be written
+      await drain();
+
+      fail(); // the first run's block fails to process now
+      expect(await second).to.equal(true);
+
+      expect((sync as any).failure).to.equal(undefined);
+    });
+  });
+
+  describe('threads that exit', function() {
+    it('should fail the run when a thread exits while it holds a block', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 30));
+      callbacks.getHeaders.resolves([]);
+      const { threads } = stubThreads(sync, (msg, reply, thread) => {
+        if (msg.height !== 101) {
+          reply();
+        } else {
+          thread.holding = true; // never answers: the thread dies with this block
+        }
+      });
+
+      const syncing = sync.sync().then(() => 'resolved', (err: any) => err);
+      await drain();
+      threads.find(t => t.holding).emit('exit', 1);
+      const outcome = await Promise.race([syncing, sleep(1000).then(() => 'hung')]);
+
+      expect(outcome).to.be.instanceOf(Error);
+      expect(outcome.message).to.contain('exited');
+      expect((sync as any).threads.length).to.equal(0);
+    });
+
+    it('should leave the exit of a thread after the run has finished alone', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      callbacks.getHeaders.resolves([]);
+      const { threads } = stubThreads(sync, () => undefined);
+      await sync.sync();
+      (sync as any).idleThreads.add(threads[0]);
+
+      threads[0].emit('exit', 0);
+
+      expect((sync as any).idleThreads.has(threads[0])).to.equal(false);
+    });
+
+    it('should not retry a block on a thread that was discarded meanwhile', async function() {
+      const clock = sandbox.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { sync, callbacks } = createSync({ threads: 2 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 2));
+      callbacks.getHeaders.resolves([]);
+      callbacks.processBlock.callsFake(async () => { throw new Error('write failed'); });
+      const { posted } = stubThreads(sync, (msg, reply) => {
+        if (msg.height === 102) {
+          reply({ notFound: true, error: 'not found' });
+        } else {
+          setImmediate(() => reply()); // arrives after the failure of the second block, whose retry is then pending
+        }
+      });
+
+      const outcome = await Promise.all([sync.sync().then(() => 'resolved', (err: any) => err.message), drain()]);
+      expect(outcome[0]).to.equal('write failed');
+      expect(posted.length).to.equal(2);
+      clock.tick(5000); // the retry of the second block is due, but its thread was shut down
+      await drain();
+
+      expect(posted.length).to.equal(2);
+    });
+
+    it('should always allow at least one block ahead', function() {
+      const { sync } = createSync({ threads: 2 });
+      expect((sync as any).lookahead).to.equal(1); // no threads yet
+    });
+  });
 });
