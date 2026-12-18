@@ -6,6 +6,7 @@ import logger from '../../../../logger';
 import { StateStorage } from '../../../../models/state';
 import { BaseP2PWorker } from '../../../../services/p2p';
 import { wait } from '../../../../utils';
+import { cacheInv, isCachedInv } from '../../../../utils/invCache';
 import { BaseEVMStateProvider } from '../api/csp';
 import { EVMBlockModel, EVMBlockStorage } from '../models/block';
 import { EVMTransactionModel, EVMTransactionStorage } from '../models/transaction';
@@ -53,20 +54,11 @@ export class EVMP2pWorker extends BaseP2PWorker<IEVMBlock> {
   }
 
   cacheInv(type: 'TX', hash: string): void {
-    if (!this.invCache[type]) {
-      this.invCache[type] = [];
-    }
-    if (this.invCache[type].length > this.invCacheLimits[type]) {
-      this.invCache[type].shift();
-    }
-    this.invCache[type].push(hash);
+    cacheInv(this.invCache, this.invCacheLimits, type, hash);
   }
 
   isCachedInv(type: 'TX', hash: string): boolean {
-    if (!this.invCache[type]) {
-      this.invCache[type] = [];
-    }
-    return this.invCache[type].includes(hash);
+    return isCachedInv(this.invCache, type, hash);
   }
 
   async setupListeners() {
