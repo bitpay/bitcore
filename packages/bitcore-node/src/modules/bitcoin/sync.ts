@@ -6,6 +6,8 @@ import { IUtxoNetworkConfig } from '../../types/Config';
 import { BitcoinBlockType, BitcoinHeaderObj } from '../../types/namespaces/Bitcoin';
 
 const LOOKAHEAD_PER_THREAD = 4;
+// A failed block is retried after a delay that doubles with each failure of that block, up to this limit
+const MAX_RETRY_DELAY_MS = 30000;
 // Request the next header batch once this many queued blocks are still waiting to be handed to a thread
 const HEADER_PREFETCH_BLOCKS = 500;
 
@@ -42,6 +44,8 @@ export class UtxoMultiThreadSync extends EventEmitter {
   private idleThreads: Set<Thread> = new Set();
   private waiters: Array<{ done: () => boolean; resolve: () => void }> = [];
   private failure?: Error;
+  private retries: Map<number, number> = new Map();
+  protected retryBaseMs: number = 1000;
   private callbacks: SyncCallbacks;
 
   private startHeight: number = 0;
@@ -214,11 +218,21 @@ export class UtxoMultiThreadSync extends EventEmitter {
 
   private onBlockFetched(thread: Thread, msg: any) {
     if (msg.error || msg.notFound) {
-      logger.warn(`Sync thread ${msg.threadId} error at height ${msg.height}: ${msg.error || 'not found'}. Retrying.`);
-      // Retry the same block
-      thread.postMessage({ message: 'sync', hash: msg.hash, height: msg.height });
+      const attempt = (this.retries.get(msg.height) || 0) + 1;
+      this.retries.set(msg.height, attempt);
+      const delay = Math.min(this.retryBaseMs * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS);
+      logger.warn(
+        `Sync thread ${msg.threadId} error at height ${msg.height}: ${msg.error || 'not found'}. Retrying in ${delay}ms.`
+      );
+      // Retry the same block on the same thread after a pause
+      setTimeout(() => {
+        if (!this.stopping && !this.failure && this.threads.includes(thread)) {
+          thread.postMessage({ message: 'sync', hash: msg.hash, height: msg.height });
+        }
+      }, delay);
       return;
     }
+    this.retries.delete(msg.height);
 
     this.blockBuffer.set(msg.height, msg.rawBlock);
     this.idleThreads.add(thread);
@@ -318,6 +332,7 @@ export class UtxoMultiThreadSync extends EventEmitter {
     this.threads = [];
     this.idleThreads.clear();
     this.blockBuffer.clear();
+    this.retries.clear();
   }
 
   shutdownThreads() {
