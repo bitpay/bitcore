@@ -116,8 +116,10 @@ export interface ConfigType {
        * (dbReadPreference or dbUrl) for those lookups only. Unset: the connection's default.
        *
        * Those routes can then return data up to the replication lag old. Address listings with `unspent`
-       * stay on the connection default, as they feed coin selection, and tx coins are reread from it when
-       * the secondary lacks the tx or some of its coins. Wallet routes, the tip and sync are unaffected.
+       * stay on the connection default, as they feed coin selection, and an empty address listing is
+       * confirmed on it, as wallet address discovery stops after a run of unused addresses. Tx coins are
+       * reread from it when the secondary lacks the tx or some of its coins. Wallet routes, the tip and
+       * sync are unaffected.
        */
       readPreference?: string;
       /**

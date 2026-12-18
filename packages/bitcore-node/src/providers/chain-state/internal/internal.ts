@@ -46,7 +46,7 @@ import type {
   UpdateWalletParams,
   WalletCheckParams
 } from '../../../types/namespaces/ChainStateProvider';
-import type { ObjectId } from 'mongodb';
+import type { Cursor, ObjectId } from 'mongodb';
 
 @LoggifyClass
 export class InternalStateProvider implements IChainStateService {
@@ -87,9 +87,19 @@ export class InternalStateProvider implements IChainStateService {
     const { args } = params;
     const { limit, since } = args;
     const query = this.getAddressQuery(params);
+    const options = { limit, since, paging: '_id' as const };
     // unspent listings feed coin selection, where a coin already spent on the primary breaks the new tx
     const readOptions = args.unspent ? {} : apiReadOptions();
-    return Storage.apiStreamingFind(CoinStorage, query, { limit, since, paging: '_id', ...readOptions });
+    if (readOptions.readPreference) {
+      const listing = Storage.apiStreamingFind(CoinStorage, query, { ...options, ...readOptions }) as unknown as Cursor;
+      if (await listing.hasNext()) {
+        return listing;
+      }
+      // an address funded moments ago reads as empty on a lagging secondary, and BWS ends its address
+      // discovery after a run of empty addresses: confirm an empty listing on the connection default
+      await listing.close();
+    }
+    return Storage.apiStreamingFind(CoinStorage, query, options);
   }
 
   async getBalanceForAddress(params: GetBalanceForAddressParams): Promise<WalletBalanceType> {
@@ -538,7 +548,7 @@ export class InternalStateProvider implements IChainStateService {
     const readOptions = apiReadOptions();
     let found = await this.findTxAndCoins({ chain, network, txid }, readOptions);
     // a lagging secondary can lack the tx, or coins of it written by the same sync batch: reread them all
-    if (readOptions.readPreference && !this.hasAllCoins(found)) {
+    if (readOptions.readPreference && !this.hasAllCoins({ chain, network }, found)) {
       found = await this.findTxAndCoins({ chain, network, txid }, {});
     }
     const { tx, inputs, outputs } = found;
@@ -578,9 +588,18 @@ export class InternalStateProvider implements IChainStateService {
    * Every output of a tx is minted as a coin, and every input of a non-coinbase tx spends one. A count
    * the tx doc doesn't hold (missing, or -1) is not checked.
    */
-  private hasAllCoins({ tx, inputs, outputs }: { tx: IBtcTransaction | null; inputs: ICoin[]; outputs: ICoin[] }) {
+  private hasAllCoins(
+    { chain, network }: { chain: string; network: string },
+    { tx, inputs, outputs }: { tx: IBtcTransaction | null; inputs: ICoin[]; outputs: ICoin[] }
+  ) {
     if (!tx) {
       return false;
+    }
+    // a chain imported from its parent keeps the parent's counts for pre-fork txs, but only the coins
+    // still unspent at the fork (see streamMintOps), so those coin sets are short by design
+    const forkConfig = Config.chainConfig({ chain, network }) as IUtxoNetworkConfig | undefined;
+    if (forkConfig?.parentChain && forkConfig.forkHeight && tx.blockHeight! >= 0 && tx.blockHeight! < forkConfig.forkHeight) {
+      return true;
     }
     const inputCount = tx.coinbase ? 0 : tx.inputCount;
     return !(inputCount > inputs.length || tx.outputCount > outputs.length);
