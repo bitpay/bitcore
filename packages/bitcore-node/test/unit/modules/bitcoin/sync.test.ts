@@ -255,4 +255,243 @@ describe('UtxoMultiThreadSync', function() {
       expect(shutdowns.sort()).to.deep.equal([1, 2]);
     });
   });
+
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+  const settle = () => sleep(60);
+
+  describe('bounded lookahead', function() {
+    it('should hand out at most 4 blocks per thread beyond the next block to process', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 40));
+      callbacks.getHeaders.resolves([]);
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      let calls = 0;
+      let maxBuffered = 0;
+      callbacks.processBlock.callsFake(async () => {
+        maxBuffered = Math.max(maxBuffered, (sync as any).blockBuffer.size);
+        if (calls++ === 0) await gate; // processing is stuck on the first block
+      });
+      const { posted } = stubThreads(sync, (_msg, reply) => reply());
+
+      const syncing = sync.sync();
+      await settle();
+      expect(posted.map(m => m.height)).to.deep.equal([101, 102, 103, 104, 105, 106, 107, 108]);
+
+      release();
+      await syncing;
+      expect(callbacks.processBlock.callCount).to.equal(40);
+      expect(posted.length).to.equal(40);
+      expect(maxBuffered).to.be.at.most(8);
+    });
+
+    it('should hand out blocks again as the processed height advances', async function() {
+      const { sync, callbacks, processOrder } = createSync({ threads: 1 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 12));
+      callbacks.getHeaders.resolves([]);
+      const { posted } = stubThreads(sync, (_msg, reply) => reply());
+
+      await sync.sync();
+
+      expect(posted.length).to.equal(12);
+      expect(processOrder.length).to.equal(12);
+    });
+
+    it('should not wait for processing before giving a thread its next block', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 4));
+      callbacks.getHeaders.resolves([]);
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      let calls = 0;
+      callbacks.processBlock.callsFake(async () => { if (calls++ === 0) await gate; });
+      const { posted } = stubThreads(sync, (_msg, reply) => reply());
+
+      const syncing = sync.sync();
+      await settle();
+      // the single thread fetched its way through the window while block 1 was still being processed
+      expect(posted.length).to.equal(4);
+      release();
+      await syncing;
+    });
+  });
+
+  describe('header batches', function() {
+    it('should ask for the next headers by the last queued hash before the batch is processed', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 12));
+      callbacks.getHeaders.onCall(1).resolves(headerBatch('n', 3, 'h11'));
+      callbacks.getHeaders.resolves([]);
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      let calls = 0;
+      callbacks.processBlock.callsFake(async () => { if (calls++ === 0) await gate; });
+      const { posted } = stubThreads(sync, (_msg, reply) => reply());
+
+      const syncing = sync.sync();
+      await settle();
+      expect(callbacks.getHeaders.args.slice(0, 2)).to.deep.equal([[], [['h11']]]);
+      expect(callbacks.processBlock.callCount).to.equal(1); // nothing is processed yet
+
+      release();
+      await syncing;
+      expect(callbacks.getHeaders.args).to.deep.equal([[], [['h11']], [['n2']]]);
+      expect(posted.map(m => m.height).sort((a, b) => a - b)).to.deep.equal(
+        Array.from({ length: 15 }, (_, i) => 101 + i)
+      );
+      expect(callbacks.processBlock.callCount).to.equal(15);
+    });
+
+    it('should restart from the local tip when the next headers do not continue the queue', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      let tip = 100;
+      callbacks.getLocalTip.callsFake(async () => ({ height: tip }));
+      callbacks.processBlock.callsFake(async () => { tip++; });
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 6));
+      callbacks.getHeaders.onCall(1).resolves(headerBatch('x', 2, 'not-h5')); // the peer's chain moved
+      callbacks.getHeaders.onCall(2).resolves(headerBatch('f', 2, 'h5'));
+      callbacks.getHeaders.resolves([]);
+      const { posted } = stubThreads(sync, (_msg, reply) => reply());
+
+      await sync.sync();
+
+      expect(callbacks.getHeaders.args).to.deep.equal([[], [['h5']], [], [['f1']]]);
+      expect(posted.map(m => m.hash).sort()).to.deep.equal(['f0', 'f1', 'h0', 'h1', 'h2', 'h3', 'h4', 'h5']);
+      expect(posted.find(m => m.hash === 'f0')!.height).to.equal(107);
+      expect(callbacks.processBlock.callCount).to.equal(8);
+    });
+
+    it('should accept headers whose prevHash is a Buffer in internal byte order', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      const asBuffer = (hex: string) => Buffer.from(hex, 'hex').reverse();
+      callbacks.getHeaders.onCall(0).resolves([
+        { hash: 'aa01', prevHash: asBuffer('aa00') },
+        { hash: 'aa02', prevHash: asBuffer('aa01') }
+      ]);
+      callbacks.getHeaders.onCall(1).resolves([{ hash: 'aa03', prevHash: asBuffer('aa02') }]);
+      callbacks.getHeaders.resolves([]);
+      stubThreads(sync, (_msg, reply) => reply());
+
+      await sync.sync();
+
+      expect(callbacks.getHeaders.args).to.deep.equal([[], [['aa02']], [['aa03']]]);
+      expect(callbacks.processBlock.callCount).to.equal(3);
+    });
+
+    it('should finish when the first batch is empty', async function() {
+      const { sync, callbacks } = createSync();
+      callbacks.getHeaders.resolves([]);
+      stubThreads(sync, () => undefined);
+      let done = false;
+      sync.once('INITIALSYNCDONE', () => { done = true; });
+
+      await sync.sync();
+
+      expect(done).to.equal(true);
+      expect(callbacks.getHeaders.callCount).to.equal(1);
+    });
+  });
+
+  describe('failure handling', function() {
+    it('should reject sync() and shut the threads down when processing a block fails', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 5));
+      callbacks.getHeaders.resolves([]);
+      callbacks.processBlock.callsFake(async () => { throw 'reorg'; }); // BitcoinBlock.addBlock rejects with a string
+      const { shutdowns } = stubThreads(sync, (_msg, reply) => reply());
+
+      const outcome = await Promise.race([
+        sync.sync().then(() => 'resolved', (err: any) => err),
+        sleep(1000).then(() => 'hung')
+      ]);
+
+      expect(outcome).to.be.instanceOf(Error);
+      expect(outcome.message).to.contain('reorg');
+      expect(shutdowns.sort()).to.deep.equal([1, 2]);
+      expect((sync as any).threads.length).to.equal(0);
+    });
+
+    it('should be able to sync again after a failure', async function() {
+      const { sync, callbacks } = createSync({ threads: 2 });
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 3));
+      callbacks.getHeaders.onCall(1).resolves([]);
+      callbacks.getHeaders.onCall(2).resolves(headerBatch('g', 3));
+      callbacks.getHeaders.resolves([]);
+      callbacks.processBlock.onFirstCall().callsFake(async () => { throw 'reorg'; });
+      callbacks.processBlock.callsFake(async () => undefined);
+      const { posted } = stubThreads(sync, (_msg, reply) => reply());
+
+      const first = await Promise.race([
+        sync.sync().then(() => 'resolved', () => 'rejected'),
+        sleep(1000).then(() => 'hung')
+      ]);
+      expect(first).to.equal('rejected');
+      posted.length = 0;
+      expect(await sync.sync()).to.equal(true);
+
+      expect(posted.map(m => m.hash).sort()).to.deep.equal(['g0', 'g1', 'g2']);
+      expect(callbacks.processBlock.callCount).to.equal(4);
+    });
+
+    it('should ignore blocks from threads that are no longer in the pool', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.resolves([]);
+      const { threads } = stubThreads(sync, () => undefined);
+      await sync.sync();
+      (sync as any).threads = [];
+
+      threads[0].emit('message', { message: 'sync', hash: 'late', height: 101, rawBlock: 'late', threadId: 1 });
+
+      expect((sync as any).blockBuffer.size).to.equal(0);
+    });
+
+    it('should wait longer before each retry of the same block', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      (sync as any).retryBaseMs = 30;
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('r', 1));
+      callbacks.getHeaders.resolves([]);
+      const times: number[] = [];
+      let attempts = 0;
+      stubThreads(sync, (_msg, reply) => {
+        times.push(Date.now());
+        attempts++;
+        reply(attempts < 3 ? { notFound: true, error: 'not found' } : {});
+      });
+
+      await sync.sync();
+
+      expect(times.length).to.equal(3);
+      expect(times[1] - times[0]).to.be.at.least(25);
+      expect(times[2] - times[1]).to.be.at.least(55);
+      expect(callbacks.processBlock.callCount).to.equal(1);
+      expect((sync as any).retries.size).to.equal(0); // a fetched block is forgotten, so a later run starts fresh
+    });
+
+    it('should not retry once the sync is stopping', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      (sync as any).retryBaseMs = 20;
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('r', 1));
+      callbacks.getHeaders.resolves([]);
+      const { posted } = stubThreads(sync, (_msg, reply) => reply({ notFound: true, error: 'not found' }));
+
+      sync.sync().catch(() => undefined);
+      await sleep(10);
+      sync.stop();
+      await sleep(100);
+
+      expect(posted.length).to.equal(1);
+    });
+
+    it('should not drop another thread when a thread that is already gone exits again', async function() {
+      const { sync, callbacks } = createSync({ threads: 3 });
+      callbacks.getHeaders.resolves([]);
+      const { threads } = stubThreads(sync, () => undefined);
+      await sync.sync();
+
+      threads[0].emit('exit', 0);
+      threads[0].emit('exit', 1);
+
+      expect((sync as any).threads.map(t => t.threadId)).to.deep.equal([2, 3]);
+    });
+  });
 });
