@@ -86,6 +86,23 @@ describe('p2p worker inventory cache', function() {
         expect(w.isCachedInv(tx, 'h9')).to.equal(true);
       });
 
+      it('does not use up capacity', function() {
+        const w = worker(3);
+        for (const hash of ['a', 'b', 'c', 'a', 'a', 'a', 'a', 'd']) {
+          w.cacheInv(tx, hash);
+        }
+        expect(['a', 'b', 'c', 'd'].map(h => w.isCachedInv(tx, h))).to.deep.equal([true, true, true, true]);
+      });
+
+      it('leaves the hash at its original place in the eviction order', function() {
+        const w = worker(3);
+        for (const hash of ['a', 'b', 'c', 'd', 'a', 'e']) {
+          w.cacheInv(tx, hash);
+        }
+        // a is still the oldest, so it goes first
+        expect(['a', 'b', 'c', 'd', 'e'].map(h => w.isCachedInv(tx, h))).to.deep.equal([false, true, true, true, true]);
+      });
+
       if (other !== undefined) {
         it('keeps a separate cache and limit per type', function() {
           const w = worker(3);

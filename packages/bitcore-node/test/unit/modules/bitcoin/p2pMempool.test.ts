@@ -1,7 +1,9 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import logger from '../../../../src/logger';
+import { StateStorage } from '../../../../src/models/state';
 import { BitcoinP2PWorker } from '../../../../src/modules/bitcoin/p2p';
+import { ChainStateProvider } from '../../../../src/providers/chain-state';
 import { unitAfterHelper, unitBeforeHelper } from '../../../helpers/unit';
 
 describe('BitcoinP2PWorker p2p handlers', function() {
@@ -110,6 +112,140 @@ describe('BitcoinP2PWorker p2p handlers', function() {
       const peer = { ...peerInfo, sendMessage: sandbox.stub() };
       worker.pool.emit('peerinv', peer, { inventory: [invFor(TX, 9)] });
       expect(peer.sendMessage.called).to.equal(false);
+    });
+  });
+
+  describe('before the initial sync is complete', function() {
+    it('does not import, cache or announce a relayed tx', async function() {
+      const { worker, transactions } = createWorker(false);
+      worker.pool.emit('peertx', peerInfo, { transaction: { hash: hex(20) } });
+      await new Promise(r => setImmediate(r));
+      expect(worker.processTransaction.called).to.equal(false);
+      expect(transactions).to.deep.equal([]);
+      expect(worker.isCachedInv(TX, hex(20))).to.equal(false);
+    });
+
+    it('imports the same tx when it is relayed again once the sync is complete', async function() {
+      const { worker, transactions } = createWorker(false);
+      const tx = { hash: hex(21) };
+      worker.pool.emit('peertx', peerInfo, { transaction: tx });
+      await new Promise(r => setImmediate(r));
+      expect(worker.processTransaction.callCount).to.equal(0);
+      worker.initialSyncComplete = true;
+      worker.pool.emit('peertx', peerInfo, { transaction: tx });
+      await new Promise(r => setImmediate(r));
+      expect(worker.processTransaction.callCount).to.equal(1);
+      expect(transactions).to.deep.equal([tx]);
+    });
+
+    it('still caches the txs of a block', function() {
+      const { worker } = createWorker(false);
+      worker.isSyncingNode = false;
+      worker.pool.emit('peerblock', peerInfo, { block: { hash: hex(101), transactions: [{ hash: hex(22) }] } });
+      expect(worker.isCachedInv(TX, hex(22))).to.equal(true);
+    });
+
+    it('requests blocks but not txs from an inv', function() {
+      const { worker } = createWorker(false);
+      const peer = { ...peerInfo, sendMessage: sandbox.stub() };
+      worker.pool.emit('peerinv', peer, { inventory: [invFor(TX, 23), invFor(BLOCK, 24), invFor(TX, 25)] });
+      expect(sentHashes(peer)).to.deep.equal([`${BLOCK}:${hex(24)}`]);
+    });
+
+    it('sends nothing when the inv holds only txs', function() {
+      const { worker } = createWorker(false);
+      const peer = { ...peerInfo, sendMessage: sandbox.stub() };
+      worker.pool.emit('peerinv', peer, { inventory: [invFor(TX, 23)] });
+      expect(peer.sendMessage.called).to.equal(false);
+    });
+  });
+
+  describe('a single-thread initial sync', function() {
+    it('takes the initial sync as complete once it has finished, so relayed txs are imported', async function() {
+      const worker: any = new BitcoinP2PWorker({
+        chain,
+        network,
+        chainConfig: { trustedPeers: [], threads: 0, prefetchSize: 0 } as any
+      });
+      worker.setupListeners();
+      const findOneAndUpdate = sandbox.stub().resolves();
+      sandbox.stub(StateStorage, 'collection').value({
+        findOne: sandbox.stub().resolves({ initialSyncComplete: [] }),
+        findOneAndUpdate
+      });
+      sandbox.stub(ChainStateProvider, 'getLocalTip').resolves({ height: 100 } as any);
+      sandbox.stub(worker, 'getHeadersForSync').resolves([]);
+      sandbox.stub(worker, 'processTransaction').resolves();
+      worker.isSyncingNode = true;
+      expect(worker.initialSyncComplete).to.equal(false);
+
+      expect(await worker.sync()).to.equal(true);
+
+      expect(findOneAndUpdate.calledOnce).to.equal(true);
+      expect(worker.initialSyncComplete).to.equal(true);
+      worker.pool.emit('peertx', peerInfo, { transaction: { hash: hex(27) } });
+      await new Promise(r => setImmediate(r));
+      expect(worker.processTransaction.calledOnce).to.equal(true);
+    });
+  });
+
+  describe('start()', function() {
+    function startWorker(findOne: sinon.SinonStub) {
+      const worker: any = new BitcoinP2PWorker({ chain, network, chainConfig: { trustedPeers: [] } as any });
+      sandbox.stub(StateStorage, 'collection').value({ findOne });
+      const connect = sandbox.stub(worker, 'connect').resolves();
+      const refresh = sandbox.stub(worker, 'refreshSyncingNode').resolves();
+      return { worker, connect, refresh };
+    }
+
+    it('takes the initial sync as complete when the state says so, before it connects', async function() {
+      const { worker, connect, refresh } = startWorker(sandbox.stub().resolves({ initialSyncComplete: ['ETH:mainnet', `${chain}:${network}`] }));
+      let completeAtConnect: boolean | undefined;
+      connect.callsFake(async () => { completeAtConnect = worker.initialSyncComplete; });
+      await worker.start();
+      expect(completeAtConnect).to.equal(true);
+      expect(worker.initialSyncComplete).to.equal(true);
+      expect(refresh.calledOnce).to.equal(true);
+    });
+
+    it('leaves it incomplete when the state does not list this chain and network', async function() {
+      const { worker } = startWorker(sandbox.stub().resolves({ initialSyncComplete: ['ETH:mainnet'] }));
+      await worker.start();
+      expect(worker.initialSyncComplete).to.equal(false);
+    });
+
+    it('leaves it incomplete when the state has no initialSyncComplete list', async function() {
+      const { worker } = startWorker(sandbox.stub().resolves({}));
+      await worker.start();
+      expect(worker.initialSyncComplete).to.equal(false);
+    });
+
+    it('leaves it incomplete when there is no state yet', async function() {
+      const { worker } = startWorker(sandbox.stub().resolves(null));
+      await worker.start();
+      expect(worker.initialSyncComplete).to.equal(false);
+    });
+
+    it('leaves it incomplete, and still starts, when the state can not be read', async function() {
+      const error = sandbox.stub(logger, 'error');
+      const { worker, connect, refresh } = startWorker(sandbox.stub().rejects(new Error('db down')));
+      await worker.start();
+      expect(worker.initialSyncComplete).to.equal(false);
+      expect(error.calledOnce).to.equal(true);
+      expect(error.firstCall.args[0]).to.contain('Error reading the initial sync state');
+      expect(connect.calledOnce).to.equal(true);
+      expect(refresh.calledOnce).to.equal(true);
+    });
+
+    it('imports relayed txs straight away on a restart of a synced node', async function() {
+      const { worker } = startWorker(sandbox.stub().resolves({ initialSyncComplete: [`${chain}:${network}`] }));
+      worker.setupListeners();
+      sandbox.stub(worker, 'processTransaction').resolves();
+      await worker.start();
+      worker.isSyncingNode = true;
+      worker.pool.emit('peertx', peerInfo, { transaction: { hash: hex(26) } });
+      await new Promise(r => setImmediate(r));
+      expect(worker.processTransaction.calledOnce).to.equal(true);
     });
   });
 });
