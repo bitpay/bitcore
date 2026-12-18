@@ -131,4 +131,64 @@ describe('MongoWriteStream', function() {
     // the batch after the failed one is never written
     expect(collection.calls.some(c => c.ops.some(op => op.id === 5000))).to.equal(false);
   });
+
+  describe('batchImport', () => {
+    const batchImportParams = { txs: [], height: 1, chain: 'BTC', network: 'regtest', initialSyncComplete: false };
+    const op = (stage: string) => ({ stage, updateOne: { filter: {}, update: { $set: {} } } });
+
+    // Replaces the three op streams with fixed ops tagged by stage, and the two collections with fakes.
+    function stubStages(coins: FakeCollection, txs: FakeCollection) {
+      sandbox.stub(CoinStorage, 'collection').get(() => coins);
+      sandbox.stub(TransactionStorage, 'collection').get(() => txs);
+      sandbox.stub(TransactionStorage, 'streamMintOps').callsFake((async (params: any) => {
+        params.mintStream.push([op('mint')]);
+        params.mintStream.push(null);
+      }) as any);
+      sandbox.stub(TransactionStorage, 'streamSpendOps').callsFake(((params: any) => {
+        params.spentStream.push([op('spend'), op('spend')]);
+        params.spentStream.push(null);
+      }) as any);
+      sandbox.stub(TransactionStorage, 'streamTxOps').callsFake((async (params: any) => {
+        params.txStream.push([op('tx'), op('tx'), op('tx')]);
+        params.txStream.push(null);
+      }) as any);
+    }
+
+    async function batchImportError(): Promise<Error | undefined> {
+      try {
+        await TransactionStorage.batchImport(batchImportParams);
+      } catch (err) {
+        return err as Error;
+      }
+      return undefined;
+    }
+
+    it('should reject when the mint stage write fails', async () => {
+      stubStages(fakeCollection(ops => ops[0].stage === 'mint'), fakeCollection());
+      sandbox.stub(TransactionStorage, 'pruneMempool').resolves();
+      const error = await batchImportError();
+      expect(error && error.message).to.equal('bulkWrite failed');
+    });
+
+    it('should reject when the spend stage write fails', async () => {
+      stubStages(fakeCollection(ops => ops[0].stage === 'spend'), fakeCollection());
+      sandbox.stub(TransactionStorage, 'pruneMempool').resolves();
+      const error = await batchImportError();
+      expect(error && error.message).to.equal('bulkWrite failed');
+    });
+
+    it('should reject when the tx stage write fails', async () => {
+      stubStages(fakeCollection(), fakeCollection(() => true));
+      sandbox.stub(TransactionStorage, 'pruneMempool').resolves();
+      const error = await batchImportError();
+      expect(error && error.message).to.equal('bulkWrite failed');
+    });
+
+    it('should reject when a stage before the writer fails', async () => {
+      stubStages(fakeCollection(), fakeCollection());
+      sandbox.stub(TransactionStorage, 'pruneMempool').rejects(new Error('prune failed'));
+      const error = await batchImportError();
+      expect(error && error.message).to.equal('prune failed');
+    });
+  });
 });
