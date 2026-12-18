@@ -293,10 +293,10 @@ export class UtxoMultiThreadSync extends EventEmitter {
       thread.on('message', this.threadMessageHandler(thread));
       thread.on('exit', (code) => {
         this.idleThreads.delete(thread);
-        this.threads.splice(
-          this.threads.findIndex(t => t.threadId === thread.threadId),
-          1
-        );
+        const idx = this.threads.indexOf(thread);
+        if (idx !== -1) {
+          this.threads.splice(idx, 1);
+        }
         if (code !== 0) {
           logger.error('UTXO sync thread exited with non-zero code: %o', code);
         }
