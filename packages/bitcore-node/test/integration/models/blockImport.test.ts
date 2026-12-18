@@ -232,6 +232,18 @@ describe('Block import', function() {
     });
   });
 
+  describe('getBlockOp', () => {
+    it('reads the previous block when it is not given one', async () => {
+      await seedPrevBlock();
+      const block = makeBlock(PREV_HASH, 14);
+
+      const op = await BitcoinBlockStorage.getBlockOp({ block, chain, network });
+
+      expect(op.updateOne.update.$set.height).to.equal(PREV_HEIGHT + 1);
+      expect(op.updateOne.update.$set.previousBlockHash).to.equal(PREV_HASH);
+    });
+  });
+
   describe('transactions written by the import', () => {
     it('stores fee and size per transaction and skips nothing', async () => {
       await seedPrevBlock();
