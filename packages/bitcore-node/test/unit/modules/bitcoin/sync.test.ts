@@ -494,4 +494,27 @@ describe('UtxoMultiThreadSync', function() {
       expect((sync as any).threads.map(t => t.threadId)).to.deep.equal([2, 3]);
     });
   });
+
+  describe('stop()', function() {
+    it('should end a sync that is waiting for blocks to be processed', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 12));
+      callbacks.getHeaders.resolves([]);
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      callbacks.processBlock.callsFake(async () => { await gate; });
+      stubThreads(sync, (_msg, reply) => reply());
+      let done = false;
+      sync.once('INITIALSYNCDONE', () => { done = true; });
+
+      const syncing = sync.sync();
+      await settle();
+      sync.stop();
+      const outcome = await Promise.race([syncing.then(() => 'ended'), sleep(500).then(() => 'hung')]);
+      release();
+
+      expect(outcome).to.equal('ended');
+      expect(done).to.equal(false);
+    });
+  });
 });

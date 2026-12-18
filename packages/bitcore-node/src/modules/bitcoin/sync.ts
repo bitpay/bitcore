@@ -343,7 +343,8 @@ export class UtxoMultiThreadSync extends EventEmitter {
   }
 
   stop() {
-    this.shutdownThreads();
     this.stopping = true;
+    this.shutdownThreads();
+    this.notifyWaiters(); // let a sync that is waiting on blocks end
   }
 }
