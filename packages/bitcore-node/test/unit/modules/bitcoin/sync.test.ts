@@ -151,13 +151,21 @@ describe('UtxoMultiThreadSync', function() {
     sandbox.stub(sync as any, 'getWorkerThread').callsFake(() => {
       const thread: any = new EventEmitter();
       thread.threadId = threads.length + 1;
+      thread.on('exit', () => { thread.exited = true; });
       thread.postMessage = (msg: any) => {
+        if (thread.exited) {
+          throw new Error(`message posted to exited thread ${thread.threadId}: ${msg.message}`);
+        }
         if (msg.message === 'start') {
-          setTimeout(() => thread.emit('message', { message: 'ready' }), 1);
+          setImmediate(() => thread.emit('message', { message: 'ready' }));
         } else if (msg.message === 'shutdown') {
           shutdowns.push(thread.threadId);
+          thread.stopping = true;
         } else {
           posted.push(msg);
+          if (thread.stopping) {
+            return; // like the worker, which ignores fetches once it is stopping
+          }
           const reply = (extra: any = {}) => setImmediate(() =>
             thread.emit('message', {
               message: 'sync', hash: msg.hash, height: msg.height,
@@ -180,7 +188,7 @@ describe('UtxoMultiThreadSync', function() {
     }));
   }
 
-  describe('sync loop behavior on the current implementation', function() {
+  describe('sync loop behavior', function() {
     it('should assign consecutive heights after the local tip and process every block once', async function() {
       const { sync, callbacks, processOrder } = createSync();
       callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 6));
@@ -190,7 +198,7 @@ describe('UtxoMultiThreadSync', function() {
       await sync.sync();
 
       expect(posted.map(m => m.height).sort((a, b) => a - b)).to.deep.equal([101, 102, 103, 104, 105, 106]);
-      expect(processOrder).to.deep.equal(['h0', 'h1', 'h2', 'h3', 'h4', 'h5'].map(h => h.substring(0, 8)));
+      expect(processOrder).to.deep.equal(['h0', 'h1', 'h2', 'h3', 'h4', 'h5']);
     });
 
     it('should keep requesting headers until an empty batch and then emit INITIALSYNCDONE', async function() {
@@ -256,8 +264,14 @@ describe('UtxoMultiThreadSync', function() {
     });
   });
 
+  // Only used to give up on a hang; the tests that assert timing use fake timers
   const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-  const settle = () => sleep(60);
+  // Let everything that is queued with setImmediate or as a microtask run, including what that queues in turn
+  const drain = async () => {
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setImmediate(r));
+    }
+  };
 
   describe('bounded lookahead', function() {
     it('should hand out at most 4 blocks per thread beyond the next block to process', async function() {
@@ -275,7 +289,7 @@ describe('UtxoMultiThreadSync', function() {
       const { posted } = stubThreads(sync, (_msg, reply) => reply());
 
       const syncing = sync.sync();
-      await settle();
+      await drain();
       expect(posted.map(m => m.height)).to.deep.equal([101, 102, 103, 104, 105, 106, 107, 108]);
 
       release();
@@ -286,15 +300,23 @@ describe('UtxoMultiThreadSync', function() {
     });
 
     it('should hand out blocks again as the processed height advances', async function() {
-      const { sync, callbacks, processOrder } = createSync({ threads: 1 });
+      const { sync, callbacks } = createSync({ threads: 1 });
       callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 12));
       callbacks.getHeaders.resolves([]);
       const { posted } = stubThreads(sync, (_msg, reply) => reply());
+      let processed = 100;
+      let furthestAhead = 0;
+      callbacks.processBlock.callsFake(async () => {
+        processed++;
+        furthestAhead = Math.max(furthestAhead, Math.max(...posted.map(m => m.height)) - processed);
+      });
 
       await sync.sync();
 
       expect(posted.length).to.equal(12);
-      expect(processOrder.length).to.equal(12);
+      expect(callbacks.processBlock.callCount).to.equal(12);
+      // with one thread the window is 4 blocks: while block n is processed, blocks up to n + 3 can be handed out
+      expect(furthestAhead).to.be.at.most(3);
     });
 
     it('should not wait for processing before giving a thread its next block', async function() {
@@ -308,7 +330,7 @@ describe('UtxoMultiThreadSync', function() {
       const { posted } = stubThreads(sync, (_msg, reply) => reply());
 
       const syncing = sync.sync();
-      await settle();
+      await drain();
       // the single thread fetched its way through the window while block 1 was still being processed
       expect(posted.length).to.equal(4);
       release();
@@ -329,7 +351,7 @@ describe('UtxoMultiThreadSync', function() {
       const { posted } = stubThreads(sync, (_msg, reply) => reply());
 
       const syncing = sync.sync();
-      await settle();
+      await drain();
       expect(callbacks.getHeaders.args.slice(0, 2)).to.deep.equal([[], [['h11']]]);
       expect(callbacks.processBlock.callCount).to.equal(1); // nothing is processed yet
 
@@ -446,38 +468,78 @@ describe('UtxoMultiThreadSync', function() {
     });
 
     it('should wait longer before each retry of the same block', async function() {
+      const clock = sandbox.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const { sync, callbacks } = createSync({ threads: 1 });
-      (sync as any).retryBaseMs = 30;
+      callbacks.processBlock.callsFake(async () => undefined);
       callbacks.getHeaders.onFirstCall().resolves(headerBatch('r', 1));
       callbacks.getHeaders.resolves([]);
-      const times: number[] = [];
       let attempts = 0;
-      stubThreads(sync, (_msg, reply) => {
-        times.push(Date.now());
+      const { posted } = stubThreads(sync, (_msg, reply) => {
         attempts++;
         reply(attempts < 3 ? { notFound: true, error: 'not found' } : {});
       });
 
-      await sync.sync();
+      const syncing = sync.sync();
+      await drain();
+      expect(posted.length).to.equal(1);
+      clock.tick(999);
+      await drain();
+      expect(posted.length).to.equal(1); // the first retry waits 1 s
+      clock.tick(1);
+      await drain();
+      expect(posted.length).to.equal(2);
+      clock.tick(1999);
+      await drain();
+      expect(posted.length).to.equal(2); // the second waits 2 s
+      clock.tick(1);
+      await drain();
+      expect(posted.length).to.equal(3);
+      await syncing;
 
-      expect(times.length).to.equal(3);
-      expect(times[1] - times[0]).to.be.at.least(25);
-      expect(times[2] - times[1]).to.be.at.least(55);
       expect(callbacks.processBlock.callCount).to.equal(1);
       expect((sync as any).retries.size).to.equal(0); // a fetched block is forgotten, so a later run starts fresh
     });
 
-    it('should not retry once the sync is stopping', async function() {
+    it('should not wait longer than 30 seconds before a retry', async function() {
+      const clock = sandbox.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const { sync, callbacks } = createSync({ threads: 1 });
-      (sync as any).retryBaseMs = 20;
+      callbacks.processBlock.callsFake(async () => undefined);
+      (sync as any).retryBaseMs = 16000; // the second retry would wait 32 s without the limit
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('r', 1));
+      callbacks.getHeaders.resolves([]);
+      let attempts = 0;
+      const { posted } = stubThreads(sync, (_msg, reply) => {
+        attempts++;
+        reply(attempts < 3 ? { notFound: true, error: 'not found' } : {});
+      });
+
+      const syncing = sync.sync();
+      await drain();
+      clock.tick(16000);
+      await drain();
+      expect(posted.length).to.equal(2);
+      clock.tick(29999);
+      await drain();
+      expect(posted.length).to.equal(2);
+      clock.tick(1);
+      await drain();
+      expect(posted.length).to.equal(3);
+      await syncing;
+    });
+
+    it('should not retry once the sync is stopping', async function() {
+      const clock = sandbox.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { sync, callbacks } = createSync({ threads: 1 });
       callbacks.getHeaders.onFirstCall().resolves(headerBatch('r', 1));
       callbacks.getHeaders.resolves([]);
       const { posted } = stubThreads(sync, (_msg, reply) => reply({ notFound: true, error: 'not found' }));
 
       sync.sync().catch(() => undefined);
-      await sleep(10);
+      await drain();
+      expect(posted.length).to.equal(1);
       sync.stop();
-      await sleep(100);
+      clock.tick(60000);
+      await drain();
 
       expect(posted.length).to.equal(1);
     });
@@ -508,7 +570,7 @@ describe('UtxoMultiThreadSync', function() {
       sync.once('INITIALSYNCDONE', () => { done = true; });
 
       const syncing = sync.sync();
-      await settle();
+      await drain();
       sync.stop();
       const outcome = await Promise.race([syncing.then(() => 'ended'), sleep(500).then(() => 'hung')]);
       release();
@@ -529,7 +591,7 @@ describe('UtxoMultiThreadSync', function() {
       stubThreads(sync, (_msg, reply) => reply());
 
       const syncing = sync.sync();
-      await settle();
+      await drain();
       expect(callbacks.getHeaders.callCount).to.equal(1); // 600 blocks are still queued: too early to ask
       sync.stop();
       const outcome = await Promise.race([syncing.then(() => 'ended'), sleep(500).then(() => 'hung')]);
