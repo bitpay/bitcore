@@ -24,6 +24,8 @@ function shouldFire(obj: { wallets?: Array<ObjectID> }) {
   return !onlyWalletEvents || (onlyWalletEvents && obj.wallets && obj.wallets.length > 0);
 }
 const MAX_BATCH_SIZE = 50000;
+// smallest bulkWrite MongoWriteStream sends, so small batches are one command and large ones are still parallel
+const MIN_BULK_WRITE_SIZE = 100;
 // mintTxids per pruneMempool coin query
 const PRUNE_MEMPOOL_QUERY_SIZE = 1000;
 
@@ -166,15 +168,35 @@ export class MempoolTxEventTransform extends Transform {
   }
 }
 
+/**
+ * Pipes source through the transforms and resolves when the last one has finished writing.
+ * Rejects on the first error of any stage, since pipe() doesn't forward errors.
+ */
+function pipeThrough(source: Readable, ...transforms: Transform[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let stream: Readable = source;
+    for (const transform of transforms) {
+      transform.on('error', reject);
+      stream = stream.pipe(transform);
+    }
+    stream.on('finish', () => resolve());
+  });
+}
+
 export class MongoWriteStream extends Transform {
   constructor(private collection: Collection) {
     super({ objectMode: true });
   }
 
   async _transform(data: Array<any>, _, done) {
-    await Promise.all(
-      partition(data, data.length / Config.get().maxPoolSize).map(batch => this.collection.bulkWrite(batch))
-    );
+    const chunkSize = Math.max(MIN_BULK_WRITE_SIZE, Math.ceil(data.length / Config.get().maxPoolSize));
+    // the ops of a stage are independent upserts or updates, so the server needn't stop at the first failure
+    try {
+      await Promise.all(partition(data, chunkSize).map(batch => this.collection.bulkWrite(batch, { ordered: false })));
+    } catch (err) {
+      // without this the rejection is unhandled and the stream (and batchImport) never settles
+      return done(err as Error);
+    }
     done(null, data);
   }
 }
@@ -185,12 +207,16 @@ export class PruneMempoolStream extends Transform {
   }
 
   async _transform(spendOps: Array<SpendOp>, _, done) {
-    await TransactionStorage.pruneMempool({
-      chain: this.chain,
-      network: this.network,
-      initialSyncComplete: this.initialSyncComplete,
-      spendOps
-    });
+    try {
+      await TransactionStorage.pruneMempool({
+        chain: this.chain,
+        network: this.network,
+        initialSyncComplete: this.initialSyncComplete,
+        spendOps
+      });
+    } catch (err) {
+      return done(err as Error);
+    }
     done(null, spendOps);
   }
 }
@@ -231,29 +257,26 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
     });
 
     this.streamMintOps({ ...params, mintStream });
-    await new Promise(r =>
-      mintStream
-        .pipe(new MempoolSafeTransform(height))
-        .pipe(new MongoWriteStream(CoinStorage.collection))
-        .pipe(new MempoolCoinEventTransform(height))
-        .on('finish', r)
+    await pipeThrough(
+      mintStream,
+      new MempoolSafeTransform(height),
+      new MongoWriteStream(CoinStorage.collection),
+      new MempoolCoinEventTransform(height)
     );
 
     this.streamSpendOps({ ...params, spentStream });
-    await new Promise(r =>
-      spentStream
-        .pipe(new PruneMempoolStream(chain, network, initialSyncComplete))
-        .pipe(new MongoWriteStream(CoinStorage.collection))
-        .on('finish', r)
+    await pipeThrough(
+      spentStream,
+      new PruneMempoolStream(chain, network, initialSyncComplete),
+      new MongoWriteStream(CoinStorage.collection)
     );
 
     this.streamTxOps({ ...params, txs: params.txs as TaggedBitcoinTx[], txStream });
-    await new Promise(r =>
-      txStream
-        .pipe(new MempoolSafeTransform(height))
-        .pipe(new MongoWriteStream(TransactionStorage.collection))
-        .pipe(new MempoolTxEventTransform(height))
-        .on('finish', r)
+    await pipeThrough(
+      txStream,
+      new MempoolSafeTransform(height),
+      new MongoWriteStream(TransactionStorage.collection),
+      new MempoolTxEventTransform(height)
     );
   }
 
