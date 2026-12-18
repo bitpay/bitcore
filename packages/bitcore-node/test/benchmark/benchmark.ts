@@ -40,6 +40,7 @@ function generateBlock(blockSizeMb: number, previousBlock?: BitcoinBlockType): B
       return { length: 264 } as Buffer;
     },
     header: {
+      toBuffer: () => Buffer.alloc(80),
       toObject: () => {
         return {
           hash: randomHash(),
