@@ -14,7 +14,7 @@ import { createWalletLimiter } from './routes/middleware/createWalletLimiter';
 import { registerMoralisRoutes } from './routes/moralis';
 import { registerNotificationRoutes } from './routes/notifications';
 import { registerServiceRoutes } from './routes/services';
-import { createEstimateFeeLimiter, createTransakOtpLimiter, setupAppMiddleware } from './routes/setup';
+import { createBanxaCreateOrderLimiter, createEstimateFeeLimiter, createTransakOtpLimiter, setupAppMiddleware } from './routes/setup';
 import { registerTransactionRoutes } from './routes/transactions';
 import { TssRouter } from './routes/tss';
 import { registerWalletDataRoutes } from './routes/walletdata';
@@ -123,7 +123,8 @@ export class ExpressApp {
       getServerWithAuth,
       setPublicCache,
       returnError,
-      transakOtpLimiter: createTransakOtpLimiter(opts)
+      transakOtpLimiter: createTransakOtpLimiter(opts),
+      banxaCreateOrderLimiter: createBanxaCreateOrderLimiter(opts)
     });
 
     registerMoralisRoutes(router, {

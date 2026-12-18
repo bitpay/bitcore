@@ -273,7 +273,8 @@ const Config = (): any => {
     },
     suspendedChains: [],
     staticRoot: '/tmp/static',
-    // banxa : {
+    // webProxyCopayerIds: ['web_proxy_copayer_id_here'],
+    // banxa: {
     //   webhooksEnabled: false,
     //   sandbox: {
     //     api: 'https://bitpay.banxa-sandbox.com/api',

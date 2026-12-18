@@ -9,7 +9,9 @@ import { WalletService } from '../../../src/lib/server';
 import * as TestData from '../../testdata';
 import helpers from '../helpers';
 import config from '../../../src/config';
+import { Defaults } from '../../../src/lib/common/defaults';
 import logger from '../../../src/lib/logger';
+import { createBanxaCreateOrderLimiter } from '../../../src/lib/routes/setup';
 
 const should = chai.should();
 
@@ -476,6 +478,110 @@ describe('Banxa integration', () => {
       } catch (err) {
         err.message.should.equal('Banxa missing credentials');
       }
+    });
+  });
+
+  describe('#createBanxaCreateOrderLimiter', () => {
+    const orderReq = ({ identity, ip }: { identity?: string; ip: string }) => {
+      const headers = { ...(identity && { 'x-identity': identity }) };
+      return { ip, headers, header: (name: string) => headers[name.toLowerCase()], body: {} };
+    };
+    const orderRes = () => ({
+      statusCode: 200,
+      setHeader: () => {},
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json: () => {},
+      end: () => {},
+      format(handlers) {
+        handlers.json();
+      },
+    });
+    const max = Defaults.RateLimit.banxaCreateOrder.max;
+    const webProxyMax = Defaults.RateLimit.banxaCreateOrderWebProxy.max;
+    let webProxyCopayerIds;
+
+    beforeEach(() => {
+      sandbox.stub(logger, 'info');
+      webProxyCopayerIds = config.webProxyCopayerIds;
+      config.webProxyCopayerIds = ['webProxyCopayer'];
+    });
+
+    afterEach(() => {
+      config.webProxyCopayerIds = webProxyCopayerIds;
+    });
+
+    it('should count by copayer across IPs and return 429 over the limit', () => {
+      const limiter = createBanxaCreateOrderLimiter({});
+      const next = sinon.spy();
+      let res;
+      for (let i = 0; i <= max; i++) {
+        res = orderRes();
+        limiter(orderReq({ identity: 'copayer1', ip: `203.0.113.${i}` }), res, next);
+      }
+      next.callCount.should.equal(max);
+      next.alwaysCalledWithExactly().should.equal(true);
+      res.statusCode.should.equal(429);
+    });
+
+    it('should count each copayer separately', () => {
+      const limiter = createBanxaCreateOrderLimiter({});
+      const next = sinon.spy();
+      for (let i = 0; i < max; i++) {
+        limiter(orderReq({ identity: 'copayer1', ip: '203.0.113.1' }), orderRes(), next);
+      }
+      const res = orderRes();
+      limiter(orderReq({ identity: 'copayer2', ip: '203.0.113.1' }), res, next);
+      next.callCount.should.equal(max + 1);
+      res.statusCode.should.equal(200);
+    });
+
+    it('should apply the web proxy limit to the configured web proxy copayers', () => {
+      const limiter = createBanxaCreateOrderLimiter({});
+      const next = sinon.spy();
+      let res;
+      for (let i = 0; i <= webProxyMax; i++) {
+        res = orderRes();
+        limiter(orderReq({ identity: 'webProxyCopayer', ip: '198.51.100.7' }), res, next);
+      }
+      next.callCount.should.equal(webProxyMax);
+      res.statusCode.should.equal(429);
+    });
+
+    it('should keep the copayer limit for copayers that are not the web proxy', () => {
+      const limiter = createBanxaCreateOrderLimiter({});
+      const next = sinon.spy();
+      for (let i = 0; i < max; i++) {
+        limiter(orderReq({ identity: 'webProxyCopayer', ip: '198.51.100.7' }), orderRes(), next);
+      }
+      let res;
+      for (let i = 0; i <= max; i++) {
+        res = orderRes();
+        limiter(orderReq({ identity: 'copayer1', ip: '198.51.100.7' }), res, next);
+      }
+      next.callCount.should.equal(2 * max);
+      res.statusCode.should.equal(429);
+    });
+
+    it('should not limit when webProxyCopayerIds is not set', () => {
+      delete config.webProxyCopayerIds;
+      const limiter = createBanxaCreateOrderLimiter({});
+      const next = sinon.spy();
+      for (let i = 0; i <= max; i++) {
+        limiter(orderReq({ identity: 'copayer1', ip: '203.0.113.1' }), orderRes(), next);
+      }
+      next.callCount.should.equal(max + 1);
+    });
+
+    it('should not limit when the rate limiter is disabled', () => {
+      const limiter = createBanxaCreateOrderLimiter({ ignoreRateLimiter: true });
+      const next = sinon.spy();
+      for (let i = 0; i <= max; i++) {
+        limiter(orderReq({ identity: 'copayer1', ip: '203.0.113.1' }), orderRes(), next);
+      }
+      next.callCount.should.equal(max + 1);
     });
   });
 

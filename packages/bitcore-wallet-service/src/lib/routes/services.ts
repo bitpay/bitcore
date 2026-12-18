@@ -15,6 +15,7 @@ interface RouteContext {
   setPublicCache: (res: express.Response, seconds: number) => void;
   returnError: Types.ReturnErrorFn;
   transakOtpLimiter: express.Handler;
+  banxaCreateOrderLimiter: express.Handler;
 }
 
 type RouteHandler = (server: WalletService) => Promise<any> | any;
@@ -67,7 +68,7 @@ function respondWithAuthServer(req, res, context: RouteContext, handler: RouteHa
 }
 
 export function registerServiceRoutes(router: express.Router, context: RouteContext) {
-  const { setPublicCache, transakOtpLimiter } = context;
+  const { setPublicCache, transakOtpLimiter, banxaCreateOrderLimiter } = context;
 
   const transakCorsOptions = {
     origin: (origin, cb) => {
@@ -232,7 +233,7 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
     });
   });
 
-  router.post('/v1/service/banxa/createOrder', (req, res) => {
+  router.post('/v1/service/banxa/createOrder', banxaCreateOrderLimiter, (req, res) => {
     respondWithAuthServer(req, res, context, server => {
       return server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
     });

@@ -358,6 +358,18 @@ export const Defaults = {
       delayMs: 0,
       max: 10,
       message: 'Too many Transak verification requests, please try again later'
+    },
+    banxaCreateOrder: {
+      windowMs: 60 * 60 * 1000,
+      delayMs: 0,
+      max: 20,
+      message: 'Too many Banxa orders, please try again later'
+    },
+    banxaCreateOrderWebProxy: {
+      windowMs: 60 * 60 * 1000,
+      delayMs: 0,
+      max: 500,
+      message: 'Too many Banxa orders, please try again later'
     }
 
     // otherPosts: {
