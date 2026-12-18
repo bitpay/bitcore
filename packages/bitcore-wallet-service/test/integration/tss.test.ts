@@ -329,7 +329,7 @@ describe('TSS', function() {
     });
     if (version <= 1.1) {
       // authPublicKeys did not exist before v1.2. Make sure the legacy path doesn't rely on it.
-      delete doc.authPublicKeys;
+      delete (doc as Partial<typeof doc>).authPublicKeys;
     }
     for (const partyId of registered) {
       doc.authPublicKeys[partyId] = authPubKey(partyId);
@@ -1377,7 +1377,7 @@ describe('TSS', function() {
           };
           const bothInserting = meetingPoint();
           const bothRefetched = meetingPoint();
-          let rivalStored: Promise<unknown>;
+          let rivalStored: Promise<unknown> | undefined;
           let refetches = 0;
 
           const insert = sandbox.stub(BWS.Storage.prototype, 'storeTssSigSession');

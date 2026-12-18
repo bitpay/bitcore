@@ -100,7 +100,7 @@ describe('Wallet reads', function() {
       await call(server, 'createAddress');
       await helpers.stubUtxos(server, wallet, [1], { tokenAddress: TOKEN_ADDRESS });
       // the token address each balance call saw, read when it was made
-      const seen = [];
+      const seen: any[] = [];
       const getBalance = blockchainExplorer.getBalance;
       sinon.stub(blockchainExplorer, 'getBalance').callsFake((w: any, cb) => {
         seen.push(w.tokenAddress || null);

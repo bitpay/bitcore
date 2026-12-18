@@ -401,7 +401,7 @@ describe('Moralis integration', () => {
       req.body.chain = 'devnet';
 
       await server.moralisGetSolWalletPortfolio(req);
-      stub.getCall(0).args[0].network.should.equal('testnet');
+      stub.getCall(0).args[0].network!.should.equal('testnet');
     });
 
     it('should map hex-encoded and numeric chain ids to the matching network', async () => {
@@ -409,12 +409,12 @@ describe('Moralis integration', () => {
 
       req.body.chain = '0x66';
       await server.moralisGetSolWalletPortfolio(req);
-      stub.getCall(0).args[0].network.should.equal('testnet');
+      stub.getCall(0).args[0].network!.should.equal('testnet');
 
       req.body.chain = undefined;
       req.body.network = 101; // 0x65
       await server.moralisGetSolWalletPortfolio(req);
-      stub.getCall(1).args[0].network.should.equal('devnet');
+      stub.getCall(1).args[0].network!.should.equal('devnet');
     });
   });
 

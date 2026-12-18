@@ -21,14 +21,14 @@ describe('TxProposal', function() {
       const createAta = { owner: 'owner', tokenProgram: 'program', rentLamports: 2039280, extra: 'dropped' };
       const opts = aTxpOpts();
       const txp = TxProposal.create({ ...opts, outputs: [{ ...opts.outputs[0], createAta }, opts.outputs[1]] } as any);
-      txp.outputs[0].createAta.should.deep.equal({ owner: 'owner', tokenProgram: 'program', rentLamports: 2039280 });
+      txp.outputs[0].createAta!.should.deep.equal({ owner: 'owner', tokenProgram: 'program', rentLamports: 2039280 });
       should.not.exist(txp.outputs[1].createAta);
     });
 
     it('should omit an unset createAta.tokenProgram', function() {
       const opts = aTxpOpts();
       const txp = TxProposal.create({ ...opts, outputs: [{ ...opts.outputs[0], createAta: { owner: 'owner', rentLamports: 1 } }] } as any);
-      txp.outputs[0].createAta.should.deep.equal({ owner: 'owner', rentLamports: 1 });
+      txp.outputs[0].createAta!.should.deep.equal({ owner: 'owner', rentLamports: 1 });
     });
   });
 
@@ -127,7 +127,7 @@ describe('TxProposal', function() {
       formatted.sign('1', theSignatures, theXPub, 'number');
       formatted.sign('2', theSignatures, theXPub, 'number');
 
-      formatted.raw.should.deep.equal(plain.raw);
+      formatted.raw!.should.deep.equal(plain.raw);
       formatted.txid.should.equal(plain.txid);
     });
   });
@@ -196,10 +196,10 @@ describe('TxProposal', function() {
     it('should format createAta.rentLamports', function() {
       const outputs = [{ ...aTXP().outputs[0], createAta: { owner: 'owner', rentLamports: 2039280 } }, aTXP().outputs[1]];
       const t = TxProposal.fromObj({ ...aTXP(), outputs } as any);
-      TxProposal.formatNumbers(t, 'string').outputs[0].createAta.rentLamports.should.equal('2039280');
-      TxProposal.formatNumbers(t, 'bigint').outputs[0].createAta.rentLamports.should.equal(2039280n);
+      TxProposal.formatNumbers(t, 'string').outputs[0].createAta!.rentLamports.should.equal('2039280');
+      TxProposal.formatNumbers(t, 'bigint').outputs[0].createAta!.rentLamports.should.equal(2039280n);
       const asString = TxProposal.formatNumbers(t, 'string');
-      TxProposal.formatNumbers(asString, 'number').outputs[0].createAta.rentLamports.should.equal(2039280);
+      TxProposal.formatNumbers(asString, 'number').outputs[0].createAta!.rentLamports.should.equal(2039280);
       should.not.exist(TxProposal.formatNumbers(t, 'string').outputs[1].createAta);
     });
 
@@ -370,7 +370,7 @@ const aTXP = function() {
     walletN: 2,
     addressType: 'P2SH',
     status: 'pending' as const,
-    actions: [],
+    actions: [] as any[],
     fee: 10000,
     outputs: [{
       toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',

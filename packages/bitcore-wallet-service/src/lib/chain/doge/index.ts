@@ -86,7 +86,7 @@ export class DogeChain extends BtcChain implements IChain {
       logger.debug('Big input threshold ' + Utils.formatAmountInBtc(bigInputThreshold));
 
 
-      const partitions = [[], []];
+      const partitions: any[][] = [[], []];
       for (const utxo of utxos) {
         if (utxo.satoshis > bigInputThreshold) {
           partitions[0].push(utxo);
@@ -103,7 +103,7 @@ export class DogeChain extends BtcChain implements IChain {
 
       let total = 0;
       let netTotal = -baseTxpFee;
-      let selected = [];
+      let selected: any[] = [];
       let fee;
       let error;
 
@@ -309,7 +309,7 @@ export class DogeChain extends BtcChain implements IChain {
         amount: 0,
         fee: 0,
         feePerKb: 0,
-        inputs: [],
+        inputs: [] as any[],
         utxosBelowFee: 0,
         amountBelowFee: 0,
         utxosAboveMaxSize: 0,
@@ -343,7 +343,7 @@ export class DogeChain extends BtcChain implements IChain {
         const sizePerInput = this.getEstimatedSizeForSingleInput(txp, { conservativeEstimation: true });
         const feePerInput = (sizePerInput * txp.feePerKb) / 1000;
 
-        const partitionedByAmount = [[], []];
+        const partitionedByAmount: any[][] = [[], []];
         for (const input of inputs) {
           if (input.satoshis > feePerInput) {
             partitionedByAmount[0].push(input);

@@ -16,7 +16,7 @@ const should = chai.should();
 const SHARED = [Object.prototype, Object, Function.prototype];
 const ownNames = () => SHARED.map(o => new Set(Object.getOwnPropertyNames(o)));
 const undoWritesSince = (before: Array<Set<string>>): string[] => {
-  const written = [];
+  const written: string[] = [];
   for (const [i, o] of SHARED.entries()) {
     for (const name of Object.getOwnPropertyNames(o).filter(n => !before[i].has(n))) {
       written.push(name);
@@ -34,7 +34,7 @@ describe('WalletService#_getBlockchainExplorer', function() {
   before(async function() {
     ({ storage } = await helpers.before());
     // undoWritesSince() compares against a snapshot, so make sure the snapshot starts clean
-    const inherited = [];
+    const inherited: string[] = [];
     for (const key in {}) inherited.push(key);
     inherited.should.deep.equal([]);
   });
@@ -43,7 +43,7 @@ describe('WalletService#_getBlockchainExplorer', function() {
     await helpers.beforeEach();
     server = new WalletService();
     // helpers.before() installs a mock explorer for every server; these tests exercise the real lookup
-    server.blockchainExplorer = undefined;
+    server.blockchainExplorer = undefined!;
   });
 
   afterEach(function() {
@@ -57,17 +57,17 @@ describe('WalletService#_getBlockchainExplorer', function() {
   it('should return the configured explorer instance when there is one', function() {
     const explorer = helpers.getBlockchainExplorer();
     server.blockchainExplorer = explorer;
-    server._getBlockchainExplorer('btc', 'livenet').should.equal(explorer);
+    server._getBlockchainExplorer('btc', 'livenet')!.should.equal(explorer);
   });
 
   it('should use the url configured for the chain and network', function() {
     server.blockchainExplorerOpts = { btc: { livenet: { url: 'http://localhost:1234' } } };
-    server._getBlockchainExplorer('btc', 'livenet').baseUrl.should.equal('http://localhost:1234/api/BTC/mainnet');
+    server._getBlockchainExplorer('btc', 'livenet')!.baseUrl.should.equal('http://localhost:1234/api/BTC/mainnet');
   });
 
   it('should match the chain case-insensitively', function() {
     server.blockchainExplorerOpts = { btc: { livenet: { url: 'http://localhost:1234' } } };
-    server._getBlockchainExplorer('BTC', 'livenet').baseUrl.should.equal('http://localhost:1234/api/BTC/mainnet');
+    server._getBlockchainExplorer('BTC', 'livenet')!.baseUrl.should.equal('http://localhost:1234/api/BTC/mainnet');
   });
 
   it('should use the provider configured for the chain and network', function() {
@@ -81,19 +81,19 @@ describe('WalletService#_getBlockchainExplorer', function() {
 
   it('should fall back to options configured for the network alone, without their provider', function() {
     server.blockchainExplorerOpts = { livenet: { url: 'http://localhost:4321', provider: 'dummy' } };
-    server._getBlockchainExplorer('btc', 'livenet').baseUrl.should.equal('http://localhost:4321/api/BTC/mainnet');
+    server._getBlockchainExplorer('btc', 'livenet')!.baseUrl.should.equal('http://localhost:4321/api/BTC/mainnet');
   });
 
   it('should use the default url when nothing is configured for the chain and network', function() {
     server.blockchainExplorerOpts = { btc: { livenet: { url: 'http://localhost:1234' } } };
-    server._getBlockchainExplorer('eth', 'sepolia').baseUrl.should.equal('https://api-eth.bitcore.io/api/ETH/sepolia');
+    server._getBlockchainExplorer('eth', 'sepolia')!.baseUrl.should.equal('https://api-eth.bitcore.io/api/ETH/sepolia');
     server.blockchainExplorerOpts = undefined;
-    server._getBlockchainExplorer('eth', 'sepolia').baseUrl.should.equal('https://api-eth.bitcore.io/api/ETH/sepolia');
+    server._getBlockchainExplorer('eth', 'sepolia')!.baseUrl.should.equal('https://api-eth.bitcore.io/api/ETH/sepolia');
   });
 
   it('should look up the options by the given network and pass the chain-specific network name on', function() {
     server.blockchainExplorerOpts = { eth: { testnet: { url: 'http://localhost:1234' } } };
-    server._getBlockchainExplorer('eth', 'testnet').baseUrl.should.equal('http://localhost:1234/api/ETH/sepolia');
+    server._getBlockchainExplorer('eth', 'testnet')!.baseUrl.should.equal('http://localhost:1234/api/ETH/sepolia');
   });
 
   it('should log and return nothing when no explorer can be built', function() {

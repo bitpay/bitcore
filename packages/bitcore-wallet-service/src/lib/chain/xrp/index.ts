@@ -32,7 +32,7 @@ export class XrpChain implements IChain {
       reserve: balance > 0 ? reserve : 0,
       availableAmount: balance - activatedLocked,
       availableConfirmedAmount: confirmed - activatedLocked,
-      byAddress: []
+      byAddress: [] as any[]
     };
     return convertedBalance;
   }
@@ -55,6 +55,7 @@ export class XrpChain implements IChain {
 
   getWalletBalance(server: WalletService, wallet: IWallet, opts, cb) {
     const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network);
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
     bc.getBalance(wallet, (err, balance) => {
       if (err) {
         return cb(err);
@@ -69,13 +70,13 @@ export class XrpChain implements IChain {
             return sum + BigInt(txp.amount || 0) + BigInt(txp.fee || 0);
           }, 0n) || 0n;
           const convertedBalance = this.convertBitcoreBalance(balance, Number(lockedSum), reserve);
-          server.storage.fetchAddressesPage(server.walletId, { limit: 1 }, (err, addresses: IAddress[]) => {
+          server.storage.fetchAddressesPage(server.walletId, { limit: 1 }, (err, addresses?: IAddress[]) => {
             if (err) return cb(err);
-            if (addresses.length > 0) {
+            if (addresses!.length > 0) {
               const byAddress = [
                 {
-                  address: addresses[0].address,
-                  path: addresses[0].path,
+                  address: addresses![0].address,
+                  path: addresses![0].path,
                   amount: convertedBalance.totalAmount
                 }
               ];
@@ -151,7 +152,7 @@ export class XrpChain implements IChain {
   getBitcoreTx(txp, opts = { signed: true }) {
     const { destinationTag, outputs, outputOrder, multiTx } = txp;
     const chain = 'XRP';
-    const unsignedTxs = [];
+    const unsignedTxs: any[] = [];
     const length = multiTx ? outputOrder.length : outputs.length;
     for (let index = 0; index < length; index++) {
       let outputIdx = index;
@@ -270,8 +271,8 @@ export class XrpChain implements IChain {
     const chain = 'XRP'; // TODO use lowercase always to avoid confusion
     const network = tx.network || tx.toObject().network;
     const unsignedTxs = tx.uncheckedSerialize();
-    const signedTxs = [];
-    const txids = [];
+    const signedTxs: any[] = [];
+    const txids: any[] = [];
     for (let index = 0; index < signatures.length; index++) {
       const pubKey = new BitcoreLib.HDPublicKey(xpub).deriveChild(inputPaths[index] || 'm/0/0').publicKey.toString();
       if (Deriver.getAddress(chain, network, pubKey) !== tx.toObject().from) { // sanity check
@@ -334,6 +335,7 @@ export class XrpChain implements IChain {
 
   getReserve(server: WalletService, wallet: IWallet, cb: (err?, reserve?: number) => void) {
     const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network);
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
     bc.getReserve((err, reserve) => {
       if (err) {
         return cb(err);

@@ -109,7 +109,7 @@ export class TssSigGenModel implements ITssSigGenModel {
   static create(params: { id: string; message: ITssSigMessageObject; m: number; copayerId: string; version: number; timeLimit?: number }): TssSigGenModel {
     const { id, message, m, copayerId, version } = params;
     const { partyId } = message;
-    const timeLimit = parseFloat(params.timeLimit?.toString());
+    const timeLimit = parseFloat(String(params.timeLimit));
     $.checkArgument(!timeLimit || (Number.isFinite(timeLimit) && timeLimit > 0), 'Time limit must be a positive number');
 
     const MAX_TIME_LIMIT = 7 * 24 * 60; // 7 days in minutes

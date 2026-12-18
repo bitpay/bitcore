@@ -282,7 +282,7 @@ describe('CoinGecko integration', function() {
 
       const data = await getTokens({ params: { chain: 'pol' } });
       should.exist(data);
-      platformSeen.should.equal('polygon-pos');
+      platformSeen!.should.equal('polygon-pos');
     });
 
     it('should return error if coinGecko is commented in config', async () => {
@@ -343,8 +343,8 @@ describe('CoinGecko integration', function() {
       const data = await getMarketStats({ coin: 'btc' }, 'ARS');
       should.exist(data);
       data.should.have.length(1);
-      data[0].about.should.equal('About BTC');
-      data[0].low52w.should.equal(90);
+      data[0].about!.should.equal('About BTC');
+      data[0].low52w!.should.equal(90);
     });
 
     it('should resolve native Arc market stats and fiat rates to USDC', async () => {
@@ -353,7 +353,7 @@ describe('CoinGecko integration', function() {
       parseRequestedIdsFromMarketsUrl(getSpy.firstCall.args[0]).should.deep.equal(['usd-coin']);
 
       await getFiatRates({ coin: 'arc' });
-      matchCoinIdFromMarketChartUrl(getSpy.lastCall.args[0]).should.equal('usd-coin');
+      matchCoinIdFromMarketChartUrl(getSpy.lastCall.args[0])!.should.equal('usd-coin');
     });
 
     it('should reject non-default coin symbols without tokenAddress', async () => {

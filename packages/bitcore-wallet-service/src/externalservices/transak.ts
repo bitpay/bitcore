@@ -231,7 +231,7 @@ export class TransakService {
             logger.warn(`Transak partner token lock not acquired: ${err.message || err}`);
             return resolve(null);
           }
-          return resolve(release);
+          return resolve(release!);
         }
       );
     });
@@ -311,7 +311,7 @@ export class TransakService {
    */
   private async checkPartnerTokenCache(id: string, staleToken?: string): Promise<string | null> {
     const cached = await this.readCachedPartnerToken(id);
-    if (this.isUsablePartnerToken(cached, staleToken)) return cached.accessToken;
+    if (this.isUsablePartnerToken(cached, staleToken)) return cached!.accessToken;
 
     if (staleToken && cached?.accessToken === staleToken
       && Date.now() - (cached.fetchedAt || 0) < PARTNER_TOKEN_MIN_FORCED_REFRESH_AGE) {
@@ -332,7 +332,7 @@ export class TransakService {
     const id = this.partnerTokenId(keys);
 
     const cached = await this.readCachedPartnerToken(id);
-    if (this.isUsablePartnerToken(cached, staleToken)) return cached.accessToken;
+    if (this.isUsablePartnerToken(cached, staleToken)) return cached!.accessToken;
 
     try {
       return await this.refreshPartnerToken(keys, userIp, id, staleToken);
@@ -343,7 +343,7 @@ export class TransakService {
       const current = await this.readCachedPartnerToken(id);
       if (this.isUnexpiredPartnerToken(current, staleToken)) {
         logger.warn(`Transak partner token refresh unavailable; using current token: ${err?.message || err}`);
-        return current.accessToken;
+        return current!.accessToken;
       }
       throw err;
     }
@@ -358,7 +358,7 @@ export class TransakService {
       // Never refresh without the lock: if the holder is slow, every waiter
       // would time out together and refresh at once.
       const afterWait = await this.readCachedPartnerToken(id);
-      if (this.isUsablePartnerToken(afterWait, staleToken)) return afterWait.accessToken;
+      if (this.isUsablePartnerToken(afterWait, staleToken)) return afterWait!.accessToken;
       throw new ClientError('Failed to get Transak access token');
     }
 

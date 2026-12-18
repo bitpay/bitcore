@@ -221,7 +221,7 @@ describe('V8', () => {
 
       be.estimateFee({ chain: 'bch', network: 'livenet', nbBlocks: 5 }, (err, fee) => {
         should.not.exist(err);
-        fee.should.equal(0.00017349);
+        fee!.should.equal(0.00017349);
         get.calledOnce.should.equal(true);
         get.firstCall.args[0].should.equal('http://dummy/dummyPath/BCH/mainnet/fee/5');
         return done();
@@ -245,7 +245,7 @@ describe('V8', () => {
 
       be.estimateFee({ chain: 'bch', network: 'livenet', nbBlocks: 3 }, (err, fee) => {
         should.not.exist(err);
-        fee.should.equal(0.00017349);
+        fee!.should.equal(0.00017349);
         return done();
       });
     });
@@ -256,7 +256,7 @@ describe('V8', () => {
 
       be.estimateFee({ chain: 'bch', network: 'livenet' }, (err, fee) => {
         should.not.exist(err);
-        fee.should.equal(0.00017349);
+        fee!.should.equal(0.00017349);
         get.firstCall.args[0].should.equal('http://dummy/dummyPath/BCH/mainnet/fee/2');
         return done();
       });
@@ -268,7 +268,7 @@ describe('V8', () => {
 
       be.estimateFee({ chain: 'eth', network: 'livenet', nbBlocks: 1, txType: 2 }, (err, fee) => {
         should.not.exist(err);
-        fee.should.equal(30000000000);
+        fee!.should.equal(30000000000);
         get.firstCall.args[0].should.equal('http://dummy/dummyPath/BCH/mainnet/fee/1?txType=2');
         return done();
       });
@@ -291,7 +291,7 @@ describe('V8', () => {
 
       be.estimateFee({ chain: 'bch', network: 'livenet', nbBlocks: 1 }, (err, fee) => {
         should.exist(err);
-        err.message.should.equal('boom');
+        err!.message.should.equal('boom');
         should.not.exist(fee);
         return done();
       });
@@ -314,7 +314,7 @@ describe('V8', () => {
 
       be.estimatePriorityFee({ percentile: 25 }, (err, fee) => {
         should.not.exist(err);
-        fee.should.equal(1500000000);
+        fee!.should.equal(1500000000);
         get.calledOnce.should.equal(true);
         get.firstCall.args[0].should.equal('http://dummy/dummyPath/ETH/mainnet/priorityFee/25');
         return done();
@@ -327,7 +327,7 @@ describe('V8', () => {
 
       be.estimatePriorityFee({ percentile: 25 }, (err, fee) => {
         should.not.exist(err);
-        fee.should.equal(0);
+        fee!.should.equal(0);
         return done();
       });
     });
@@ -360,7 +360,7 @@ describe('V8', () => {
 
       be.estimatePriorityFee({ percentile: 25 }, (err, fee) => {
         should.exist(err);
-        err.message.should.equal('boom');
+        err!.message.should.equal('boom');
         should.not.exist(fee);
         return done();
       });
@@ -515,7 +515,7 @@ describe('V8', () => {
           paging: 'txid',
           direction: 1,
           limit: 10_000,
-          since: firstPage.at(-1).txid
+          since: firstPage.at(-1)!.txid
         });
         done();
       });

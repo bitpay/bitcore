@@ -154,9 +154,9 @@ describe('Wallet service', function() {
           walletId: '123',
         }, function(err, server) {
           should.not.exist(err);
-          server.walletId.should.equal(wallet.id);
-          server.copayerId.should.equal(wallet.copayers[0].id);
-          server.clientVersion.should.equal('bwc-2.0.0');
+          server!.walletId.should.equal(wallet.id);
+          server!.copayerId.should.equal(wallet.copayers[0].id);
+          server!.clientVersion.should.equal('bwc-2.0.0');
           done();
         });
       });
@@ -214,8 +214,8 @@ describe('Wallet service', function() {
           }, function(err, server) {
             should.not.exist(err);
             // AQUI
-            server.walletId.should.equal('123');
-            server.copayerId.should.equal(wallet.copayers[0].id);
+            server!.walletId.should.equal('123');
+            server!.copayerId.should.equal(wallet.copayers[0].id);
             done();
           });
         });
@@ -243,9 +243,9 @@ describe('Wallet service', function() {
             walletId: '123',
           }, function(err, server) {
             should.not.exist(err);
-            server.walletId.should.not.equal('123');
-            server.copayerIsMarketingStaff.should.equal(true);
-            server.copayerId.should.equal(wallet.copayers[0].id);
+            server!.walletId.should.not.equal('123');
+            server!.copayerIsMarketingStaff.should.equal(true);
+            server!.copayerId.should.equal(wallet.copayers[0].id);
             done();
           });
 
@@ -349,8 +349,8 @@ describe('Wallet service', function() {
           }, function(err, server2) {
             should.not.exist(err);
             should.exist(server2);
-            server2.copayerId.should.equal(server.copayerId);
-            server2.walletId.should.equal(server.walletId);
+            server2!.copayerId.should.equal(server.copayerId);
+            server2!.walletId.should.equal(server.walletId);
             done();
           });
         });
@@ -640,8 +640,8 @@ describe('Wallet service', function() {
         should.not.exist(err);
         server.storage.fetchWallet(walletId, function(err, wallet) {
           should.not.exist(err);
-          wallet.id.should.equal(walletId);
-          wallet.name.should.equal('my wallet');
+          wallet!.id.should.equal(walletId);
+          wallet!.name.should.equal('my wallet');
           done();
         });
       });
@@ -659,8 +659,8 @@ describe('Wallet service', function() {
         should.not.exist(err);
         server.storage.fetchWallet('1234', function(err, wallet) {
           should.not.exist(err);
-          wallet.id.should.equal(walletId);
-          wallet.name.should.equal('my wallet');
+          wallet!.id.should.equal(walletId);
+          wallet!.name.should.equal('my wallet');
           done();
         });
       });
@@ -858,7 +858,7 @@ describe('Wallet service', function() {
         should.not.exist(err);
         server.storage.fetchWallet(walletId, function(err, wallet) {
           should.not.exist(err);
-          wallet.coin.should.equal('bch');
+          wallet!.coin.should.equal('bch');
           done();
         });
       });
@@ -877,8 +877,8 @@ describe('Wallet service', function() {
         should.not.exist(err);
         server.storage.fetchWallet(walletId, function(err, wallet) {
           should.not.exist(err);
-          wallet.addressType.should.equal('P2WPKH');
-          wallet.coin.should.equal('btc');
+          wallet!.addressType.should.equal('P2WPKH');
+          wallet!.coin.should.equal('btc');
           done();
         });
       });
@@ -897,8 +897,8 @@ describe('Wallet service', function() {
         should.not.exist(err);
         server.storage.fetchWallet(walletId, function(err, wallet) {
           should.not.exist(err);
-          wallet.addressType.should.equal('P2WSH');
-          wallet.coin.should.equal('btc');
+          wallet!.addressType.should.equal('P2WSH');
+          wallet!.coin.should.equal('btc');
           done();
         });
       });
@@ -918,8 +918,8 @@ describe('Wallet service', function() {
         should.not.exist(err);
         server.storage.fetchWallet(walletId, function(err, wallet) {
           should.not.exist(err);
-          wallet.addressType.should.equal('P2TR');
-          wallet.coin.should.equal('btc');
+          wallet!.addressType.should.equal('P2TR');
+          wallet!.coin.should.equal('btc');
           done();
         });
       });
@@ -965,10 +965,10 @@ describe('Wallet service', function() {
             should.exist(walletId);
             server.storage.fetchWallet(walletId, function(err, wallet) {
               should.not.exist(err);
-              wallet.id.should.equal(walletId);
-              wallet.name.should.equal('my wallet');
-              wallet.chain.should.equal(c);
-              wallet.coin.should.equal(c);
+              wallet!.id.should.equal(walletId);
+              wallet!.name.should.equal('my wallet');
+              wallet!.chain.should.equal(c);
+              wallet!.coin.should.equal(c);
               done();
             });
           });
@@ -995,8 +995,8 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.storage.fetchWallet(wid, function(err, wallet) {
             should.not.exist(err);
-            wallet.derivationStrategy.should.equal('BIP44');
-            wallet.addressType.should.equal('P2PKH');
+            wallet!.derivationStrategy.should.equal('BIP44');
+            wallet!.addressType.should.equal('P2PKH');
             done();
           });
         });
@@ -1013,8 +1013,8 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.storage.fetchWallet(wid, function(err, wallet) {
             should.not.exist(err);
-            wallet.derivationStrategy.should.equal('BIP44');
-            wallet.addressType.should.equal('P2SH');
+            wallet!.derivationStrategy.should.equal('BIP44');
+            wallet!.addressType.should.equal('P2SH');
             done();
           });
         });
@@ -1052,7 +1052,7 @@ describe('Wallet service', function() {
         });
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
-          const copayerId = result.copayerId;
+          const copayerId = result!.copayerId;
           helpers.getAuthServer(copayerId).then(function(server) {
             server.getWallet({}, function(err, wallet) {
               wallet.id.should.equal(walletId);
@@ -1088,7 +1088,7 @@ describe('Wallet service', function() {
         });
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
-          const copayerId = result.copayerId;
+          const copayerId = result!.copayerId;
           helpers.getAuthServer(copayerId).then(function(server) {
             server.getStatus({
               includeExtendedInfo: true
@@ -1120,7 +1120,7 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
           should.exist(result);
-          should.exist(result.copayerId);
+          should.exist(result!.copayerId);
           done();
         });
       });
@@ -1134,7 +1134,7 @@ describe('Wallet service', function() {
           customData: 'dummy custom data',
         });
         server.joinWallet(copayerOpts, function(err, result) {
-          err.message.should.match(/Invalid extended public key/);
+          err!.message.should.match(/Invalid extended public key/);
           done();
         });
       });
@@ -1148,7 +1148,7 @@ describe('Wallet service', function() {
           customData: 'dummy custom data',
         });
         server.joinWallet(copayerOpts, function(err, result) {
-          err.message.should.match(/different network/);
+          err!.message.should.match(/different network/);
           done();
         });
       });
@@ -1163,7 +1163,7 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(result);
           should.exist(err);
-          err.message.should.contain('name');
+          err!.message.should.contain('name');
           done();
         });
       });
@@ -1192,9 +1192,9 @@ describe('Wallet service', function() {
           });
           server.joinWallet(copayerOpts, function(err) {
             should.exist(err);
-            err.should.be.instanceof(ClientError);
-            err.code.should.equal('WALLET_FULL');
-            err.message.should.equal('Wallet full');
+            err!.should.be.instanceof(ClientError);
+            err!.code.should.equal('WALLET_FULL');
+            err!.message.should.equal('Wallet full');
             done();
           });
         });
@@ -1210,7 +1210,7 @@ describe('Wallet service', function() {
         });
         server.joinWallet(copayerOpts, function(err) {
           should.exist(err);
-          err.message.should.contain('different chain');
+          err!.message.should.contain('different chain');
           done();
         });
       });
@@ -1225,8 +1225,8 @@ describe('Wallet service', function() {
           });
           server.joinWallet(copayerOpts, function(err) {
             should.exist(err);
-            err.should.be.instanceof(ClientError);
-            err.code.should.equal('COPAYER_IN_WALLET');
+            err!.should.be.instanceof(ClientError);
+            err!.code.should.equal('COPAYER_IN_WALLET');
             done();
           });
         });
@@ -1243,9 +1243,9 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.joinWallet(copayerOpts, function(err) {
             should.exist(err);
-            err.should.be.instanceof(ClientError);
-            err.code.should.equal('COPAYER_IN_WALLET');
-            err.message.should.equal('Copayer already in wallet');
+            err!.should.be.instanceof(ClientError);
+            err!.code.should.equal('COPAYER_IN_WALLET');
+            err!.message.should.equal('Copayer already in wallet');
             done();
           });
         });
@@ -1263,15 +1263,15 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
           should.exist(result);
-          should.not.exist(result.copayerId);
-          result.wallet.id.should.equal(walletId);
-          result.wallet.m.should.equal(1);
-          result.wallet.n.should.equal(2);
-          result.wallet.copayers.should.be.empty;
+          should.not.exist(result!.copayerId);
+          result!.wallet.id.should.equal(walletId);
+          result!.wallet.m.should.equal(1);
+          result!.wallet.n.should.equal(2);
+          result!.wallet.copayers.should.be.empty;
           server.storage.fetchWallet(walletId, function(err, wallet) {
             should.not.exist(err);
-            wallet.id.should.equal(walletId);
-            wallet.copayers.should.be.empty;
+            wallet!.id.should.equal(walletId);
+            wallet!.copayers.should.be.empty;
             done();
           });
         });
@@ -1303,9 +1303,9 @@ describe('Wallet service', function() {
             });
             server.joinWallet(copayerOpts, function(err) {
               should.exist(err);
-              err.should.be.instanceof(ClientError);
-              err.code.should.equal('COPAYER_REGISTERED');
-              err.message.should.equal('Copayer ID already registered on server');
+              err!.should.be.instanceof(ClientError);
+              err!.code.should.equal('COPAYER_REGISTERED');
+              err!.message.should.equal('Copayer ID already registered on server');
               done();
             });
           });
@@ -1321,7 +1321,7 @@ describe('Wallet service', function() {
           copayerSignature: 'bad sign',
         };
         server.joinWallet(copayerOpts, function(err) {
-          err.message.should.equal('Bad request');
+          err!.message.should.equal('Bad request');
           done();
         });
       });
@@ -1336,7 +1336,7 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(result);
           should.exist(err);
-          err.message.should.contain('extended public key');
+          err!.message.should.contain('extended public key');
           done();
         });
       });
@@ -1350,7 +1350,7 @@ describe('Wallet service', function() {
         };
         server.joinWallet(copayerOpts as JoinWalletOpts, function(err) {
           should.exist(err);
-          err.message.should.contain('argument: copayerSignature missing');
+          err!.message.should.contain('argument: copayerSignature missing');
           done();
         });
       });
@@ -1364,7 +1364,7 @@ describe('Wallet service', function() {
         });
         copayerOpts.name = 'me2';
         server.joinWallet(copayerOpts, function(err) {
-          err.message.should.equal('Bad request');
+          err!.message.should.equal('Bad request');
           done();
         });
       });
@@ -1381,13 +1381,13 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(result);
           should.exist(err);
-          err.message.should.equal('Bad request');
+          err!.message.should.equal('Bad request');
           // The rejected join must not have persisted a copayer despite carrying
           // hardwareSourcePublicKey - a regression that returns an error but still adds the
           // copayer would pass the assertions above alone.
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.copayers.length.should.equal(0);
+            wallet!.copayers.length.should.equal(0);
             done();
           });
         });
@@ -1405,11 +1405,11 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(result);
           should.exist(err);
-          err.message.should.equal('Bad request');
+          err!.message.should.equal('Bad request');
           // Same persisted-state guard as the hardwareSourcePublicKey case above.
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.copayers.length.should.equal(0);
+            wallet!.copayers.length.should.equal(0);
             done();
           });
         });
@@ -1426,12 +1426,12 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
           should.exist(result);
-          should.exist(result.copayerId);
+          should.exist(result!.copayerId);
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.copayers.length.should.equal(1);
-            const copayer = wallet.copayers[0];
-            copayer.id.should.equal(result.copayerId);
+            wallet!.copayers.length.should.equal(1);
+            const copayer = wallet!.copayers[0];
+            copayer.id.should.equal(result!.copayerId);
             copayer.hardwareSourcePublicKey.should.equal('legit-hw-pubkey');
             done();
           });
@@ -1449,12 +1449,12 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
           should.exist(result);
-          should.exist(result.copayerId);
+          should.exist(result!.copayerId);
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.copayers.length.should.equal(1);
-            const copayer = wallet.copayers[0];
-            copayer.id.should.equal(result.copayerId);
+            wallet!.copayers.length.should.equal(1);
+            const copayer = wallet!.copayers[0];
+            copayer.id.should.equal(result!.copayerId);
             copayer.clientDerivedPublicKey.should.equal('legit-client-derived-pubkey');
             done();
           });
@@ -1478,7 +1478,7 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(result);
           should.exist(err);
-          err.should.be.instanceof(ClientError);
+          err!.should.be.instanceof(ClientError);
           // The rejected join must not have persisted a copayer. The join is rejected
           // before WalletService.walletId is set, so an unauthenticated getWallet({})
           // cannot address the wallet, and there is no copayerId to authenticate with;
@@ -1486,7 +1486,7 @@ describe('Wallet service', function() {
           server.storage.fetchWallet(walletId, function(err, wallet) {
             should.not.exist(err);
             should.exist(wallet);
-            wallet.copayers.length.should.equal(0);
+            wallet!.copayers.length.should.equal(0);
             done();
           });
         });
@@ -1508,13 +1508,13 @@ describe('Wallet service', function() {
           server.joinWallet(copayerOpts, function(err, result) {
             should.not.exist(result);
             should.exist(err);
-            err.should.be.instanceof(ClientError);
+            err!.should.be.instanceof(ClientError);
             // The join is rejected before WalletService.walletId is set, so an unauthenticated
             // getWallet({}) cannot address the wallet; read persisted state at the storage level.
             server.storage.fetchWallet(walletId, function(err, wallet) {
               should.not.exist(err);
               should.exist(wallet);
-              wallet.copayers.length.should.equal(0);
+              wallet!.copayers.length.should.equal(0);
               done();
             });
           });
@@ -1532,14 +1532,14 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(result);
           should.exist(err);
-          err.should.be.instanceof(ClientError);
+          err!.should.be.instanceof(ClientError);
           // The rejected join must not have persisted a copayer; read persisted state
           // at the storage level (the join may be rejected before WalletService.walletId
           // is set, in which case getWallet({}) cannot address the wallet).
           server.storage.fetchWallet(walletId, function(err, wallet) {
             should.not.exist(err);
             should.exist(wallet);
-            wallet.copayers.length.should.equal(0);
+            wallet!.copayers.length.should.equal(0);
             done();
           });
         });
@@ -1556,12 +1556,12 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(result);
           should.exist(err);
-          err.should.be.instanceof(ClientError);
+          err!.should.be.instanceof(ClientError);
           // Same persisted-state guard as the hardwareSourcePublicKey case above.
           server.storage.fetchWallet(walletId, function(err, wallet) {
             should.not.exist(err);
             should.exist(wallet);
-            wallet.copayers.length.should.equal(0);
+            wallet!.copayers.length.should.equal(0);
             done();
           });
         });
@@ -1579,7 +1579,7 @@ describe('Wallet service', function() {
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(result);
           should.exist(err);
-          err.should.be.instanceof(ClientError);
+          err!.should.be.instanceof(ClientError);
           // The rejected join must not have persisted a copayer. The join is rejected
           // before WalletService.walletId is set, so an unauthenticated getWallet({})
           // cannot address the wallet, and there is no copayerId to authenticate with;
@@ -1587,7 +1587,7 @@ describe('Wallet service', function() {
           server.storage.fetchWallet(walletId, function(err, wallet) {
             should.not.exist(err);
             should.exist(wallet);
-            wallet.copayers.length.should.equal(0);
+            wallet!.copayers.length.should.equal(0);
             done();
           });
         });
@@ -1622,11 +1622,11 @@ describe('Wallet service', function() {
             server.joinWallet(thirdCopayerOpts, function(err, result) {
               should.not.exist(result);
               should.exist(err);
-              err.should.be.instanceof(ClientError);
-              err.code.should.equal('WALLET_FULL');
+              err!.should.be.instanceof(ClientError);
+              err!.code.should.equal('WALLET_FULL');
               server.getWallet({}, function(err, wallet) {
                 should.not.exist(err);
-                wallet.copayers.length.should.equal(2);
+                wallet!.copayers.length.should.equal(2);
                 done();
               });
             });
@@ -1801,8 +1801,8 @@ describe('Wallet service', function() {
           server.joinWallet(copayerOpts, function(err, result) {
             should.not.exist(err);
             should.exist(result);
-            should.exist(result.copayerId);
-            result.wallet.addressType.should.equal('P2WSH');
+            should.exist(result!.copayerId);
+            result!.wallet.addressType.should.equal('P2WSH');
             done();
           });
         });
@@ -1836,7 +1836,7 @@ describe('Wallet service', function() {
           server.joinWallet(copayerOpts, function(err, result) {
             should.not.exist(result);
             should.exist(err);
-            err.message.should.contain('upgrade');
+            err!.message.should.contain('upgrade');
             done();
           });
         });
@@ -2469,7 +2469,7 @@ describe('Wallet service', function() {
             server.getWallet = sinon.stub();
 
             // return main address index to 0;
-            w.addressManager.receiveAddressIndex = 0;
+            w!.addressManager.receiveAddressIndex = 0;
             (server.getWallet as any).callsArgWith(1, null, w);
 
             server.createAddress({}, function(err, address) {
@@ -2487,7 +2487,7 @@ describe('Wallet service', function() {
 
       it('should create many addresses on simultaneous requests', async function() {
         const N = 5;
-        const addresses = [];
+        const addresses: any[] = [];
         for (let i = 0; i < N; i++) {
           const address = await util.promisify(server.createAddress).call(server, {});
           addresses.push(address);
@@ -2548,7 +2548,7 @@ describe('Wallet service', function() {
 
       it('should create many addresses on simultaneous requests', async function() {
         const N = 5;
-        const addresses = [];
+        const addresses: any[] = [];
         for (let i = 0; i < N; i++) {
           const address = await util.promisify(server.createAddress).call(server, {});
           addresses.push(address);
@@ -2607,7 +2607,7 @@ describe('Wallet service', function() {
 
       it('should create many addresses on simultaneous requests', async function() {
         const N = 5;
-        const addresses = [];
+        const addresses: any[] = [];
         for (let i = 0; i < N; i++) {
           const address = await util.promisify(server.createAddress).call(server, {});
           addresses.push(address);
@@ -2757,7 +2757,7 @@ describe('Wallet service', function() {
 
       it('should create many addresses on simultaneous requests', async function() {
         const N = 5;
-        const addresses = [];
+        const addresses: any[] = [];
         for (let i = 0; i < N; i++) {
           const address = await util.promisify(server.createAddress).call(server, {});
           addresses.push(address);
@@ -2774,7 +2774,7 @@ describe('Wallet service', function() {
       it('should fail to create more consecutive addresses with no activity than allowed', async function() {
         sinon.stub(Defaults, 'MAX_MAIN_ADDRESS_GAP').value(2);
         helpers.stubAddressActivity([]);
-        const addresses = [];
+        const addresses: any[] = [];
         for (let i = 0; i < 2; i++) {
           const address = await util.promisify(server.createAddress).call(server, {});
           addresses.push(address);
@@ -2802,7 +2802,7 @@ describe('Wallet service', function() {
       it('should cache address activity', async function() {
         sinon.stub(Defaults, 'MAX_MAIN_ADDRESS_GAP').value(2);
         helpers.stubAddressActivity([]);
-        const addresses = [];
+        const addresses: any[] = [];
         for (let i = 0; i < 2; i++) {
           const address = await util.promisify(server.createAddress).call(server, {});
           addresses.push(address);
@@ -3380,7 +3380,7 @@ describe('Wallet service', function() {
 
     it('should return empty UTXOs for specific addresses if network mismatch', function(done) {
       helpers.stubUtxos(server, wallet, [1, 2, 3]).then(function(utxos) {
-        new Set(utxos.map(u => u.address)).size.should.be.above(1); // >1 unique address
+        new Set(utxos!.map(u => u.address)).size.should.be.above(1); // >1 unique address
         server.getUtxos({
           addresses: ['mrM5kMkqZccK5MxZYSsM3SjqdMaNKLJgrJ']
         }, function(err, utxos) {
@@ -3392,7 +3392,7 @@ describe('Wallet service', function() {
     });
     it('should return empty UTXOs for specific addresses if coin mismatch', function(done) {
       helpers.stubUtxos(server, wallet, [1, 2, 3]).then(function(utxos) {
-        new Set(utxos.map(u => u.address)).size.should.be.above(1); // >1 unique address
+        new Set(utxos!.map(u => u.address)).size.should.be.above(1); // >1 unique address
         server.getUtxos({
           addresses: ['CPrtPWbp8cCftTQu5fzuLG5zPJNDHMMf8X']
         }, function(err, utxos) {
@@ -3757,7 +3757,7 @@ describe('Wallet service', function() {
 
         await assert.rejects(addAccess({ ...opts, signature: 'xx' }), { code: 'NOT_AUTHORIZED' });
         await assert.rejects(addAccess(opts), { code: 'WALLET_NOT_COMPLETE' });
-        (await snapshot()).should.deep.equal(before);
+        (await snapshot() as object).should.deep.equal(before);
 
         await mutate(doc => { doc.status = 'complete'; });
         await addAccess(opts);
@@ -3923,7 +3923,7 @@ describe('Wallet service', function() {
             should.not.exist(err);
             balance.byAddress.length.should.equal(1);
             balance.byAddress[0].amount.should.equal(helpers.toSatoshi(1));
-            balance.byAddress[0].address.should.equal(utxos[0].address);
+            balance.byAddress[0].address.should.equal(utxos![0].address);
             done();
           });
         });
@@ -4007,7 +4007,7 @@ describe('Wallet service', function() {
 
     it('should reject if there is no blockchain explorer instance', async function() {
       blockchainExplorer.estimatePriorityFee = sinon.stub().callsArgWith(1, null, 1);
-      sinon.stub(server, '_getBlockchainExplorer').returns(null);
+      sinon.stub(server, '_getBlockchainExplorer').returns(null!);
       try {
         await server.estimatePriorityFee({ chain: 'eth', network: 'livenet', percentile: 25 });
         throw new Error('should have thrown');
@@ -4322,7 +4322,7 @@ describe('Wallet service', function() {
     });
 
     it('should get monotonically decreasing fee values', function(done) {
-      Defaults.FEE_LEVELS['btc'].find(lvl => lvl.nbBlocks === 6).defaultValue.should.equal(25000);
+      Defaults.FEE_LEVELS['btc'].find(lvl => lvl.nbBlocks === 6)!.defaultValue.should.equal(25000);
       helpers.stubFeeLevels({
         1: 45000,
         2: 18000,
@@ -4459,7 +4459,7 @@ describe('Wallet service', function() {
           // Shares the cache entry of a request without txType
           stub.resetHistory();
           res = await getFeeLevels({ chain });
-          res.fromCache.should.equal(true);
+          res.fromCache!.should.equal(true);
           stub.called.should.equal(false);
         });
       }
@@ -4493,11 +4493,11 @@ describe('Wallet service', function() {
         byLevel(res.fees).urgent.feePerKb.should.equal(3e9);
 
         res = await getFeeLevels({ chain: 'eth', txType: '2' });
-        res.fromCache.should.equal(true);
+        res.fromCache!.should.equal(true);
         byLevel(res.fees).urgent.feePerKb.should.equal(3e9);
 
         res = await getFeeLevels({ chain: 'eth' });
-        res.fromCache.should.equal(true);
+        res.fromCache!.should.equal(true);
         byLevel(res.fees).urgent.feePerKb.should.equal(30e9);
       });
 
@@ -4526,7 +4526,7 @@ describe('Wallet service', function() {
           return cb(new Error('dummy error'));
         });
         const { fees, fromCache } = await getFeeLevels({});
-        fromCache.should.equal(true);
+        fromCache!.should.equal(true);
         byLevel(fees).priority.feePerKb.should.equal(40000);
         byLevel(fees).superEconomy.feePerKb.should.equal(9000);
       });
@@ -4576,7 +4576,7 @@ describe('Wallet service', function() {
         });
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
-          helpers.getAuthServer(result.copayerId).then(function(server) {
+          helpers.getAuthServer(result!.copayerId).then(function(server) {
             server.createAddress({}, function(err, address) {
               should.not.exist(address);
               should.exist(err);
@@ -4608,7 +4608,7 @@ describe('Wallet service', function() {
         });
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
-          helpers.getAuthServer(result.copayerId).then(function(server) {
+          helpers.getAuthServer(result!.copayerId).then(function(server) {
             const txOpts = {
               outputs: [{
                 toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',
@@ -4658,7 +4658,7 @@ describe('Wallet service', function() {
         });
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
-          helpers.getAuthServer(result.copayerId).then(function(server) {
+          helpers.getAuthServer(result!.copayerId).then(function(server) {
             const txOpts = {
               outputs: [{
                 toAddress: 'qz0d6gueltx0feta7z9777yk97sz9p6peu98mg5vac',
@@ -5171,7 +5171,7 @@ describe('Wallet service', function() {
                       amount: 0.8e8,
                     }],
                     feePerKb: 100e2,
-                    changeAddress: utxos[0].address,
+                    changeAddress: utxos![0].address,
                   }, flags);
                   server.createTx(txOpts, function(err, tx) {
                     should.not.exist(err);
@@ -6300,9 +6300,9 @@ describe('Wallet service', function() {
                         txProposalId: txp.id
                       }, function(err, x) {
                         should.not.exist(err);
-                        x.proposalSignature.should.equal(publishOpts.proposalSignature);
-                        x.proposalSignaturePubKey.should.equal(accessOpts.requestPubKey);
-                        x.proposalSignaturePubKeySig.should.equal(accessOpts.signature);
+                        x!.proposalSignature.should.equal(publishOpts.proposalSignature);
+                        x!.proposalSignaturePubKey.should.equal(accessOpts.requestPubKey);
+                        x!.proposalSignaturePubKeySig.should.equal(accessOpts.signature);
                         done();
                       });
                     });
@@ -6513,14 +6513,14 @@ describe('Wallet service', function() {
                 amount: 3.5e8,
               }],
               feePerKb: 100e2,
-              utxosToExclude: [utxos[2].txid + ':' + utxos[2].vout],
+              utxosToExclude: [utxos![2].txid + ':' + utxos![2].vout],
             }, flags);
             server.createTx(txOpts, function(err, tx) {
               should.exist(err);
               err.should.be.instanceof(ClientError);
               err.code.should.equal('INSUFFICIENT_FUNDS');
               err.message.should.equal('Insufficient funds');
-              txOpts.utxosToExclude = [utxos[0].txid + ':' + utxos[0].vout];
+              txOpts.utxosToExclude = [utxos![0].txid + ':' + utxos![0].vout];
               server.createTx(txOpts, function(err, tx) {
                 should.not.exist(err);
                 should.exist(tx);
@@ -6556,7 +6556,7 @@ describe('Wallet service', function() {
             const txOpts = Object.assign({
               outputs: [{
                 toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',
-                amount: utxos.reduce((sum, u) => sum += u.satoshis, 0) - 0.5e8,
+                amount: utxos!.reduce((sum, u) => sum += u.satoshis, 0) - 0.5e8,
               }],
               feePerKb: 100e2,
             }, flags);
@@ -6825,7 +6825,7 @@ describe('Wallet service', function() {
         });
 
         it('should ignore utxos not economically worth to send and fail if not enough utxos to cover fees', function(done) {
-          helpers.stubUtxos(server, wallet, [].concat(new Array(20).fill('10bit'))).then(function() {
+          helpers.stubUtxos(server, wallet, [].concat(new Array(20).fill('10bit') as never[])).then(function() {
             const txOpts = Object.assign({
               outputs: [{
                 toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',
@@ -6843,7 +6843,7 @@ describe('Wallet service', function() {
         });
 
         it('should use small utxos if fee is low', function(done) {
-          helpers.stubUtxos(server, wallet, [].concat(new Array(10).fill('30bit'))).then(function() {
+          helpers.stubUtxos(server, wallet, [].concat(new Array(10).fill('30bit') as never[])).then(function() {
             const txOpts = Object.assign({
               outputs: [{
                 toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',
@@ -6881,7 +6881,7 @@ describe('Wallet service', function() {
         });
 
         it('should ignore small utxos if fee is higher', function(done) {
-          helpers.stubUtxos(server, wallet, [].concat(new Array(10).fill('30bit'))).then(function() {
+          helpers.stubUtxos(server, wallet, [].concat(new Array(10).fill('30bit') as never[])).then(function() {
             const txOpts = Object.assign({
               outputs: [{
                 toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7',
@@ -7048,7 +7048,7 @@ describe('Wallet service', function() {
           const signed = CWC.ethers.Transaction.from(raw);
           signed.chainId.should.equal(chainId);
           signed.value.should.equal(BigInt(amount));
-          BigInt(txp.fee).should.equal((signed.maxFeePerGas ?? signed.gasPrice) * signed.gasLimit);
+          BigInt(txp.fee).should.equal((signed.maxFeePerGas ?? signed.gasPrice)! * signed.gasLimit);
           signed.isSigned().should.equal(true);
           helpers.stubBroadcast(accepted.txid);
           await util.promisify(server.broadcastTx).call(server, { txProposalId: txp.id });
@@ -7101,7 +7101,7 @@ describe('Wallet service', function() {
           [makeOpts({ tokenAddress: CWC.Constants.ARC.USDC_CONTRACT_ADDRESS }), 'omit tokenAddress'],
           [contractOpts(usdc.encodeFunctionData('transfer', [destination, 3000000n])), 'Insufficient funds'],
           [contractOpts(usdc.encodeFunctionData('transfer', [destination, 2000000n])), 'Insufficient funds for fee'],
-          [contractOpts(usdc.getFunction('transfer').selector), 'Invalid Arc USDC contract call data'],
+          [contractOpts(usdc.getFunction('transfer')!.selector), 'Invalid Arc USDC contract call data'],
           [makeOpts({ outputs: [{ toAddress: '0x0000000000000000000000000000000000000000', amount: 1e18 }] }), 'zero address']
         ] as Array<[any, string]>) {
           try {
@@ -7152,7 +7152,7 @@ describe('Wallet service', function() {
         tx.gasPrice.should.equal(12000000000);
         (tx.gasPrice * tx.outputs[0].gasLimit).should.equal(Number(fee));
         const [raw] = tx.getRawTx();
-        CWC.ethers.Transaction.from(raw).gasPrice.should.equal(12000000000n);
+        CWC.ethers.Transaction.from(raw).gasPrice!.should.equal(12000000000n);
       }
       feeLevels.called.should.be.false;
     });
@@ -7275,12 +7275,12 @@ describe('Wallet service', function() {
         const [raw] = stored.getRawTx();
         const tx = CWC.ethers.Transaction.from(raw);
         tx.isSigned().should.be.true;
-        tx.type.should.equal(scenario.fees.txType || 0);
+        tx.type!.should.equal(scenario.fees.txType || 0);
         if (scenario.fees.txType === 2) {
-          tx.maxFeePerGas.should.equal(3000000000n);
-          tx.maxPriorityFeePerGas.should.equal(1000000000n);
+          tx.maxFeePerGas!.should.equal(3000000000n);
+          tx.maxPriorityFeePerGas!.should.equal(1000000000n);
         } else {
-          tx.gasPrice.should.equal(3000000000n);
+          tx.gasPrice!.should.equal(3000000000n);
         }
         feeLevels.called.should.be.false;
         maxFee.called.should.be.false;
@@ -7299,7 +7299,7 @@ describe('Wallet service', function() {
       const txp = await util.promisify(server.createTx).call(server, makeOpts({ txType: 2 }));
       txp.priorityGasFee.should.equal(0);
       const [raw] = txp.getRawTx();
-      CWC.ethers.Transaction.from(raw).maxPriorityFeePerGas.should.equal(0n);
+      CWC.ethers.Transaction.from(raw).maxPriorityFeePerGas!.should.equal(0n);
     });
 
     it('should preserve automatic type 2 fee estimation without overrides', async function() {
@@ -7314,8 +7314,8 @@ describe('Wallet service', function() {
       txp.priorityGasFee.should.equal(1000000000);
       const [raw] = txp.getRawTx();
       const tx = CWC.ethers.Transaction.from(raw);
-      tx.maxFeePerGas.should.equal(4500000000n);
-      tx.maxPriorityFeePerGas.should.equal(1000000000n);
+      tx.maxFeePerGas!.should.equal(4500000000n);
+      tx.maxPriorityFeePerGas!.should.equal(1000000000n);
     });
 
     it('should enforce the existing MATIC minimum for explicit priority fees', async function() {
@@ -7330,7 +7330,7 @@ describe('Wallet service', function() {
       });
       const txp = await util.promisify(server.createTx).call(server, makeOpts(fees));
       const [raw] = txp.getRawTx();
-      CWC.ethers.Transaction.from(raw).maxPriorityFeePerGas.should.equal(30000000000n);
+      CWC.ethers.Transaction.from(raw).maxPriorityFeePerGas!.should.equal(30000000000n);
       txp.fee.should.equal(fees.maxGasFee * 100000);
     });
 
@@ -7805,11 +7805,11 @@ describe('Wallet service', function() {
                 txProposalId: txp.id,
               }, function(err, txp) {
                 should.not.exist(err);
-                should.exist(txp.note);
-                txp.note.txid.should.equal(txp.txid);
-                txp.note.walletId.should.equal(wallet.id);
-                txp.note.body.should.equal('note body');
-                txp.note.editedBy.should.equal(server.copayerId);
+                should.exist(txp!.note);
+                txp!.note!.txid.should.equal(txp!.txid);
+                txp!.note!.walletId.should.equal(wallet.id);
+                txp!.note!.body.should.equal('note body');
+                txp!.note!.editedBy.should.equal(server.copayerId);
                 done();
               });
             });
@@ -7989,7 +7989,7 @@ describe('Wallet service', function() {
     it('should include singleAddress property', function(done) {
       server.getWallet({}, function(err, wallet) {
         should.not.exist(err);
-        wallet.singleAddress.should.be.true;
+        wallet!.singleAddress.should.be.true;
         done();
       });
     });
@@ -8878,7 +8878,7 @@ describe('Wallet service', function() {
           console.log(`## case ${x.i}: Again with no paypro`);
           ({ server, wallet } = await helpers.createAndJoinWallet(x.m, x.n, { useNativeSegwit: x.fromSegwit }));
           await helpers.stubUtxos(server, wallet, x.utxos);
-          txOpts.payProUrl = null;
+          txOpts.payProUrl = null!;
           const fee2 = await checkTx(txOpts, x);
           console.log(`## Fee PayPro: ${fee1} vs ${fee2}`);
           fee1.should.be.above(fee2);
@@ -9040,7 +9040,7 @@ describe('Wallet service', function() {
           console.log(`## case ${x.i}: Again with no paypro`);
           ({ server, wallet } = await helpers.createAndJoinWallet(x.m, x.n, { useNativeSegwit: x.fromSegwit }));
           await helpers.stubUtxos(server, wallet, x.utxos);
-          txOpts.payProUrl = null;
+          txOpts.payProUrl = null!;
           const fee2 = await checkTx(txOpts, x);
           console.log(`## Fee PayPro: ${fee1} vs ${fee2}`);
           fee1.should.be.above(fee2);
@@ -9086,10 +9086,10 @@ describe('Wallet service', function() {
             server.getTx({
               txProposalId: txid
             }, function(err, tx) {
-              const actors = tx.getActors();
+              const actors = tx!.getActors();
               actors.length.should.equal(1);
               actors[0].should.equal(wallet.copayers[0].id);
-              const action = tx.getActionBy(wallet.copayers[0].id);
+              const action = tx!.getActionBy(wallet.copayers[0].id);
               action.type.should.equal('reject');
               action.comment.should.equal('some reason');
               done();
@@ -9652,7 +9652,7 @@ describe('Wallet service', function() {
     it('should assign sequential nonces for multiple deferred txps', async function() {
       blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '0');
 
-      const txps = [];
+      const txps: any[] = [];
       for (let i = 0; i < 3; i++) {
         const txp = await helpers.createAndPublishTx(server, {
           outputs: [{ toAddress: ETH_ADDR, amount: 1000 * (i + 1) }],
@@ -9663,7 +9663,7 @@ describe('Wallet service', function() {
         txps.push(txp);
       }
 
-      const results = [];
+      const results: any[] = [];
       for (const txp of txps) {
         const result = await util.promisify(server.prepareTx).call(server, {
           txProposalId: txp.id
@@ -9819,7 +9819,7 @@ describe('Wallet service', function() {
     it('should handle bulk sign scenario (3 deferred txps signed sequentially)', async function() {
       blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '10');
 
-      const txps = [];
+      const txps: any[] = [];
       for (let i = 0; i < 3; i++) {
         const txp = await helpers.createAndPublishTx(server, {
           outputs: [{ toAddress: ETH_ADDR, amount: 1000 * (i + 1) }],
@@ -9830,7 +9830,7 @@ describe('Wallet service', function() {
         txps.push(txp);
       }
 
-      const assignedNonces = [];
+      const assignedNonces: any[] = [];
       for (let i = 0; i < txps.length; i++) {
         const withNonce = await util.promisify(server.prepareTx).call(server, {
           txProposalId: txps[i].id
@@ -9880,7 +9880,7 @@ describe('Wallet service', function() {
       // Bulk payout flow: full prepare -> sign -> broadcast per txp, no block mined in between
       blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '10');
 
-      const assignedNonces = [];
+      const assignedNonces: any[] = [];
       for (let i = 0; i < 3; i++) {
         const txp = await helpers.createAndPublishTx(server, {
           outputs: [{ toAddress: ETH_ADDR, amount: 1000 * (i + 1) }],
@@ -10352,12 +10352,12 @@ describe('Wallet service', function() {
           txProposalId: txpid
         }, function(err, txp) {
           should.not.exist(err);
-          should.exist(txp.raw);
+          should.exist(txp!.raw);
           // used to be like this. No sure why we won't like raw to be shown.
           // should.not.exist(txp.raw);
-          txp.txid.should.equal(txid);
-          txp.isBroadcasted().should.be.true;
-          txp.broadcastedOn.should.equal(1234);
+          txp!.txid.should.equal(txid);
+          txp!.isBroadcasted().should.be.true;
+          txp!.broadcastedOn.should.equal(1234);
           clock.restore();
           done();
         });
@@ -10375,8 +10375,8 @@ describe('Wallet service', function() {
           txProposalId: txpid
         }, function(err, txp) {
           should.not.exist(err);
-          should.exist(txp.raw);
-          const tx = new Bitcore.Transaction(txp.raw);
+          should.exist(txp!.raw);
+          const tx = new Bitcore.Transaction(txp!.raw);
           clock.restore();
           done();
         });
@@ -10494,10 +10494,10 @@ describe('Wallet service', function() {
           txProposalId: txpid
         }, function(err, txp) {
           should.not.exist(err);
-          should.exist(txp.txid);
-          txp.isBroadcasted().should.be.false;
-          should.not.exist(txp.broadcastedOn);
-          txp.isAccepted().should.be.true;
+          should.exist(txp!.txid);
+          txp!.isBroadcasted().should.be.false;
+          should.not.exist(txp!.broadcastedOn);
+          txp!.isAccepted().should.be.true;
           done();
         });
       });
@@ -10516,9 +10516,9 @@ describe('Wallet service', function() {
           txProposalId: txpid
         }, function(err, txp) {
           should.not.exist(err);
-          should.exist(txp.txid);
-          txp.isBroadcasted().should.be.true;
-          should.exist(txp.broadcastedOn);
+          should.exist(txp!.txid);
+          txp!.isBroadcasted().should.be.true;
+          should.exist(txp!.broadcastedOn);
           done();
         });
       });
@@ -10536,10 +10536,10 @@ describe('Wallet service', function() {
           txProposalId: txpid
         }, function(err, txp) {
           should.not.exist(err);
-          should.exist(txp.txid);
-          txp.isBroadcasted().should.be.false;
-          should.not.exist(txp.broadcastedOn);
-          txp.isAccepted().should.be.true;
+          should.exist(txp!.txid);
+          txp!.isBroadcasted().should.be.false;
+          should.not.exist(txp!.broadcastedOn);
+          txp!.isAccepted().should.be.true;
           done();
         });
       });
@@ -10590,12 +10590,12 @@ describe('Wallet service', function() {
           txProposalId: txpid
         }, function(err, txp) {
           should.not.exist(err);
-          should.exist(txp.raw);
+          should.exist(txp!.raw);
           // used to be like this. No sure why we won't like raw to be shown.
           // should.not.exist(txp.raw);
-          txp.txid.should.equal(txid);
-          txp.isBroadcasted().should.be.true;
-          txp.broadcastedOn.should.equal(1234);
+          txp!.txid.should.equal(txid);
+          txp!.isBroadcasted().should.be.true;
+          txp!.broadcastedOn.should.equal(1234);
           clock.restore();
           done();
         });
@@ -10770,7 +10770,7 @@ describe('Wallet service', function() {
       }, function(err, txp) {
         should.not.exist(err);
         should.exist(txp);
-        txp.id.should.equal(txpid);
+        txp!.id.should.equal(txpid);
         done();
       });
     });
@@ -11150,10 +11150,10 @@ describe('Wallet service', function() {
         should.not.exist(err);
         const types = notifications.map(n => n.type);
         types.should.deep.equal(['NewCopayer', 'NewAddress', 'NewAddress', 'NewTxProposal', 'NewTxProposal', 'NewTxProposal']);
-        const walletIds = Array.from(new Set(notifications.map(n => n.walletId)));
+        const walletIds = Array.from(new Set<string>(notifications.map(n => n.walletId)));
         walletIds.length.should.equal(1);
         walletIds[0].should.equal(wallet.id);
-        const creators = Array.from(new Set(notifications.map(n => n.creatorId).filter(c => !!c)));
+        const creators = Array.from(new Set<string>(notifications.map(n => n.creatorId).filter(c => !!c)));
         creators.length.should.equal(1);
         creators[0].should.equal(wallet.copayers[0].id);
         done();
@@ -11186,7 +11186,7 @@ describe('Wallet service', function() {
               should.not.exist(err);
               const types = notifications.map(n => n.type);
               types.should.deep.equal(['NewCopayer', 'NewIncomingTx']);
-              const walletIds = Array.from(new Set(notifications.map(n => n.walletId)));
+              const walletIds = Array.from(new Set<string>(notifications.map(n => n.walletId)));
               walletIds.length.should.equal(1);
               walletIds[0].should.equal(w2.id);
               done();
@@ -11219,7 +11219,7 @@ describe('Wallet service', function() {
             should.not.exist(err);
             const types = notifications.map(n => n.type);
             types.should.deep.equal(['NewTxProposal', 'NewTxProposal', 'NewBlock']);
-            const walletIds = Array.from(new Set(notifications.map(n => n.walletId)));
+            const walletIds = Array.from(new Set<string>(notifications.map(n => n.walletId)));
             walletIds.length.should.equal(1);
             walletIds[0].should.equal(wallet.id);
             done();
@@ -11600,8 +11600,8 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.scanStatus.should.equal('success');
-            server.storage.fetchAddresses(wallet.id, function(err, addresses) {
+            wallet!.scanStatus!.should.equal('success');
+            server.storage.fetchAddresses(wallet!.id, function(err, addresses) {
               should.exist(addresses);
               addresses.length.should.equal(expectedPaths.length);
               const paths = addresses.map(n => n.path);
@@ -11634,8 +11634,8 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.scanStatus.should.equal('success');
-            server.storage.fetchAddresses(wallet.id, function(err, addresses) {
+            wallet!.scanStatus!.should.equal('success');
+            server.storage.fetchAddresses(wallet!.id, function(err, addresses) {
               should.exist(addresses);
               addresses.length.should.equal(expectedPaths.length);
               const paths = addresses.map(n => n.path);
@@ -11664,8 +11664,8 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.scanStatus.should.equal('success');
-            server.storage.fetchAddresses(wallet.id, function(err, addresses) {
+            wallet!.scanStatus!.should.equal('success');
+            server.storage.fetchAddresses(wallet!.id, function(err, addresses) {
               should.not.exist(err);
               addresses.length.should.equal(0);
               server.createAddress({}, function(err, address) {
@@ -11688,9 +11688,9 @@ describe('Wallet service', function() {
             err.toString().should.equal('dummy error');
             server.getWallet({}, function(err, wallet) {
               should.not.exist(err);
-              wallet.scanStatus.should.equal('error');
-              wallet.addressManager.receiveAddressIndex.should.equal(1);
-              wallet.addressManager.changeAddressIndex.should.equal(0);
+              wallet!.scanStatus!.should.equal('error');
+              wallet!.addressManager.receiveAddressIndex.should.equal(1);
+              wallet!.addressManager.changeAddressIndex.should.equal(0);
               server.createAddress({}, function(err, address) {
                 should.exist(err);
                 err.should.be.instanceof(ClientError);
@@ -11709,10 +11709,10 @@ describe('Wallet service', function() {
           err.toString().should.equal('dummy error');
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.scanStatus.should.equal('error');
-            wallet.addressManager.receiveAddressIndex.should.equal(0);
-            wallet.addressManager.changeAddressIndex.should.equal(0);
-            server.storage.fetchAddresses(wallet.id, function(err, addresses) {
+            wallet!.scanStatus!.should.equal('error');
+            wallet!.addressManager.receiveAddressIndex.should.equal(0);
+            wallet!.addressManager.changeAddressIndex.should.equal(0);
+            server.storage.fetchAddresses(wallet!.id, function(err, addresses) {
               should.not.exist(err);
               addresses.should.be.empty;
               server.getStatus({}, function(err, status) {
@@ -11741,8 +11741,8 @@ describe('Wallet service', function() {
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
             // Because it failed
-            wallet.addressManager.receiveAddressIndex.should.equal(0);
-            wallet.addressManager.changeAddressIndex.should.equal(0);
+            wallet!.addressManager.receiveAddressIndex.should.equal(0);
+            wallet!.addressManager.changeAddressIndex.should.equal(0);
 
             helpers.stubAddressActivity([
               '1L3z9LPd861FWQhf3vDn89Fnc9dkdBo2CG', // m/0/0
@@ -11757,7 +11757,7 @@ describe('Wallet service', function() {
               // First call should be m/0/3
               const calls = getAddressActivitySpy.getCalls();
               calls[0].args[0].should.equal(addr);
-              server.storage.fetchAddresses(wallet.id, function(err, addresses) {
+              server.storage.fetchAddresses(wallet!.id, function(err, addresses) {
                 should.exist(addresses);
                 server.createAddress({}, function(err, address) {
                   should.not.exist(err);
@@ -11785,8 +11785,8 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.addressManager.receiveAddressIndex.should.equal(3);
-            wallet.addressManager.changeAddressIndex.should.equal(1);
+            wallet!.addressManager.receiveAddressIndex.should.equal(3);
+            wallet!.addressManager.changeAddressIndex.should.equal(1);
 
             const getAddressActivitySpy = sinon.spy(blockchainExplorer, 'getAddressActivity');
 
@@ -11794,7 +11794,7 @@ describe('Wallet service', function() {
               should.not.exist(err);
               const calls = getAddressActivitySpy.getCalls();
               calls[0].args[0].should.equal(addr);
-              server.storage.fetchAddresses(wallet.id, function(err, addresses) {
+              server.storage.fetchAddresses(wallet!.id, function(err, addresses) {
                 should.exist(addresses);
                 server.createAddress({}, function(err, address) {
                   should.not.exist(err);
@@ -11823,8 +11823,8 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.addressManager.receiveAddressIndex.should.equal(3);
-            wallet.addressManager.changeAddressIndex.should.equal(1);
+            wallet!.addressManager.receiveAddressIndex.should.equal(3);
+            wallet!.addressManager.changeAddressIndex.should.equal(1);
             server.getAddresses({ noChange: true }, function(err, addr) {
               should.not.exist(err);
               addr.length.should.equal(3);
@@ -11854,8 +11854,8 @@ describe('Wallet service', function() {
           should.not.exist(err);
           server.getWallet({}, function(err, wallet) {
             should.not.exist(err);
-            wallet.addressManager.receiveAddressIndex.should.equal(201);
-            wallet.addressManager.changeAddressIndex.should.equal(10);
+            wallet!.addressManager.receiveAddressIndex.should.equal(201);
+            wallet!.addressManager.changeAddressIndex.should.equal(10);
             server.getAddresses({ noChange: true }, function(err, addr) {
               should.not.exist(err);
               // 201 MAIN addresses (0 to 200)
@@ -11897,10 +11897,10 @@ describe('Wallet service', function() {
       server.messageBroker.onMessage(function(n) {
         if (n.type == 'ScanFinished') {
           server.getWallet({}, function(err, wallet) {
-            should.exist(wallet.scanStatus);
-            wallet.scanStatus.should.equal('success');
+            should.exist(wallet!.scanStatus);
+            wallet!.scanStatus!.should.equal('success');
             should.not.exist(n.creatorId);
-            server.storage.fetchAddresses(wallet.id, function(err, addresses) {
+            server.storage.fetchAddresses(wallet!.id, function(err, addresses) {
               should.exist(addresses);
               addresses.length.should.equal(expectedPaths.length);
               const paths = addresses.map(n => n.path);
@@ -11927,8 +11927,8 @@ describe('Wallet service', function() {
         if (n.type == 'ScanFinished') {
           should.exist(n.data.error);
           server.getWallet({}, function(err, wallet) {
-            should.exist(wallet.scanStatus);
-            wallet.scanStatus.should.equal('error');
+            should.exist(wallet!.scanStatus);
+            wallet!.scanStatus!.should.equal('error');
             done();
           });
         }
@@ -11968,7 +11968,7 @@ describe('Wallet service', function() {
         });
         server.joinWallet(copayerOpts, function(err, result) {
           should.not.exist(err);
-          helpers.getAuthServer(result.copayerId).then(function(server2) {
+          helpers.getAuthServer(result!.copayerId).then(function(server2) {
             server.startScan({}, function(err) {
               should.not.exist(err);
               scans.should.equal(0);
@@ -12548,8 +12548,8 @@ describe('Wallet service', function() {
   });
 
   describe('BTC & BCH wallets with same seed', function() {
-    const server = { btc: null, bch: null };
-    const wallet = { btc: null, bch: null };
+    const server: { btc: WalletService | null; bch: WalletService | null } = { btc: null, bch: null };
+    const wallet: { btc: Model.Wallet | null; bch: Model.Wallet | null } = { btc: null, bch: null };
 
     beforeEach(async function() {
       const { server: s, wallet: w } = await helpers.createAndJoinWallet(1, 1);
@@ -12563,31 +12563,31 @@ describe('Wallet service', function() {
     });
 
     it('should create address', function(done) {
-      server.btc.createAddress({}, function(err, address) {
+      server.btc!.createAddress({}, function(err, address) {
         should.not.exist(err);
         should.exist(address);
-        address.walletId.should.equal(wallet.btc.id);
+        address.walletId.should.equal(wallet.btc!.id);
         address.coin.should.equal('btc');
         address.network.should.equal('livenet');
         address.address.should.equal('1L3z9LPd861FWQhf3vDn89Fnc9dkdBo2CG');
-        server.bch.createAddress({}, function(err, address) {
+        server.bch!.createAddress({}, function(err, address) {
           should.not.exist(err);
           should.exist(address);
-          address.walletId.should.equal(wallet.bch.id);
+          address.walletId.should.equal(wallet.bch!.id);
           address.coin.should.equal('bch');
           address.network.should.equal('livenet');
           address.address.should.equal('qrg04mz8h67j9dck3f3f3sa560taep87yqnwra9ak6');
-          server.btc.getAddresses({ noChange: true }, function(err, addresses) {
+          server.btc!.getAddresses({ noChange: true }, function(err, addresses) {
             should.not.exist(err);
             addresses.length.should.equal(1);
             addresses[0].coin.should.equal('btc');
-            addresses[0].walletId.should.equal(wallet.btc.id);
+            addresses[0].walletId.should.equal(wallet.btc!.id);
             addresses[0].address.should.equal('1L3z9LPd861FWQhf3vDn89Fnc9dkdBo2CG');
-            server.bch.getAddresses({ noChange: true }, function(err, addresses) {
+            server.bch!.getAddresses({ noChange: true }, function(err, addresses) {
               should.not.exist(err);
               addresses.length.should.equal(1);
               addresses[0].coin.should.equal('bch');
-              addresses[0].walletId.should.equal(wallet.bch.id);
+              addresses[0].walletId.should.equal(wallet.bch!.id);
               addresses[0].address.should.equal('qrg04mz8h67j9dck3f3f3sa560taep87yqnwra9ak6');
               done();
             });
@@ -13536,21 +13536,21 @@ describe('Wallet service', function() {
         const upgradeMessage = 'BWC clients < 1.2 are no longer supported.';
         it('lower bwc minor version', function() {
           server.clientVersion = 'bwc-1.1.0';
-          server._upgradeNeeded(UPGRADES.bwc_$lt_1_2, null).should.equal(upgradeMessage);
+          server._upgradeNeeded(UPGRADES.bwc_$lt_1_2, null!).should.equal(upgradeMessage);
         });
         it('lower bwc major version', function() {
           server.clientVersion = 'bwc-0.2.0';
-          server._upgradeNeeded(UPGRADES.bwc_$lt_1_2, null).should.equal(upgradeMessage);
+          server._upgradeNeeded(UPGRADES.bwc_$lt_1_2, null!).should.equal(upgradeMessage);
         });
       });
       describe('should need upgrade: NO', function() {
         it('higher bwc minor version', function() {
           server.clientVersion = 'bwc-1.2.0';
-          server._upgradeNeeded(UPGRADES.bwc_$lt_1_2, null).should.equal(false);
+          server._upgradeNeeded(UPGRADES.bwc_$lt_1_2, null!).should.equal(false);
         });
         it('higher bwc major version', function() {
           server.clientVersion = 'bwc-2.1.0';
-          server._upgradeNeeded(UPGRADES.bwc_$lt_1_2, null).should.equal(false);
+          server._upgradeNeeded(UPGRADES.bwc_$lt_1_2, null!).should.equal(false);
         });
       });
     });

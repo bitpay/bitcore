@@ -10,10 +10,10 @@ describe('BCH Address translator', function() {
 
   describe('#getAddressCoin', function() {
     it('should identify btc as coin for 1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA', function() {
-      BCHAddressTranslator.getAddressCoin('1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA').should.equal('legacy');
+      BCHAddressTranslator.getAddressCoin('1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA')!.should.equal('legacy');
     });
     it('should identify bch as coin for CcJ4qUfyQ8x5NwhAeCQkrBSWVeXxXghcNz', function() {
-      BCHAddressTranslator.getAddressCoin('CcJ4qUfyQ8x5NwhAeCQkrBSWVeXxXghcNz').should.equal('copay');
+      BCHAddressTranslator.getAddressCoin('CcJ4qUfyQ8x5NwhAeCQkrBSWVeXxXghcNz')!.should.equal('copay');
     });
     it('should return null for 1L', function() {
       should.not.exist(BCHAddressTranslator.getAddressCoin('1L'));

@@ -33,7 +33,7 @@ export class BchChain extends BtcChain implements IChain {
       throw Errors.INCORRECT_ADDRESS_NETWORK;
     }
     if (!opts.noCashAddr) {
-      if (addr.toString(true) != inaddr) throw Errors.ONLY_CASHADDR;
+      if (addr.toString!(true) != inaddr) throw Errors.ONLY_CASHADDR;
     }
     return;
   }

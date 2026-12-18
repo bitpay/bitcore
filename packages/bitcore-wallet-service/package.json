@@ -25,8 +25,8 @@
     "start": "npm run clean && npm run build && ./start.sh",
     "stop": "./stop.sh",
     "test": "npm run compile && mcr mocha ts_build/test",
-    "build": "tsc && npm run cp:templates",
-    "build:prod": "tsc -p tsconfig.prod.json && npm run cp:templates",
+    "build": "tspc && npm run cp:templates",
+    "build:prod": "tspc -p tsconfig.prod.json && npm run cp:templates",
     "build:docker": "docker build -t bitpay/bitcore-wallet-service:latest -f ./Dockerfile ../..",
     "clean": "rm -rf ./ts_build",
     "compile": "npm run clean && npm run build",
@@ -71,6 +71,7 @@
     "socket.io-client": "4.8.1",
     "source-map-support": "0.5.16",
     "sticky-session": "0.1.0",
+    "typia": "12.1.1",
     "uuid": "11.1.1"
   },
   "devDependencies": {
@@ -91,6 +92,7 @@
     "npmlog": "^6.0.2",
     "sinon": "^7.1.1",
     "supertest": "*",
+    "ts-patch": "3.3.0",
     "typescript": "^5.7.3"
   },
   "bitcoreNode": "./bitcorenode",

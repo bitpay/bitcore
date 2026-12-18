@@ -331,7 +331,7 @@ describe('Moonpay Swap integration', () => {
     for (const method of ['moonpaySwapGetChainList', 'moonpaySwapGetTokenList', 'moonpaySwapGetPaths']) {
       for (const statusCode of [200, 400]) {
         it(`#${method} should not tell a swap error apart (${statusCode})`, async () => {
-          const [, call, failedMsg] = calls.find(c => c[0] === method);
+          const [, call, failedMsg] = calls.find(c => c[0] === method)!;
           server.externalServices.moonpaySwap.request = answer(statusCode, upstreamError('AMOUNT_TOO_LOW', { details: { minAmount: 1 } }));
           try {
             await call();
@@ -346,7 +346,7 @@ describe('Moonpay Swap integration', () => {
     }
 
     for (const method of ['moonpaySwapGetQuote', 'moonpaySwapGetAction']) {
-      const call = () => calls.find(c => c[0] === method)[1]();
+      const call = () => calls.find(c => c[0] === method)![1]();
 
       const swapError = async () => {
         try {

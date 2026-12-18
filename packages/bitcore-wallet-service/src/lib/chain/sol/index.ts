@@ -33,13 +33,14 @@ export class SolChain implements IChain {
       reserve: balance > 0 ? minRent : 0,
       availableAmount: balance - activatedLocked,
       availableConfirmedAmount: confirmed - activatedLocked,
-      byAddress: []
+      byAddress: [] as any[]
     };
     return convertedBalance;
   }
 
   getWalletBalance(server: WalletService, wallet: Wallet, opts: { tokenAddress?: string }, cb) {
     const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network);
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
 
     if (opts.tokenAddress) {
       (wallet as WalletWithOpts).tokenAddress = opts.tokenAddress;
@@ -76,13 +77,13 @@ export class SolChain implements IChain {
           const lockedSum = Number(amounts + fees) || 0;  // previously set to 0 if opts.multisigContractAddress
           const reserveAmount = opts.tokenAddress ? 0 : reserve;
           const convertedBalance = this.convertBitcoreBalance(balance, lockedSum, reserveAmount);
-          server.storage.fetchAddressesPage(server.walletId, { limit: 1 }, (err, addresses: IAddress[]) => {
+          server.storage.fetchAddressesPage(server.walletId, { limit: 1 }, (err, addresses?: IAddress[]) => {
             if (err) return cb(err);
-            if (addresses.length > 0) {
+            if (addresses!.length > 0) {
               const byAddress = [
                 {
-                  address: addresses[0].address,
-                  path: addresses[0].path,
+                  address: addresses![0].address,
+                  path: addresses![0].path,
                   amount: convertedBalance.totalAmount
                 }
               ];
@@ -114,7 +115,7 @@ export class SolChain implements IChain {
    * instructions CWC builds for a transfer: one per recipient, one per ATA it creates for a
    * recipient (createAta), plus one for a memo.
    */
-  private getPriorityFee({ priorityFee, computeUnits, outputs = [], memo }) {
+  private getPriorityFee({ priorityFee, computeUnits, outputs = [] as any[], memo }) {
     const microLamportsPerUnit = Math.max(Defaults.SOL_MIN_PRIORITY_FEE, priorityFee);
     const createAtaInstructionsCount = outputs.filter(output => output.createAta != null).length;
     const instructions = Math.max(outputs.length, 1) + createAtaInstructionsCount + (memo ? 1 : 0);
@@ -188,7 +189,7 @@ export class SolChain implements IChain {
     }
 
     const unsignedTxs = tx.uncheckedSerialize();
-    const signedTxs = [];
+    const signedTxs: any[] = [];
     for (let index = 0; index < signatures.length; index++) {
       const signed = Transactions.applySignature({
         chain: this.chain,
@@ -383,6 +384,7 @@ export class SolChain implements IChain {
 
   getRentMinimum(server: WalletService, wallet: IWallet, space: number, cb: (err?, reserve?: number) => void) {
     const bc = server._getBlockchainExplorer(wallet.chain || wallet.coin, wallet.network);
+    if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
     bc.getRentMinimum(space, (err, reserve) => {
       if (err) {
         return cb(err);

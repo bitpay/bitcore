@@ -56,7 +56,7 @@ export class Lock {
           // Existing lock expired?
           this.storage.clearExpiredLock(token, () => {});
           // Waiting time for lock has expired
-          if (timeLeft < 0) {
+          if (timeLeft! < 0) {
             return cb('LOCKED');
           }
 
@@ -108,7 +108,7 @@ export class Lock {
         try {
           cb(...args);
         } finally {
-          release();
+          release!();
         }
       });
     });

@@ -71,7 +71,7 @@ export class CleanFiatRates {
       ],
       (err, results) => {
         if (err) return cb(err);
-        return cb(null, results[1]);
+        return cb(null, results![1]);
       }
     );
   }
@@ -100,7 +100,7 @@ export class CleanFiatRates {
       .toArray((err, results) => {
         if (err) return cb(err);
 
-        const datesToKeep = [];
+        const datesToKeep: number[] = [];
 
         // Timestamps grouped by coin avoiding duplicates.
         const tsGruopedByCoin = _.reduce(
@@ -115,11 +115,11 @@ export class CleanFiatRates {
         // keep one date every hour for each coin
         for (const [key, tsGroup] of Object.entries(tsGruopedByCoin)) {
           console.log(`\tFiltering times for ${key.toUpperCase()}`);
-          let prevTime = null;
+          let prevTime: number | null = null;
           let isSameHour;
 
           for (const ts of tsGroup as number[]) {
-            if (prevTime > ts + 60 * 10000) return cb(new Error('Results not in order'));
+            if (prevTime! > ts + 60 * 10000) return cb(new Error('Results not in order'));
 
             if (prevTime) {
               isSameHour = moment(prevTime).isSame(moment(ts), 'hour');

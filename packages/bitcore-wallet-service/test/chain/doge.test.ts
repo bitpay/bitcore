@@ -225,15 +225,15 @@ const aTXP = () => {
     ],
     outputOrder: [0, 1, 2],
     creatorName: 'creator',
-    txid: null,
-    from: null,
+    txid: null!,
+    from: null!,
     feeLevel: 'normal',
     feePerKb: 100000,
     excludeUnconfirmedUtxos: false,
     customData: null,
-    broadcastedOn: null,
-    proposalSignaturePubKey: null,
-    proposalSignaturePubKeySig: null,
+    broadcastedOn: null!,
+    proposalSignaturePubKey: null!,
+    proposalSignaturePubKeySig: null!,
     signingMethod: 'ecdsa',
   };
 
@@ -267,12 +267,12 @@ const signedTxp: ITxProposal = {
     {
       amount: 5743168500,
       toAddress: 'mwYE4TAQQF4F8aRZCVG8YXQDpuFRfjh3Mg',
-      message: null
+      message: null!
     }
   ],
   amount: 5743168500,
   message: 'some message',
-  payProUrl: null,
+  payProUrl: null!,
   changeAddress: {
     version: '1.0.0',
     createdOn: 1621538640,
@@ -286,7 +286,7 @@ const signedTxp: ITxProposal = {
     coin: 'doge',
     network: 'testnet',
     type: 'P2PKH',
-    hasActivity: null,
+    hasActivity: null!,
     beRegistered: null
   },
   inputs: [
@@ -327,19 +327,19 @@ const signedTxp: ITxProposal = {
   customData: null,
   proposalSignature: '3044022025f2b5b1da1c45c4103a21448be4e1095acd908629acc89dc3398fa0d4621a2302206b809ffff1a896c367a9ba35fb2c100f187ab73c4ee590ba4aff778a91ee9ee3',
   signingMethod: 'ecdsa',
-  proposalSignaturePubKey: null,
-  proposalSignaturePubKeySig: null,
-  lockUntilBlockHeight: null,
-  gasPrice: null,
-  from: null,
-  nonce: null,
-  gasLimit: null,
-  data: null,
-  tokenAddress: null,
-  multisigContractAddress: null,
-  multisigTxId: null,
-  destinationTag: null,
-  invoiceID: null,
+  proposalSignaturePubKey: null!,
+  proposalSignaturePubKeySig: null!,
+  lockUntilBlockHeight: null!,
+  gasPrice: null!,
+  from: null!,
+  nonce: null!,
+  gasLimit: null!,
+  data: null!,
+  tokenAddress: null!,
+  multisigContractAddress: null!,
+  multisigTxId: null!,
+  destinationTag: null!,
+  invoiceID: null!,
   creatorName: 'copayer 1',
   raw: '0100000001b8a1d4773add3d5ca38652537310e9bd64d812d771e16f62b4a6e33e79f85453000000006b483045022100a9bee101f13eeb8f6bdf1b6421974a17b2aeb0bcf080526df20e93483a67bbca022071ba69e707430136fb65488b1e5413eb54279770b74b7e15fe15aeac16770ceb012102f4526941f57f37b8f1cd4970091ebcd1701980a82d26a781b2e44b384609eb22ffffffff026c81c9f6160900001976a914aeb332ea003a7efb5dab0dcc56d19fed84e26afb88acf4cb5156010000001976a914afbf96bfb28815cad8205c8f2f5a86819136664c88ac00000000'
 };
