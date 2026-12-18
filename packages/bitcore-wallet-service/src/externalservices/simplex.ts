@@ -206,19 +206,24 @@ export class SimplexService {
         return reject(new ClientError("Simplex's request missing arguments"));
       }
 
-      req.body.account_details.app_provider_id = appProviderId;
-      req.body.account_details.signup_login = {
-        ip,
-        location: '',
-        uaid: '',
-        accept_language: 'de,en-US;q=0.7,en;q=0.3',
-        http_accept_language: 'de,en-US;q=0.7,en;q=0.3',
-        user_agent: req.body.account_details.signup_login ? req.body.account_details.signup_login.user_agent : '', // Format: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:67.0) Gecko/20100101 Firefox/67.0'
-        cookie_session_id: '',
-        timestamp: req.body.account_details.signup_login ? req.body.account_details.signup_login.timestamp : ''
+      const body = {
+        account_details: {
+          app_provider_id: appProviderId,
+          signup_login: {
+            ip,
+            location: '',
+            uaid: '',
+            accept_language: 'de,en-US;q=0.7,en;q=0.3',
+            http_accept_language: 'de,en-US;q=0.7,en;q=0.3',
+            user_agent: req.body.account_details.signup_login ? req.body.account_details.signup_login.user_agent : '', // Format: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:67.0) Gecko/20100101 Firefox/67.0'
+            cookie_session_id: '',
+            timestamp: req.body.account_details.signup_login ? req.body.account_details.signup_login.timestamp : ''
+          }
+        },
+        transaction_details: req.body.transaction_details
       };
 
-      const paymentDetails = req.body.transaction_details.payment_details;
+      const paymentDetails = body.transaction_details.payment_details;
       paymentDetails.payment_id = paymentId;
       paymentDetails.order_id = orderId;
 
@@ -238,7 +243,7 @@ export class SimplexService {
         URL,
         {
           headers,
-          body: req.body,
+          body,
           json: true
         },
         (err, data) => {
