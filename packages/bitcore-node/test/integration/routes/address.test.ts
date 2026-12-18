@@ -329,6 +329,15 @@ describe('Address Routes', function () {
     expect(await fetchAll()).to.deep.equal(withDefault);
   });
 
+  it('returns no coins for an unused address when services.api sets a read preference', async function() {
+    const api = Config.for('api');
+    sandbox.stub(Config, 'for').callThrough()
+      .withArgs('api').returns({ ...api, readPreference: 'secondaryPreferred', maxStalenessSeconds: 90 } as any);
+    const unused = `bcrt1q${'0'.repeat(38)}`; // not in the seed data
+    const res = await request.get(`/api/BTC/regtest/address/${unused}/txs?limit=1`).expect(200);
+    expect(res.body).to.deep.equal([]);
+  });
+
   describe('EVM', function() {
     it('should get address balance', done => {
       request.get('/api/ETH/regtest/address/0x9bb6f7fdf81afbd8876d37f3e5e37df416bf8da1/balance')

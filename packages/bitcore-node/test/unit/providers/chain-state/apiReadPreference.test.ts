@@ -21,6 +21,8 @@ function fakeCursor(docs: any[] = []) {
     cursor[method] = sinon.stub().returns(cursor);
   }
   cursor.toArray = sinon.stub().resolves(docs);
+  cursor.hasNext = sinon.stub().resolves(docs.length > 0);
+  cursor.close = sinon.stub().resolves();
   return cursor;
 }
 
@@ -307,6 +309,56 @@ describe('InternalStateProvider: when configured secondary reads fall back or st
 
     expect([inputs.length, outputs.length]).to.deep.equal([0, 1]);
     expect(pinned.tx.findOne.callCount).to.equal(1);
+  });
+
+  it('getCoinsForTx rereads a short tx at the fork height of a chain imported from its parent', async function() {
+    sandbox.stub(Config, 'chainConfig').returns({ parentChain: 'BTC', forkHeight: 100 } as any);
+    const pinned = pinTxAndCoins({ secondary: { tx: fullTx(), inputs: 1, outputs: 1 }, primary: { tx: fullTx(), inputs: 2, outputs: 2 } });
+
+    const { inputs, outputs } = await provider.getCoinsForTx({ chain, network, txid });
+
+    expect([inputs.length, outputs.length]).to.deep.equal([2, 2]);
+    expect(pinned.tx.findOne.callCount).to.equal(2);
+  });
+
+  it('getCoinsForTx rereads a short mempool tx on a chain imported from its parent', async function() {
+    sandbox.stub(Config, 'chainConfig').returns({ parentChain: 'BTC', forkHeight: 100 } as any);
+    const mempoolTx = fullTx({ blockHeight: -1 });
+    const pinned = pinTxAndCoins({ secondary: { tx: mempoolTx, inputs: 1, outputs: 1 }, primary: { tx: mempoolTx, inputs: 2, outputs: 2 } });
+
+    await provider.getCoinsForTx({ chain, network, txid });
+
+    expect(pinned.tx.findOne.callCount).to.equal(2);
+  });
+
+  it('getCoinsForTx rereads a short pre-fork tx on a chain without a parent chain', async function() {
+    sandbox.stub(Config, 'chainConfig').returns({ forkHeight: 200 } as any);
+    const pinned = pinTxAndCoins({ secondary: { tx: fullTx(), inputs: 1, outputs: 1 }, primary: { tx: fullTx(), inputs: 2, outputs: 2 } });
+
+    await provider.getCoinsForTx({ chain, network, txid });
+
+    expect(pinned.tx.findOne.callCount).to.equal(2);
+  });
+
+  it('getCoinsForTx rereads a short tx on a network missing from the chain config', async function() {
+    sandbox.stub(Config, 'chainConfig').returns(undefined as any);
+    const pinned = pinTxAndCoins({ secondary: { tx: fullTx(), inputs: 1, outputs: 1 }, primary: { tx: fullTx(), inputs: 2, outputs: 2 } });
+
+    await provider.getCoinsForTx({ chain, network, txid });
+
+    expect(pinned.tx.findOne.callCount).to.equal(2);
+  });
+
+  it('streamAddressTransactions returns a non-empty secondary listing without another query', async function() {
+    const collections = pinCollections(sandbox);
+    const listing = fakeCursor([{ mintTxid: txid, mintIndex: 0 }]);
+    collections.coins.find.returns(listing);
+
+    const stream = await provider.streamAddressTransactions({ chain, network, address, args: { limit: 1 } } as any);
+
+    expect(stream).to.equal(listing);
+    expect(collections.coins.find.callCount).to.equal(1);
+    expect(hasReadPreference(collections.coins.find.firstCall.args[1])).to.equal(true);
   });
 
   it('getCoinsForTx still throws when neither read has the tx', async function() {
