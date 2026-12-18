@@ -42,6 +42,12 @@ import type {
   WalletData
 } from '../types/wallet';
 
+type SolanaTxp = Txp & {
+  blockHash?: string;
+  nonceAddress?: string;
+  refreshOnPublish?: boolean;
+};
+
 const Client = API;
 
 const WALLET_ENCRYPTION_OPTS = {
@@ -634,7 +640,6 @@ export class Wallet implements IWallet {
 
   async signTxp(args: {
     txp: Txp;
-    refreshBlockhash?: boolean;
   }): Promise<{ txp: Txp; signatures: string[] }> {
     let { txp } = args;
     if (!this.client) {
@@ -642,8 +647,7 @@ export class Wallet implements IWallet {
     }
 
     const password = await this.getWalletPassword();
-    // Solana blockhashes have quick expiry: 150 blocks (about 30 seconds)
-    if (args.refreshBlockhash && this.isSvm()) {
+    if (this.isSvm()) {
       txp = await this.refreshSolanaProposalForSigning(txp);
     }
     if (this.#walletData.key instanceof TssKey.TssKey) {
@@ -714,7 +718,6 @@ export class Wallet implements IWallet {
 
   async signAndBroadcastTxp(args: {
     txp: Txp;
-    refreshBlockhash?: boolean;
   }) {
     const { txp, signatures } = await this.signTxp(args);
     try {
@@ -866,7 +869,7 @@ export class Wallet implements IWallet {
     return flags;
   }
 
-  private async refreshSolanaProposalForSigning(txp: Txp): Promise<Txp> {
+  private async refreshSolanaProposalForSigning(txp: SolanaTxp): Promise<Txp> {
     if (this.chain !== 'sol' || txp.chain !== 'sol'
       || txp.status !== 'pending' || txp.requiredSignatures !== 1
       || !txp.refreshOnPublish || !txp.blockHash || txp.nonceAddress
