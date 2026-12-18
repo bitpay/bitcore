@@ -364,7 +364,14 @@ export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
         return false;
       }
       logger.info(`${timestamp()} | Starting multi-thread sync | Chain: ${chain} | Network: ${network}`);
-      return this.multiThreadSync.sync();
+      try {
+        return await this.multiThreadSync.sync();
+      } catch (err: any) {
+        // Like single-thread sync, start over from the local tip, which also picks up after a reorg
+        logger.error(`${timestamp()} | Error in multi-thread sync | Chain: ${chain} | Network: ${network} | %o`, err);
+        await wait(1000);
+        return this.sync();
+      }
     }
 
     // Single-thread mode with prefetching (for near-tip sync and post-initial sync)
