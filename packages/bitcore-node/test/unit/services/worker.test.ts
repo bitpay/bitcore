@@ -6,6 +6,7 @@ import * as sinon from 'sinon';
 import cluster from 'cluster';
 import config from '../../../src/config';
 import logger from '../../../src/logger';
+import { Config } from '../../../src/services/config';
 import { Worker } from '../../../src/services/worker';
 import { unitAfterHelper, unitBeforeHelper } from '../../helpers/unit';
 
@@ -353,6 +354,61 @@ describe('Worker Service', function() {
       
       expect(forkStub.callCount).to.equal(initialWorkerCount + 1);
       expect(loggerStubs.warn.calledWith(sinon.match('Restarting worker 0'))).to.be.true;
+    });
+  });
+
+  describe('services.api read settings', function() {
+    const sandbox = sinon.createSandbox();
+    let forkStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox.stub(logger, 'verbose');
+      sandbox.stub(logger, 'info');
+      sandbox.stub(cluster, 'isPrimary').value(true);
+      forkStub = sandbox.stub(cluster, 'fork').callsFake(() => {
+        const worker = new EventEmitter() as any;
+        worker.process = { pid: 12345 };
+        Promise.resolve().then(() => worker.emit('listening'));
+        return worker;
+      });
+      sandbox.stub(config, 'numWorkers').value(1);
+      (Worker as any).workers = [];
+      (Worker as any).shuttingDown = false;
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+      (Worker as any).workers = [];
+    });
+
+    function configureApi(api: object) {
+      sandbox.stub(Config, 'for').callThrough().withArgs('api').returns(api as any);
+    }
+
+    it('refuses to fork API workers when the read settings are invalid', async function() {
+      configureApi({ readPreference: 'secondaryOnly' });
+
+      let error: Error | undefined;
+      await Worker.start().catch(err => (error = err));
+
+      expect(error && error.message).to.match(/Invalid read preference mode secondaryOnly/);
+      expect(forkStub.callCount).to.equal(0);
+    });
+
+    it('forks API workers when the read settings are valid', async function() {
+      configureApi({ readPreference: 'secondaryPreferred', maxStalenessSeconds: 90 });
+
+      await Worker.start();
+
+      expect(forkStub.callCount).to.equal(1);
+    });
+
+    it('ignores the read settings when the API is disabled', async function() {
+      configureApi({ disabled: true, readPreference: 'secondaryOnly' });
+
+      await Worker.start();
+
+      expect(forkStub.callCount).to.equal(1);
     });
   });
 });
