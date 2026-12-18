@@ -111,12 +111,19 @@ export interface ConfigType {
     api: {
       disabled?: boolean;
       /**
-       * Read preference for the heavy read-only lookups behind the address coins/txs/balance and tx coins
-       * routes, e.g. 'secondaryPreferred'. Unset: the connection's default. Wallet routes, the tip and sync
-       * are unaffected.
+       * Read preference for the heavy read-only lookups of UTXO chains behind the address coins/txs/balance
+       * and tx coins routes, e.g. 'secondaryPreferred'. It overrides the connection's read preference
+       * (dbReadPreference or dbUrl) for those lookups only. Unset: the connection's default.
+       *
+       * Those routes can then return data up to the replication lag old. Address listings with `unspent`
+       * stay on the connection default, as they feed coin selection, and tx coins are reread from it when
+       * the secondary lacks the tx or some of its coins. Wallet routes, the tip and sync are unaffected.
        */
       readPreference?: string;
-      /** Skip secondaries further behind than this many seconds (at least 90). Requires a non-primary readPreference. */
+      /**
+       * Skip secondaries further behind than this many seconds: an integer of at least 90. Requires a
+       * non-primary readPreference. It bounds the lag, it does not remove it.
+       */
       maxStalenessSeconds?: number;
       rateLimiter?: {
         disabled?: boolean;

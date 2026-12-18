@@ -8,7 +8,7 @@ import { BitcoinBlockStorage, type IBtcBlock } from '../../../models/block';
 import { CacheStorage } from '../../../models/cache';
 import { CoinStorage, type ICoin } from '../../../models/coin';
 import { StateStorage } from '../../../models/state';
-import { type ITransaction, TransactionStorage } from '../../../models/transaction';
+import { type IBtcTransaction, type ITransaction, TransactionStorage } from '../../../models/transaction';
 import { type IWallet, WalletStorage } from '../../../models/wallet';
 import { type IWalletAddress, WalletAddressStorage } from '../../../models/walletAddress';
 import { RPC } from '../../../rpc';
@@ -87,7 +87,9 @@ export class InternalStateProvider implements IChainStateService {
     const { args } = params;
     const { limit, since } = args;
     const query = this.getAddressQuery(params);
-    return Storage.apiStreamingFind(CoinStorage, query, { limit, since, paging: '_id', ...apiReadOptions() });
+    // unspent listings feed coin selection, where a coin already spent on the primary breaks the new tx
+    const readOptions = args.unspent ? {} : apiReadOptions();
+    return Storage.apiStreamingFind(CoinStorage, query, { limit, since, paging: '_id', ...readOptions });
   }
 
   async getBalanceForAddress(params: GetBalanceForAddressParams): Promise<WalletBalanceType> {
@@ -534,7 +536,12 @@ export class InternalStateProvider implements IChainStateService {
 
   async getCoinsForTx({ chain, network, txid }: { chain: string; network: string; txid: string }) {
     const readOptions = apiReadOptions();
-    const tx = await TransactionStorage.collection.findOne({ txid }, readOptions);
+    let found = await this.findTxAndCoins({ chain, network, txid }, readOptions);
+    // a lagging secondary can lack the tx, or coins of it written by the same sync batch: reread them all
+    if (readOptions.readPreference && !this.hasAllCoins(found)) {
+      found = await this.findTxAndCoins({ chain, network, txid }, {});
+    }
+    const { tx, inputs, outputs } = found;
     if (!tx) {
       throw new Error(`No such transaction ${txid}`);
     }
@@ -542,28 +549,41 @@ export class InternalStateProvider implements IChainStateService {
     const tip = await this.getLocalTip({ chain, network });
     const confirmations = (tip && tx.blockHeight! > -1) ? tip.height - tx.blockHeight! + 1 : 0;
 
-    const inputs = await CoinStorage.collection
-      .find({
-        chain,
-        network,
-        spentTxid: txid
-      }, readOptions)
-      .addCursorFlag('noCursorTimeout', true)
-      .toArray();
-
-    const outputs = await CoinStorage.collection
-      .find({
-        chain,
-        network,
-        mintTxid: txid
-      }, readOptions)
-      .addCursorFlag('noCursorTimeout', true)
-      .toArray();
-
     return {
       inputs: inputs.map(input => CoinStorage._apiTransform(input, { object: true, confirmations })),
       outputs: outputs.map(output => CoinStorage._apiTransform(output, { object: true, confirmations }))
     };
+  }
+
+  private async findTxAndCoins(
+    { chain, network, txid }: { chain: string; network: string; txid: string },
+    readOptions: ReturnType<typeof apiReadOptions>
+  ) {
+    const tx = await TransactionStorage.collection.findOne({ txid }, readOptions);
+    if (!tx) {
+      return { tx, inputs: [], outputs: [] };
+    }
+    const inputs = await CoinStorage.collection
+      .find({ chain, network, spentTxid: txid }, readOptions)
+      .addCursorFlag('noCursorTimeout', true)
+      .toArray();
+    const outputs = await CoinStorage.collection
+      .find({ chain, network, mintTxid: txid }, readOptions)
+      .addCursorFlag('noCursorTimeout', true)
+      .toArray();
+    return { tx, inputs, outputs };
+  }
+
+  /**
+   * Every output of a tx is minted as a coin, and every input of a non-coinbase tx spends one. A count
+   * the tx doc doesn't hold (missing, or -1) is not checked.
+   */
+  private hasAllCoins({ tx, inputs, outputs }: { tx: IBtcTransaction | null; inputs: ICoin[]; outputs: ICoin[] }) {
+    if (!tx) {
+      return false;
+    }
+    const inputCount = tx.coinbase ? 0 : tx.inputCount;
+    return !(inputCount > inputs.length || tx.outputCount > outputs.length);
   }
 
   async getDailyTransactions(params: DailyTransactionsParams) {

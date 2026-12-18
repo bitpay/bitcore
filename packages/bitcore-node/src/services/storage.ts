@@ -2,7 +2,7 @@ import { EventEmitter } from 'events';
 import { Readable } from 'stream';
 import { ObjectId } from 'bson';
 import { ObjectID } from 'mongodb';
-import { Db, MongoClient } from 'mongodb';
+import { Db, MongoClient, ReadPreference } from 'mongodb';
 import { LoggifyClass } from '../decorators/Loggify';
 import logger from '../logger';
 import '../models';
@@ -139,7 +139,8 @@ export class StorageService {
     if (originalOptions.limit) {
       options.limit = Number(originalOptions.limit);
     }
-    if (originalOptions.readPreference) {
+    // only one built from config: a mode string from a request would let the client pick where to read
+    if (originalOptions.readPreference instanceof ReadPreference) {
       options.readPreference = originalOptions.readPreference;
     }
     return { query, options };

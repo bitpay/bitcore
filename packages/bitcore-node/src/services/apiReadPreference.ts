@@ -25,8 +25,16 @@ export function buildApiReadPreference({ readPreference, maxStalenessSeconds }: 
   return new ReadPreference(readPreference as any, undefined as any, { maxStalenessSeconds });
 }
 
-/** Query options carrying the configured read preference for a heavy read-only API lookup; empty when unset. */
+let built: { settings: ApiReadSettings; readPreference?: ReadPreference } | undefined;
+
+/**
+ * Query options carrying the configured read preference for a heavy read-only API lookup; empty when unset.
+ * The read preference is built once per `services.api` object; each call returns a fresh options object.
+ */
 export function apiReadOptions(): { readPreference?: ReadPreference } {
-  const readPreference = buildApiReadPreference(Config.for('api'));
-  return readPreference ? { readPreference } : {};
+  const settings = Config.for('api');
+  if (!built || built.settings !== settings) {
+    built = { settings, readPreference: buildApiReadPreference(settings) };
+  }
+  return built.readPreference ? { readPreference: built.readPreference } : {};
 }
