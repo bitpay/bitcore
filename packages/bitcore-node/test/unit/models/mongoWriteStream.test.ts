@@ -111,4 +111,24 @@ describe('MongoWriteStream', function() {
     expect(collection.calls.length).to.be.greaterThan(1);
     expect(collection.calls.every(c => c.options && c.options.ordered === false)).to.equal(true);
   });
+
+  it('should emit an error and stop when a bulkWrite fails', async () => {
+    const collection = fakeCollection(ops => ops.some(op => op.id === 600));
+    let error: Error | undefined;
+    await new Promise<void>(resolve => {
+      const source = new Readable({ objectMode: true, read: () => {} });
+      const writer = new MongoWriteStream(collection as any);
+      writer.on('error', err => {
+        error = err;
+        resolve();
+      });
+      source.pipe(writer).on('data', () => {});
+      source.push(makeOps(1000));
+      source.push(makeOps(5, 5000));
+      source.push(null);
+    });
+    expect(error && error.message).to.equal('bulkWrite failed');
+    // the batch after the failed one is never written
+    expect(collection.calls.some(c => c.ops.some(op => op.id === 5000))).to.equal(false);
+  });
 });
