@@ -361,6 +361,44 @@ describe('InternalStateProvider: when configured secondary reads fall back or st
     expect(hasReadPreference(collections.coins.find.firstCall.args[1])).to.equal(true);
   });
 
+  it('getCoinsForTx trusts the coins of a pre-fork tx on a chain imported from its parent', async function() {
+    sandbox.stub(Config, 'chainConfig').returns({ parentChain: 'BTC', forkHeight: 101 } as any);
+    const pinned = pinTxAndCoins({ secondary: { tx: fullTx(), inputs: 1, outputs: 1 }, primary: { tx: fullTx(), inputs: 2, outputs: 2 } });
+
+    const { inputs, outputs } = await provider.getCoinsForTx({ chain, network, txid });
+
+    expect([inputs.length, outputs.length]).to.deep.equal([1, 1]);
+    expect(pinned.tx.findOne.callCount).to.equal(1);
+    expect(pinned.coins.find.callCount).to.equal(2);
+  });
+
+  it('getCoinsForTx trusts the coins of a genesis tx on a chain imported from its parent', async function() {
+    sandbox.stub(Config, 'chainConfig').returns({ parentChain: 'BTC', forkHeight: 100 } as any);
+    const genesis = fullTx({ blockHeight: 0 });
+    const pinned = pinTxAndCoins({ secondary: { tx: genesis, inputs: 1, outputs: 1 }, primary: { tx: genesis, inputs: 2, outputs: 2 } });
+
+    await provider.getCoinsForTx({ chain, network, txid });
+
+    expect(pinned.tx.findOne.callCount).to.equal(1);
+  });
+
+  it('streamAddressTransactions confirms an empty secondary listing on the connection default', async function() {
+    const collections = pinCollections(sandbox);
+    const empty = fakeCursor([]);
+    const listing = fakeCursor([{ mintTxid: txid, mintIndex: 0 }]);
+    collections.coins.find.onFirstCall().returns(empty).onSecondCall().returns(listing);
+
+    const stream = await provider.streamAddressTransactions({ chain, network, address, args: { limit: 1 } } as any);
+
+    expect(stream).to.equal(listing);
+    expect(collections.coins.find.getCalls().map(call => hasReadPreference(call.args[1]))).to.deep.equal([true, false]);
+    expect(collections.coins.find.secondCall.args).to.deep.equal([
+      { chain, network, address },
+      { sort: { _id: -1 }, limit: 1 }
+    ]);
+    expect(empty.close.callCount).to.equal(1);
+  });
+
   it('getCoinsForTx still throws when neither read has the tx', async function() {
     pinTxAndCoins({ secondary: { tx: null, inputs: 0, outputs: 0 }, primary: { tx: null, inputs: 0, outputs: 0 } });
 
