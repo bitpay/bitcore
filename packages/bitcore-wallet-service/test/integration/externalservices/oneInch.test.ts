@@ -107,6 +107,17 @@ describe('OneInch integration', function() {
       should.exist(data);
     });
 
+    it('should URI-encode the query values', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      req.body.fromAddress = 'fromAddress1&a=1';
+      req.body.destReceiver = 'destReceiver1#x';
+      await server.externalServices.oneInch.oneInchGetSwap(req);
+      const url: string = spy.args[0][0];
+      url.should.contain('?fromTokenAddress=fromTokenAddress1&toTokenAddress=toTokenAddress1&amount=100' +
+        '&fromAddress=fromAddress1%26a%3D1&slippage=0.5&destReceiver=destReceiver1%23x&');
+      url.should.not.contain('&a=1');
+    });
+
     it('should return error if there is some missing arguments', async () => {
       delete req.body.fromTokenAddress;
       try {

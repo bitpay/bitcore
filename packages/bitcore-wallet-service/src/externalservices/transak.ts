@@ -9,7 +9,7 @@ import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
 import { Storage } from '../lib/storage';
-import { queryParam } from './utils/urlsafety';
+import { isSafeId, queryParam } from './utils/urlsafety';
 import type { ExternalServicesConfig } from '../types/externalservices';
 
 interface TransakKeys {
@@ -86,8 +86,6 @@ const WIDGET_PARAMS = [
   'paymentMethod',
   'defaultPaymentMethod',
 ];
-
-const ORDER_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 
 const HEADLESS_PAYMENT_CATEGORIES = ['credit_debit_card', 'apple_pay', 'google_pay'];
 
@@ -680,7 +678,7 @@ export class TransakService {
       // orderId goes into the URL path of a request made with the partner token;
       // reject anything that could change the path (e.g. "../orders").
       const orderId = String(req.body.orderId);
-      if (!ORDER_ID_PATTERN.test(orderId)) {
+      if (!isSafeId(orderId, 64)) {
         return reject(new ClientError('Invalid Transak orderId'));
       }
 
@@ -786,7 +784,7 @@ export class TransakService {
 
   private checkHeadlessOrderId(req): void {
     const orderId = req.body?.orderId;
-    if (orderId != null && !ORDER_ID_PATTERN.test(String(orderId))) {
+    if (orderId != null && !isSafeId(String(orderId), 64)) {
       throw new ClientError('Invalid Transak orderId');
     }
   }

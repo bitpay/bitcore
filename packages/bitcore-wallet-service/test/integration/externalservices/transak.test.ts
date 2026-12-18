@@ -364,6 +364,19 @@ describe('Transak integration', () => {
       should.exist(data);
     });
 
+    it('should URI-encode the query values', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      await server.externalServices.transak.transakGetQuote(req);
+      spy.args[0][0].should.equal('api1/api/v2/currencies/price?partnerApiKey=apiKey1&fiatCurrency=USD&cryptoCurrency=BTC' +
+        '&isBuyOrSell=BUY&network=mainnet&paymentMethod=credit_debit_card');
+
+      req.body.network = 'mainnet&a=1';
+      req.body.fiatAmount = '100#x';
+      await server.externalServices.transak.transakGetQuote(req);
+      spy.args[1][0].should.equal('api1/api/v2/currencies/price?partnerApiKey=apiKey1&fiatCurrency=USD&cryptoCurrency=BTC' +
+        '&isBuyOrSell=BUY&network=mainnet%26a%3D1&paymentMethod=credit_debit_card&fiatAmount=100%23x');
+    });
+
     it('should work properly if req is OK for web', async () => {
       req.body.context = 'web';
       const data = await server.externalServices.transak.transakGetQuote(req);

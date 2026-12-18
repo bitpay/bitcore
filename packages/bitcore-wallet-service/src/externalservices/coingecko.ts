@@ -5,6 +5,7 @@ import { Constants } from '../lib/common/constants';
 import { Defaults } from '../lib/common/defaults';
 import logger from '../lib/logger';
 import { Storage } from '../lib/storage';
+import { isSafeId } from './utils/urlsafety';
 import type { Request } from 'express';
 
 type CoinMarketStats = {
@@ -45,7 +46,6 @@ type FiatRateNumericDays = 1 | 7 | 30 | 90 | 365 | 1825;
 type FiatRateDays = FiatRateNumericDays | typeof ALL_TIME_DAYS;
 
 const MAX_QUERY_PARAM_LENGTH = 64;
-const CHAIN_PARAM_PATTERN = /^[a-z0-9-_]+$/i;
 
 const COIN_GECKO_REQUEST_TIMEOUT_MS = 15000;
 
@@ -152,8 +152,7 @@ function parseCoinChainTokenAddress(
 function normalizeChainSafe(chain: unknown): string | undefined {
   const c = (chain ?? '').toString().trim().toLowerCase();
   if (!c) return undefined;
-  if (c.length > MAX_QUERY_PARAM_LENGTH) return undefined;
-  if (!CHAIN_PARAM_PATTERN.test(c)) return undefined;
+  if (!isSafeId(c, MAX_QUERY_PARAM_LENGTH)) return undefined;
 
   const normalizedChain = CHAIN_ALIASES[c] || (isBitPayTokenChain(c) ? c : undefined);
 
