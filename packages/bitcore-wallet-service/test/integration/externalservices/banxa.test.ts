@@ -336,6 +336,60 @@ describe('Banxa integration', () => {
       should.exist(data);
     });
 
+    it('should send and sign only the expected fields', async () => {
+      const banxa = server.externalServices.banxa;
+      const signatureSpy = sandbox.spy(banxa, 'getBanxaSignature');
+      let sentBody;
+      banxa.request = {
+        post: (_url, opts, cb) => { sentBody = opts.body; return cb(null, { statusCode: 200, body: 'data' }); },
+      };
+      Object.assign(req.body, {
+        source_amount: '100',
+        blockchain: 'BTC',
+        payment_method: 'creditCard',
+        payment_method_id: 6037,
+        return_url_on_cancelled: 'return_url_on_cancelled1',
+        return_url_on_failure: 'return_url_on_failure1',
+        userId: 'userId1',
+        email: 'other@example.com',
+        mobile: '+15555550100',
+        discount_code: 'discount_code1',
+        refund_address: 'refund_address1',
+        foo: 'bar'
+      });
+
+      await banxa.banxaCreateOrder(req);
+
+      sentBody.should.deep.equal({
+        account_reference: 'account_reference1',
+        source: 'USD',
+        source_amount: '100',
+        target: 'BTC',
+        wallet_address: 'wallet_address1',
+        blockchain: 'BTC',
+        payment_method_id: 6037,
+        return_url_on_success: 'return_url_on_success1',
+        return_url_on_cancelled: 'return_url_on_cancelled1',
+        return_url_on_failure: 'return_url_on_failure1',
+        meta_data: 'userId1'
+      });
+      signatureSpy.args[0][4].should.equal(sentBody);
+    });
+
+    it('should not send payment_method_id when payment_method is other', async () => {
+      const banxa = server.externalServices.banxa;
+      let sentBody;
+      banxa.request = {
+        post: (_url, opts, cb) => { sentBody = opts.body; return cb(null, { statusCode: 200, body: 'data' }); },
+      };
+      Object.assign(req.body, { payment_method: 'other', payment_method_id: 6037 });
+
+      await banxa.banxaCreateOrder(req);
+
+      sentBody.should.not.have.property('payment_method_id');
+      sentBody.should.not.have.property('payment_method');
+    });
+
     it('should return error if post returns error', async () => {
       const fakeRequest2 = {
         post: (_url, _opts, _cb) => { return _cb(new Error('Error'), null); },
