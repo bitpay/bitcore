@@ -206,9 +206,18 @@ export class SimplexService {
         return reject(new ClientError("Simplex's request missing arguments"));
       }
 
+      const accountDetails = req.body.account_details;
       const body = {
         account_details: {
           app_provider_id: appProviderId,
+          // Simplex requires app_version_id and app_end_user_id; the rest are optional. All are
+          // forwarded as sent (undefined ones are left out of the JSON). Do not check the format
+          // of app_end_user_id: depending on the app version it is the user's eid or a walletId.
+          app_version_id: accountDetails.app_version_id,
+          app_end_user_id: accountDetails.app_end_user_id,
+          app_install_date: accountDetails.app_install_date,
+          email: accountDetails.email,
+          phone: accountDetails.phone,
           signup_login: {
             ip,
             location: '',
