@@ -189,6 +189,13 @@ describe('Thorswap integration', () => {
       should.exist(data);
     });
 
+    it('should URI-encode the categories value', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      req.body.categories = 'all&a=1';
+      await server.externalServices.thorswap.thorswapGetCryptoCurrencies(req);
+      spy.args[0][0].should.equal('thorswapApi1/tokenlist/utils/currencies/details?categories=all%26a%3D1');
+    });
+
     it('should return error if get returns error', async () => {
       const fakeRequest2 = {
         get: (_url, _opts, _cb) => { return _cb(new Error('Error')); },
@@ -248,6 +255,19 @@ describe('Thorswap integration', () => {
     it('should work properly if req is OK', async () => {
       const data = await server.externalServices.thorswap.thorswapGetSwapQuote(req);
       should.exist(data);
+    });
+
+    it('should URI-encode the query values', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      await server.externalServices.thorswap.thorswapGetSwapQuote(req);
+      spy.args[0][0].should.equal('thorswapApi1/aggregator/tokens/quote?sellAsset=btc&buyAsset=eth&sellAmount=1.123');
+
+      req.body.buyAsset = 'ETH.USDC-0xA0B8';
+      req.body.recipientAddress = 'addr1&a=1';
+      req.body.providers = 'P1,P2';
+      await server.externalServices.thorswap.thorswapGetSwapQuote(req);
+      spy.args[1][0].should.equal('thorswapApi1/aggregator/tokens/quote?sellAsset=btc&buyAsset=ETH.USDC-0xA0B8' +
+        '&sellAmount=1.123&recipientAddress=addr1%26a%3D1&providers=P1%2CP2');
     });
 
     it('should return error if there is some missing arguments', async () => {

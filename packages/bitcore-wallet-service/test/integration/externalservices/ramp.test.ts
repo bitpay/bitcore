@@ -878,4 +878,29 @@ describe('Ramp integration', () => {
       }
     });
   });
+
+  describe('URL injection', () => {
+    for (const bad of ['', '.', '..', '../../x', 'a/b', '?a=1', 'a?b', 'a#b', 'a%2Fb', 'a'.repeat(129), 123, ['abc'], { a: 1 }, null]) {
+      it(`rampGetSellTransactionDetails should reject id ${JSON.stringify(bad)} without calling Ramp`, async () => {
+        const get = sandbox.spy(fakeRequest, 'get');
+        server.externalServices.ramp.request = fakeRequest;
+        req = { headers: {}, body: { env: 'sandbox', id: bad, saleViewToken: 'saleViewToken1' } };
+        try {
+          await server.externalServices.ramp.rampGetSellTransactionDetails(req);
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal('Ramp\'s \'id\' property is invalid');
+        }
+        get.called.should.equal(false);
+      });
+    }
+
+    it('should encode the saleViewToken and keep it out of logs', async () => {
+      const get = sandbox.spy(fakeRequest, 'get');
+      server.externalServices.ramp.request = fakeRequest;
+      req = { headers: {}, body: { env: 'sandbox', id: 'id1', saleViewToken: 'tok&a=1' } };
+      await server.externalServices.ramp.rampGetSellTransactionDetails(req);
+      get.args[0][0].should.match(/\/host-api\/v3\/offramp\/sale\/id1\?secret=tok%26a%3D1$/);
+    });
+  });
 });

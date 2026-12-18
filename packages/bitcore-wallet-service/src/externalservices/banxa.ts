@@ -6,6 +6,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { isSafeId, isSafeRawQueryValue } from './utils/urlsafety';
 
 export class BanxaService {
   request: any = request;
@@ -112,6 +113,12 @@ export class BanxaService {
       const API_KEY = keys.API_KEY;
       const SECRET_KEY = keys.SECRET_KEY;
 
+      // Banxa signs the path and query as sent, so values are validated, not encoded
+      const invalidParam = ['source', 'target'].find(p => req.body[p] && !isSafeRawQueryValue(req.body[p]));
+      if (invalidParam) {
+        return reject(new ClientError(`Banxa's '${invalidParam}' property is invalid`));
+      }
+
       const qs: string[] = [];
       if (req.body.source) qs.push('source=' + req.body.source);
       if (req.body.target) qs.push('target=' + req.body.target);
@@ -159,6 +166,13 @@ export class BanxaService {
 
       if (!checkRequired(req.body, ['source', 'target'])) {
         return reject(new ClientError("Banxa's request missing arguments"));
+      }
+
+      // Banxa signs the path and query as sent, so values are validated, not encoded
+      const invalidParam = ['source', 'target', 'source_amount', 'target_amount', 'payment_method_id', 'account_reference', 'blockchain']
+        .find(p => (p === 'source' || p === 'target' || req.body[p]) && !isSafeRawQueryValue(req.body[p]));
+      if (invalidParam) {
+        return reject(new ClientError(`Banxa's '${invalidParam}' property is invalid`));
       }
 
       const qs: string[] = [];
@@ -276,10 +290,18 @@ export class BanxaService {
         return reject(new ClientError("Banxa's request missing arguments"));
       }
 
-      const qs: string[] = [];
-      if (req.body.fx_currency) qs.push('fx_currency=' + req.body.fx_currency);
+      // order_id becomes a path segment of a signed request, so it must be a plain identifier
+      if (!isSafeId(req.body.order_id, 64)) {
+        return reject(new ClientError("Banxa's 'order_id' property is invalid"));
+      }
+      if (req.body.fx_currency && (typeof req.body.fx_currency !== 'string' || !/^[A-Za-z]{3}$/.test(req.body.fx_currency))) {
+        return reject(new ClientError("Banxa's 'fx_currency' property is invalid"));
+      }
 
-      const UriPath = `/orders/${req.body.order_id}${qs.length > 0 ? '?' + qs.join('&') : ''}`;
+      const qs: string[] = [];
+      if (req.body.fx_currency) qs.push('fx_currency=' + encodeURIComponent(req.body.fx_currency));
+
+      const UriPath = `/orders/${encodeURIComponent(req.body.order_id)}${qs.length > 0 ? '?' + qs.join('&') : ''}`;
       const URL: string = API + UriPath;
       const auth = this.getBanxaSignature('get', UriPath, API_KEY, SECRET_KEY);
 

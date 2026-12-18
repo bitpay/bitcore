@@ -6,6 +6,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { isSafeId, queryParam } from './utils/urlsafety';
 
 export class RampService {
   request: any = request;
@@ -289,16 +290,17 @@ export class RampService {
       if (!checkRequired(req.body, ['id', 'saleViewToken'])) {
         return reject(new ClientError("Ramp's request missing arguments"));
       }
+      if (!isSafeId(req.body.id)) {
+        return reject(new ClientError("Ramp's 'id' property is invalid"));
+      }
 
       const headers = {
         'Content-Type': 'application/json'
       };
 
-      const qs: string[] = [];
-      qs.push('secret=' + req.body.saleViewToken);
-
-      const URL = API + `/host-api/v3/offramp/sale/${req.body.id}?${qs.join('&')}`;
-      const safeURL = URL.replace('secret=' + req.body.saleViewToken, 'secret=***');
+      const salePath = API + `/host-api/v3/offramp/sale/${req.body.id}`;
+      const URL = `${salePath}?${queryParam('secret', req.body.saleViewToken)}`;
+      const safeURL = `${salePath}?secret=***`;
 
       this.request.get(
         URL,

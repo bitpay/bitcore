@@ -5,6 +5,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { isSafeId, queryParam } from './utils/urlsafety';
 
 export class SardineService {
   request: any = request;
@@ -53,13 +54,13 @@ export class SardineService {
       };
 
       const qs: string[] = [];
-      qs.push('asset_type=' + req.body.asset_type);
-      qs.push('network=' + req.body.network);
-      qs.push('total=' + req.body.total);
+      qs.push(queryParam('asset_type', req.body.asset_type));
+      qs.push(queryParam('network', req.body.network));
+      qs.push(queryParam('total', req.body.total));
 
-      if (req.body.currency) qs.push('currency=' + req.body.currency);
-      if (req.body.paymentType) qs.push('paymentType=' + req.body.paymentType);
-      if (req.body.quote_type) qs.push('quote_type=' + req.body.quote_type);
+      if (req.body.currency) qs.push(queryParam('currency', req.body.currency));
+      if (req.body.paymentType) qs.push(queryParam('paymentType', req.body.paymentType));
+      if (req.body.quote_type) qs.push(queryParam('quote_type', req.body.quote_type));
 
       const URL: string = API + `/v1/quotes?${qs.join('&')}`;
 
@@ -242,13 +243,16 @@ export class SardineService {
       let URL: string = '';
 
       if (req.body.orderId) {
+        if (!isSafeId(req.body.orderId)) {
+          return reject(new ClientError("Sardine's 'orderId' property is invalid"));
+        }
         URL = API + `/v1/orders/${req.body.orderId}`;
       } else if (req.body.externalUserId || req.body.referenceId) {
-        if (req.body.externalUserId) qs.push('externalUserId=' + req.body.externalUserId);
-        if (req.body.referenceId) qs.push('referenceId=' + req.body.referenceId);
-        if (req.body.startDate) qs.push('startDate=' + req.body.startDate);
-        if (req.body.endDate) qs.push('endDate=' + req.body.endDate);
-        if (req.body.limit) qs.push('limit=' + req.body.limit);
+        if (req.body.externalUserId) qs.push(queryParam('externalUserId', req.body.externalUserId));
+        if (req.body.referenceId) qs.push(queryParam('referenceId', req.body.referenceId));
+        if (req.body.startDate) qs.push(queryParam('startDate', req.body.startDate));
+        if (req.body.endDate) qs.push(queryParam('endDate', req.body.endDate));
+        if (req.body.limit) qs.push(queryParam('limit', req.body.limit));
 
         URL = API + `/v1/orders?${qs.join('&')}`;
       }

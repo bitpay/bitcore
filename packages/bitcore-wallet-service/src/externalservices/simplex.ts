@@ -7,6 +7,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { queryParam } from './utils/urlsafety';
 
 export class SimplexService {
   request: any = request;
@@ -154,10 +155,10 @@ export class SimplexService {
       }
 
       const qs: string[] = [];
-      qs.push('base_currency=' + req.body.base_currency);
-      qs.push('base_amount=' + req.body.base_amount);
-      qs.push('quote_currency=' + req.body.quote_currency);
-      qs.push('pp_payment_method=' + req.body.pp_payment_method);
+      qs.push(queryParam('base_currency', req.body.base_currency));
+      qs.push(queryParam('base_amount', req.body.base_amount));
+      qs.push(queryParam('quote_currency', req.body.quote_currency));
+      qs.push(queryParam('pp_payment_method', req.body.pp_payment_method));
 
       const URL: string = API + `/v3/quote?${qs.join('&')}`;
 
@@ -205,19 +206,33 @@ export class SimplexService {
         return reject(new ClientError("Simplex's request missing arguments"));
       }
 
-      req.body.account_details.app_provider_id = appProviderId;
-      req.body.account_details.signup_login = {
-        ip,
-        location: '',
-        uaid: '',
-        accept_language: 'de,en-US;q=0.7,en;q=0.3',
-        http_accept_language: 'de,en-US;q=0.7,en;q=0.3',
-        user_agent: req.body.account_details.signup_login ? req.body.account_details.signup_login.user_agent : '', // Format: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:67.0) Gecko/20100101 Firefox/67.0'
-        cookie_session_id: '',
-        timestamp: req.body.account_details.signup_login ? req.body.account_details.signup_login.timestamp : ''
+      const accountDetails = req.body.account_details;
+      const body = {
+        account_details: {
+          app_provider_id: appProviderId,
+          // Simplex requires app_version_id and app_end_user_id; the rest are optional. All are
+          // forwarded as sent (undefined ones are left out of the JSON). Do not check the format
+          // of app_end_user_id: depending on the app version it is the user's eid or a walletId.
+          app_version_id: accountDetails.app_version_id,
+          app_end_user_id: accountDetails.app_end_user_id,
+          app_install_date: accountDetails.app_install_date,
+          email: accountDetails.email,
+          phone: accountDetails.phone,
+          signup_login: {
+            ip,
+            location: '',
+            uaid: '',
+            accept_language: 'de,en-US;q=0.7,en;q=0.3',
+            http_accept_language: 'de,en-US;q=0.7,en;q=0.3',
+            user_agent: req.body.account_details.signup_login ? req.body.account_details.signup_login.user_agent : '', // Format: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:67.0) Gecko/20100101 Firefox/67.0'
+            cookie_session_id: '',
+            timestamp: req.body.account_details.signup_login ? req.body.account_details.signup_login.timestamp : ''
+          }
+        },
+        transaction_details: req.body.transaction_details
       };
 
-      const paymentDetails = req.body.transaction_details.payment_details;
+      const paymentDetails = body.transaction_details.payment_details;
       paymentDetails.payment_id = paymentId;
       paymentDetails.order_id = orderId;
 
@@ -237,7 +252,7 @@ export class SimplexService {
         URL,
         {
           headers,
-          body: req.body,
+          body,
           json: true
         },
         (err, data) => {
