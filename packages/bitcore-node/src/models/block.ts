@@ -19,11 +19,57 @@ export type IBtcBlock = IBlock & {
   feeData?: FeeData;
 };
 
-interface FeeData {
+export interface FeeData {
   mean: number;
   median: number;
   mode: number;
   feeTotal: number;
+}
+
+export interface TxFeeRow {
+  coinbase?: boolean;
+  fee?: number;
+  size?: number;
+}
+
+/**
+ * Fee statistics of a block from its transactions' coinbase flag, fee and size, in block order.
+ * The mode is the first fee rate to reach the highest count.
+ */
+export function calcFeeData(transactions: Array<TxFeeRow>): FeeData {
+  if (transactions.length <= 1) {
+    return { feeTotal: 0, mean: 0, median: 0, mode: 0 };
+  }
+  let feeTotal = 0;
+  const feeRates: number[] = [];
+  const freq = {};
+  let mode = 0,
+    maxCount = 0;
+  for (const tx of transactions) {
+    if (tx.coinbase) continue; // skip coinbase transaction
+    const rate = tx.fee && tx.size ? tx.fee / tx.size : 0; // does not add fee rate 0 or divide by zero
+    feeRates.push(rate);
+    feeTotal += tx.fee || 0;
+
+    freq[rate] = (freq[rate] || 0) + 1;
+    if (freq[rate] > maxCount) {
+      mode = rate;
+      maxCount = freq[rate];
+    }
+  }
+  feeRates.sort((a, b) => a - b);
+  // summed in ascending order, so the mean doesn't depend on the order of the transactions
+  let feeRateSum = 0;
+  for (const rate of feeRates) {
+    feeRateSum += rate;
+  }
+  const mean = feeRateSum / feeRates.length;
+  const median =
+    feeRates.length % 2 === 1
+      ? feeRates[Math.floor(feeRates.length / 2)]
+      : (feeRates[feeRates.length / 2 - 1] + feeRates[feeRates.length / 2]) / 2;
+
+  return { feeTotal, mean, median, mode };
 }
 
 @LoggifyClass
@@ -44,12 +90,15 @@ export class BitcoinBlock extends BaseBlock<IBtcBlock> {
     const { block, chain, network } = params;
     const header = block.header.toObject();
 
-    const reorg = await this.handleReorg({ header, chain, network });
+    const localTip = await this.getLocalTip({ chain, network });
+    const reorg = await this.handleReorg({ header, chain, network, localTip });
 
     if (reorg) {
       return Promise.reject('reorg');
     }
-    return this.processBlock(params);
+    // the tip is the previous block when the new block builds on it
+    const previousBlock = localTip && localTip.hash === header.prevHash ? localTip : undefined;
+    return this.processBlock({ ...params, previousBlock });
   }
 
   async processBlock(params: {
@@ -60,24 +109,31 @@ export class BitcoinBlock extends BaseBlock<IBtcBlock> {
     chain: string;
     network: string;
     initialHeight?: number;
+    /** The previous block, if the caller has already read it. Read here when omitted. */
+    previousBlock?: IBlock | null;
   }) {
     const { chain, network, block, parentChain, forkHeight, initialSyncComplete } = params;
-    const blockOp = await this.getBlockOp(params);
+    const previousBlock =
+      params.previousBlock !== undefined
+        ? params.previousBlock
+        : await this.collection.findOne({ hash: block.header.toObject().prevHash, chain, network });
+    const blockOp = await this.getBlockOp({ ...params, previousBlock });
     const convertedBlock = blockOp.updateOne.update.$set;
     const { height, timeNormalized, time } = convertedBlock;
 
-    const previousBlock = await this.collection.findOne({ hash: convertedBlock.previousBlockHash, chain, network });
-
-    await this.collection.bulkWrite([blockOp]);
+    const blockOps: Array<any> = [blockOp];
     if (previousBlock) {
-      await this.collection.updateOne(
-        { chain, network, hash: previousBlock.hash },
-        { $set: { nextBlockHash: convertedBlock.hash } }
-      );
+      blockOps.push({
+        updateOne: {
+          filter: { chain, network, hash: previousBlock.hash },
+          update: { $set: { nextBlockHash: convertedBlock.hash } }
+        }
+      });
       logger.debug('Updating previous block.nextBlockHash %o', convertedBlock.hash);
     }
+    await this.collection.bulkWrite(blockOps);
 
-    await TransactionStorage.batchImport({
+    const txFees = await TransactionStorage.batchImport({
       txs: block.transactions,
       blockHash: convertedBlock.hash,
       blockTime: new Date(time),
@@ -94,17 +150,26 @@ export class BitcoinBlock extends BaseBlock<IBtcBlock> {
       EventStorage.signalBlock(convertedBlock);
     }
 
-    const feeData = await this.getBlockFee({ chain, network, blockId: block.hash });
-
+    // processed gates getLocalTip, so it is written last
+    const feeData = calcFeeData(txFees);
     await this.collection.updateOne({ hash: convertedBlock.hash, chain, network }, { $set: { processed: true, feeData } });
   }
 
-  async getBlockOp(params: { block: BitcoinBlockType; chain: string; network: string; initialHeight?: number }) {
+  async getBlockOp(params: {
+    block: BitcoinBlockType;
+    chain: string;
+    network: string;
+    initialHeight?: number;
+    previousBlock?: IBlock | null;
+  }) {
     const { block, chain, network } = params;
     const header = block.header.toObject();
     const blockTime = header.time * 1000;
 
-    const previousBlock = await this.collection.findOne({ hash: header.prevHash, chain, network });
+    const previousBlock =
+      params.previousBlock !== undefined
+        ? params.previousBlock
+        : await this.collection.findOne({ hash: header.prevHash, chain, network });
 
     const blockTimeNormalized = (() => {
       const prevTime = previousBlock ? new Date(previousBlock.timeNormalized) : null;
@@ -151,9 +216,15 @@ export class BitcoinBlock extends BaseBlock<IBtcBlock> {
     };
   }
 
-  async handleReorg(params: { header?: BitcoinHeaderObj; chain: string; network: string }): Promise<boolean> {
+  async handleReorg(params: {
+    header?: BitcoinHeaderObj;
+    chain: string;
+    network: string;
+    /** The local tip, if the caller has already read it. Read here when omitted. */
+    localTip?: IBlock | null;
+  }): Promise<boolean> {
     const { header, chain, network } = params;
-    let localTip = await this.getLocalTip(params);
+    let localTip = params.localTip !== undefined ? params.localTip : await this.getLocalTip(params);
     if (header && localTip && localTip.hash === header.prevHash) {
       return false;
     }
@@ -220,45 +291,6 @@ export class BitcoinBlock extends BaseBlock<IBtcBlock> {
       return transform;
     }
     return JSON.stringify(transform);
-  }
-
-  async getBlockFee(params: {
-    chain: string;
-    network: string;
-    blockId: string;
-  }) : Promise<FeeData> {
-    const { chain, network, blockId } = params;
-    const transactions = blockId.length >= 64 
-      ? await TransactionStorage.collection.find({ chain, network, blockHash: blockId }).toArray()
-      : await TransactionStorage.collection.find({ chain, network, blockHeight: parseInt(blockId, 10) }).toArray();
-    if (transactions.length <= 1)
-      return { feeTotal: 0, mean: 0, median: 0, mode: 0 };
-
-    let feeRateSum = 0;
-    let feeTotal = 0;
-    const feeRates: number[] = [];
-    const freq = {};
-    let mode = 0, maxCount = 0;
-    for (const tx of transactions) {
-      if (tx.coinbase) continue; // skip coinbase transaction
-      const rate = tx.fee && tx.size ? tx.fee / tx.size : 0; // does not add fee rate 0 or divide by zero
-      feeRates.push(rate);
-      feeRateSum += rate;
-      feeTotal += tx.fee || 0;
-      
-      freq[rate] = (freq[rate] || 0) + 1;
-      if (freq[rate] > maxCount) {
-        mode = rate;
-        maxCount = freq[rate];
-      }
-    }
-    const mean = feeRateSum / feeRates.length;
-    feeRates.sort((a, b) => a - b);
-    const median = feeRates.length % 2 === 1
-      ? feeRates[Math.floor(feeRates.length / 2)]
-      : (feeRates[feeRates.length / 2 - 1] + feeRates[feeRates.length / 2]) / 2;
-
-    return { feeTotal, mean, median, mode };
   }
 }
 
