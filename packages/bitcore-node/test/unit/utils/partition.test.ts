@@ -58,4 +58,21 @@ describe('Partition', () => {
       expect(randomArr.length).to.deep.equal(randomLen);
     }
   });
+
+  it('should return an empty array for an empty array', () => {
+    expect(partition([], 5)).to.deep.equal([]);
+  });
+
+  it('should keep the order and size of every chunk for a large array', () => {
+    const big = Array.from({ length: 12345 }, (_, i) => i);
+    const partitioned = partition(big, 1000);
+    expect(partitioned).to.have.length(13);
+    expect(partitioned.slice(0, 12).every(chunk => chunk.length === 1000)).to.equal(true);
+    expect(partitioned[12]).to.have.length(345);
+    expect(([] as number[]).concat(...partitioned)).to.deep.equal(big);
+  });
+
+  it('should round a fractional chunk size up', () => {
+    expect(partition([1, 2, 3, 4, 5, 6, 7], 2.5)).to.deep.equal([[1, 2, 3], [4, 5, 6], [7]]);
+  });
 });

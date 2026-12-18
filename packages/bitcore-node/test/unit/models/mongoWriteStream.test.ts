@@ -1,0 +1,90 @@
+import { expect } from 'chai';
+import { Readable } from 'stream';
+import sinon from 'sinon';
+import { CoinStorage } from '../../../src/models/coin';
+import { MongoWriteStream, TransactionStorage } from '../../../src/models/transaction';
+import { Config } from '../../../src/services/config';
+import { unitAfterHelper, unitBeforeHelper } from '../../helpers/unit';
+
+type FakeCollection = { calls: Array<{ ops: any[]; options: any }>; bulkWrite: (ops: any[], options?: any) => Promise<any> };
+
+function fakeCollection(fail?: (ops: any[]) => boolean): FakeCollection {
+  const calls: FakeCollection['calls'] = [];
+  return {
+    calls,
+    bulkWrite: async (ops, options) => {
+      calls.push({ ops, options });
+      if (fail && fail(ops)) {
+        throw new Error('bulkWrite failed');
+      }
+      return {};
+    }
+  };
+}
+
+const makeOps = (count: number, offset = 0) => Array.from({ length: count }, (_, i) => ({ id: offset + i }));
+
+// Pipes the batches through a MongoWriteStream and resolves with the batches that came out the other side.
+function run(collection: FakeCollection, batches: any[][]): Promise<any[][]> {
+  return new Promise((resolve, reject) => {
+    const source = new Readable({ objectMode: true, read: () => {} });
+    const out = new Array<any[]>();
+    const writer = new MongoWriteStream(collection as any);
+    writer.on('error', reject);
+    source
+      .pipe(writer)
+      .on('data', batch => out.push(batch))
+      .on('finish', () => resolve(out));
+    for (const batch of batches) {
+      source.push(batch);
+    }
+    source.push(null);
+  });
+}
+
+describe('MongoWriteStream', function() {
+  const sandbox = sinon.createSandbox();
+  before(unitBeforeHelper);
+  after(unitAfterHelper);
+  beforeEach(() => {
+    // the chunk counts below assume this pool size, so pin it instead of reading the default
+    sandbox.stub(Config, 'get').returns({ ...Config.get(), maxPoolSize: 50 });
+  });
+  afterEach(() => sandbox.restore());
+
+  it('should pass each batch through unchanged', async () => {
+    const collection = fakeCollection();
+    const batches = [makeOps(10), makeOps(3, 10)];
+    const out = await run(collection, batches);
+    expect(out).to.deep.equal(batches);
+  });
+
+  it('should write every op exactly once, in order', async () => {
+    const collection = fakeCollection();
+    const ops = makeOps(5000);
+    await run(collection, [ops]);
+    const written = collection.calls.flatMap(c => c.ops);
+    expect(written).to.deep.equal(ops);
+  });
+
+  it('should not write an empty batch', async () => {
+    const collection = fakeCollection();
+    await run(collection, [[]]);
+    expect(collection.calls).to.have.length(0);
+  });
+
+  it('should split a batch of 50000 ops into 50 parallel writes of 1000', async () => {
+    const collection = fakeCollection();
+    await run(collection, [makeOps(50000)]);
+    expect(collection.calls).to.have.length(50);
+    expect(collection.calls.every(c => c.ops.length === 1000)).to.equal(true);
+  });
+
+  it('should write the batches of a stream one after another', async () => {
+    const collection = fakeCollection();
+    await run(collection, [makeOps(50000), makeOps(5, 50000)]);
+    const written = collection.calls.flatMap(c => c.ops);
+    expect(written.slice(0, 50000)).to.deep.equal(makeOps(50000));
+    expect(written.slice(50000)).to.deep.equal(makeOps(5, 50000));
+  });
+});
