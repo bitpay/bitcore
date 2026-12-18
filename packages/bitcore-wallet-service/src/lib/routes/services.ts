@@ -2,8 +2,10 @@ import cors from 'cors';
 import express from 'express';
 import rp from 'request-promise-native';
 import config from '../../config';
+import { readAssetMetadata } from '../assetmetadata';
 import { Common } from '../common';
 import { ClientError } from '../errors/clienterror';
+import logger from '../logger';
 import type * as Types from '../../types/expressapp';
 import type { WalletService } from '../server';
 
@@ -650,6 +652,25 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
     setPublicCache(res, 1 * ONE_MINUTE);
     respondWithPublicServer(req, res, context, server => {
       return server.externalServices.coinGecko.coinGeckoGetTokens(req);
+    });
+  });
+
+  router.get('/v1/assetmetadata/', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    respondWithPublicServer(req, res, context, async server => {
+      const { scope } = req.query;
+      if (scope !== undefined && scope !== 'all' && scope !== 'native') throw new ClientError('Invalid asset metadata scope');
+      const metadata = await readAssetMetadata(server.storage, scope === 'native').catch(err => {
+        logger.error('Asset metadata read failed: %o', { name: err?.name, code: err?.code });
+        return null;
+      });
+      if (!metadata) {
+        res.setHeader('Retry-After', '60');
+        res.status(503);
+        return { code: 'ASSET_METADATA_UNAVAILABLE', message: 'Asset metadata is not available yet' };
+      }
+      setPublicCache(res, 5 * ONE_MINUTE);
+      return metadata;
     });
   });
 
