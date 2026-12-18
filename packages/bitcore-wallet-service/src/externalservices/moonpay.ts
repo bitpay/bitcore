@@ -7,6 +7,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { redactUrl } from './utils/redact';
 import { isSafeId, isSafePathSegment, queryParam } from './utils/urlsafety';
 
 export class MoonpayService {
@@ -62,12 +63,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Moonpay currencies'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Moonpay did not return currencies'));
@@ -116,12 +117,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Moonpay buy quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Moonpay did not return buy quote'));
@@ -169,12 +170,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Moonpay sell quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Moonpay did not return sell quote'));
@@ -220,12 +221,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Moonpay currency limits'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Moonpay did not return currency limits'));
@@ -419,12 +420,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Moonpay transaction details'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Moonpay did not return transaction details'));
@@ -472,12 +473,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Moonpay sell transaction details'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Moonpay did not return sell transaction details'));
@@ -524,12 +525,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to cancel Moonpay sell transaction'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             return resolve(data.body || { success });
           }
@@ -561,12 +562,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Moonpay account details'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Moonpay did not return account details'));
@@ -616,7 +617,7 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to create Moonpay session'));
           } else {
             if (!data.body) {
@@ -654,12 +655,12 @@ export class MoonpayService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Moonpay request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Moonpay request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to revoke Moonpay session'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Moonpay request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             return resolve(data.body || { success });
           }

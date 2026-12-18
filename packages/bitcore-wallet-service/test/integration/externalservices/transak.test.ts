@@ -2041,4 +2041,28 @@ describe('Transak integration', () => {
       }
     });
   });
+
+  describe('credential redaction in logs', () => {
+    let loggerWarn: sinon.SinonStub;
+    beforeEach(() => {
+      loggerWarn = logger.warn as sinon.SinonStub;
+      server.externalServices.transak.request = {
+        get: (_url, _opts, cb) => cb(null, { statusCode: 400, body: {} }),
+      };
+    });
+
+    it('should not log the API key when a fiat currencies request fails', async () => {
+      await server.externalServices.transak.transakGetFiatCurrencies({ headers: {}, body: { env: 'sandbox' } });
+      loggerWarn.callCount.should.equal(1);
+      loggerWarn.args[0][0].should.equal('Transak request failed with status code 400: api1/api/v2/currencies/fiat-currencies?apiKey=***');
+    });
+
+    it('should not log the partner API key when a quote request fails', async () => {
+      req = { headers: {}, body: { env: 'sandbox', fiatCurrency: 'USD', cryptoCurrency: 'BTC', network: 'mainnet', paymentMethod: 'credit_debit_card' } };
+      await server.externalServices.transak.transakGetQuote(req);
+      loggerWarn.callCount.should.equal(1);
+      loggerWarn.args[0][0].should.contain('?partnerApiKey=***&fiatCurrency=USD');
+      loggerWarn.args[0][0].should.not.contain('apiKey1');
+    });
+  });
 });

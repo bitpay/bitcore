@@ -3,6 +3,7 @@ import config from '../config';
 import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { checkRequired } from '../lib/server';
+import { redactUrl } from './utils/redact';
 import { queryParam } from './utils/urlsafety';
 
 export class ThorswapService {
@@ -60,12 +61,12 @@ export class ThorswapService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Thorswap request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Thorswap request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Thorswap supported chains'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Thorswap request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Thorswap request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Thorswap did not return supported chains'));
@@ -105,12 +106,12 @@ export class ThorswapService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Thorswap request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Thorswap request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Thorswap supported currencies'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Thorswap request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Thorswap request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Thorswap did not return supported currencies'));
@@ -165,12 +166,12 @@ export class ThorswapService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Thorswap request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Thorswap request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Thorswap swap quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Thorswap request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Thorswap request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Thorswap did not return a swap quote'));
@@ -214,12 +215,12 @@ export class ThorswapService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Thorswap request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Thorswap request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Thorswap swap transaction'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Thorswap request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Thorswap request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Thorswap did not return a swap transaction'));

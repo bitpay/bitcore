@@ -1240,4 +1240,34 @@ describe('Moonpay integration', () => {
       get.args[0][0].should.contain('baseCurrencyAmount=100%26a%3D1');
     });
   });
+
+  describe('credential redaction in logs', () => {
+    it('should not log the API key when a request fails', async () => {
+      const loggerWarn = logger.warn as sinon.SinonStub;
+      server.externalServices.moonpay.request = {
+        get: (_url, _opts, cb) => cb(null, { statusCode: 400, body: {} }),
+      };
+      req = { headers: {}, body: { env: 'sandbox', currencyAbbreviation: 'btc', baseCurrencyAmount: 50, baseCurrencyCode: 'usd' } };
+      await server.externalServices.moonpay.moonpayGetQuote(req);
+      loggerWarn.callCount.should.equal(1);
+      loggerWarn.args[0][0].should.equal('Moonpay request failed with status code 400: ' +
+        'api1/v3/currencies/btc/buy_quote/?apiKey=***&baseCurrencyAmount=50&baseCurrencyCode=usd');
+    });
+
+    it('should not log the API key when the request errors', async () => {
+      server.externalServices.moonpay.request = {
+        get: (url, _opts, cb) => cb(new Error(`Invalid URI "${url}"`), null),
+      };
+      req = { headers: {}, body: { env: 'sandbox', transactionId: 'f47ac10b-58cc-4372-a567-0e02b2c3d479' } };
+      try {
+        await server.externalServices.moonpay.moonpayGetTransactionDetails(req);
+        should.fail('should have thrown');
+      } catch (err) {
+        should.exist(err);
+      }
+      loggerError.callCount.should.equal(1);
+      loggerError.args[0][0].should.contain('apiKey=***');
+      loggerError.args[0][0].should.not.contain('apiKey1');
+    });
+  });
 });

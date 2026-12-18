@@ -9,6 +9,7 @@ import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
 import { Storage } from '../lib/storage';
+import { redactUrl } from './utils/redact';
 import { isSafeId, queryParam } from './utils/urlsafety';
 import type { ExternalServicesConfig } from '../types/externalservices';
 
@@ -277,13 +278,13 @@ export class TransakService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Transak request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Transak request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Transak access token'));
           }
           const success = data.statusCode >= 200 && data.statusCode < 300;
           const accessToken = data.body?.data?.accessToken;
           if (!success || !accessToken || typeof accessToken !== 'string') {
-            logger.warn(`Transak request failed with status code ${data.statusCode}: ${URL}${transakErrorDetail(data)}`);
+            logger.warn(`Transak request failed with status code ${data.statusCode}: ${redactUrl(URL)}${transakErrorDetail(data)}`);
             return reject(new ClientError('Transak did not return an access token'));
           }
 
@@ -428,7 +429,7 @@ export class TransakService {
     return new Promise((resolve, reject) => {
       this.request[method](URL, { ...opts, json: true }, (err, data) => {
         if (err) {
-          logger.error(`Transak request failed with error (${URL}): ${err.stack || err}`);
+          logger.error(`Transak request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
           return reject(new ClientError(errorMessage));
         }
         return resolve(data);
@@ -464,12 +465,12 @@ export class TransakService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Transak request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Transak request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Transak supported currencies'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Transak request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Transak request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Transak did not return supported currencies'));
@@ -509,12 +510,12 @@ export class TransakService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Transak request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Transak request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Transak supported fiat currencies'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Transak request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Transak request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Transak did not return supported fiat currencies'));
@@ -568,12 +569,12 @@ export class TransakService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Transak request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Transak request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Transak quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Transak request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Transak request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Transak did not return a quote'));
@@ -649,7 +650,7 @@ export class TransakService {
         const widgetUrl = data?.body?.data?.widgetUrl ?? data?.data?.widgetUrl;
         const success = data?.statusCode >= 200 && data?.statusCode < 300;
         if (!success || !widgetUrl) {
-          logger.warn(`Transak request failed with status code ${data?.statusCode}: ${URL}${transakErrorDetail(data)}`);
+          logger.warn(`Transak request failed with status code ${data?.statusCode}: ${redactUrl(URL)}${transakErrorDetail(data)}`);
           return reject(new ClientError('Failed to get Transak signed payment URL'));
         }
         return resolve({ urlWithSignature: widgetUrl });
@@ -701,7 +702,7 @@ export class TransakService {
         );
         const success = data.statusCode >= 200 && data.statusCode < 300;
         if (!success) {
-          logger.warn(`Transak request failed with status code ${data.statusCode}: ${URL}${transakErrorDetail(data)}`);
+          logger.warn(`Transak request failed with status code ${data.statusCode}: ${redactUrl(URL)}${transakErrorDetail(data)}`);
         }
         if (!data.body) {
           return reject(new ClientError('Transak did not return order details'));
