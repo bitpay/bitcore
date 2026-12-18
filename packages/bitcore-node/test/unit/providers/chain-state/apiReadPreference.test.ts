@@ -61,7 +61,7 @@ describe('InternalStateProvider: read preference of API lookups (default config)
     await provider.getCoinsForTx({ chain, network, txid });
 
     expect(collections.tx.findOne.callCount).to.equal(1);
-    expect(collections.tx.findOne.firstCall.args[0]).to.deep.equal({ txid });
+    expect(collections.tx.findOne.firstCall.args[0]).to.deep.equal({ chain, network, txid });
     expect((collections.tx.findOne.firstCall.args[1] || {}).readPreference).to.equal(undefined);
 
     expect(collections.coins.find.callCount).to.equal(2);
@@ -71,6 +71,21 @@ describe('InternalStateProvider: read preference of API lookups (default config)
       expect((call.args[1] || {}).readPreference).to.equal(undefined);
     }
   });
+
+  for (const [label, other] of [['chain', { chain: 'BCH', network }], ['network', { chain, network: 'testnet' }]] as const) {
+    it(`getCoinsForTx does not take a record of the txid on another ${label} for the requested one`, async function() {
+      const records = [{ txid, ...other, blockHeight: 100 }];
+      collections.tx.findOne.callsFake(async (query: any) =>
+        records.find(record => Object.entries(query).every(([key, value]) => record[key] === value)) || null
+      );
+
+      let error: Error | undefined;
+      await provider.getCoinsForTx({ chain, network, txid }).catch(err => (error = err));
+
+      expect(error && error.message).to.equal(`No such transaction ${txid}`);
+      expect(collections.coins.find.callCount).to.equal(0);
+    });
+  }
 
   it('getCoinsForTx throws after one read when the tx is missing', async function() {
     collections.tx.findOne.resolves(null);
@@ -149,7 +164,7 @@ describe('InternalStateProvider: read preference of API lookups (services.api.re
   it('getCoinsForTx reads the tx and its inputs and outputs with the configured preference', async function() {
     await provider.getCoinsForTx({ chain, network, txid });
 
-    expect(collections.tx.findOne.firstCall.args[0]).to.deep.equal({ txid });
+    expect(collections.tx.findOne.firstCall.args[0]).to.deep.equal({ chain, network, txid });
     expectReadPreference(collections.tx.findOne.firstCall.args[1], 'secondaryPreferred', 90);
 
     expect(collections.coins.find.callCount).to.equal(2);
@@ -370,6 +385,22 @@ describe('InternalStateProvider: when configured secondary reads fall back or st
     expect([inputs.length, outputs.length]).to.deep.equal([1, 1]);
     expect(pinned.tx.findOne.callCount).to.equal(1);
     expect(pinned.coins.find.callCount).to.equal(2);
+  });
+
+  it('getCoinsForTx rereads when the secondary has only a pre-fork record of the txid on another chain', async function() {
+    sandbox.stub(Config, 'chainConfig').returns({ parentChain: 'BCH', forkHeight: 100 } as any);
+    const otherChain = fullTx({ chain: 'BCH', network, blockHeight: 50 });
+    const own = fullTx({ chain, network, blockHeight: 150 });
+    const pinned = pinTxAndCoins({ secondary: { tx: null, inputs: 0, outputs: 0 }, primary: { tx: own, inputs: 2, outputs: 2 } });
+    pinned.tx.findOne.callsFake(async (query: any, options: any) => {
+      const records = hasReadPreference(options) ? [otherChain] : [otherChain, own];
+      return records.find(record => Object.entries(query).every(([key, value]) => record[key] === value)) || null;
+    });
+
+    const { inputs, outputs } = await provider.getCoinsForTx({ chain, network, txid });
+
+    expect([inputs.length, outputs.length]).to.deep.equal([2, 2]);
+    expect(pinned.tx.findOne.callCount).to.equal(2);
   });
 
   it('getCoinsForTx trusts the coins of a genesis tx on a chain imported from its parent', async function() {

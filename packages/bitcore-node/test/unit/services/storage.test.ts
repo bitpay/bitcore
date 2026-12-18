@@ -365,6 +365,33 @@ describe('streamJsonArray over HTTP', function() {
     return Promise.race([promise, new Promise(resolve => setTimeout(() => resolve('unsettled'), ms))]);
   }
 
+  it('closes the source and settles when the client disconnected before streaming began', async function() {
+    const stream = cursorLike();
+    let disconnect!: () => void;
+    const arrived = new Promise<void>(resolve => (disconnect = resolve));
+    const streaming = new Promise<{ result: Promise<any> }>(resolve => {
+      handle = (req, res) => {
+        // the route is still awaiting its source (e.g. a cursor's first batch) when the client leaves
+        res.once('close', () => {
+          const result = streamJsonArray(stream, req, res);
+          stream.push({ a: 1 });
+          resolve({ result }); // wrapped, so awaiting this doesn't wait for the result too
+        });
+        disconnect();
+      };
+    });
+    const client = get();
+    await arrived;
+    client.destroy();
+
+    const result = await settledWithin((await streaming).result, 2000);
+
+    expect(result).to.deep.include({ success: false, reason: 'client-disconnect' });
+    expect(stream.close.callCount).to.equal(1);
+    // a closed cursor can still emit 'error'; unlistened, that would throw
+    expect(() => stream.emit('error', new Error('cursor closed'))).to.not.throw();
+  });
+
   it('closes the source and settles when the client disconnects while rows stream', async function() {
     const stream = cursorLike();
     const streaming = new Promise<{ result: Promise<any> }>(resolve => {
