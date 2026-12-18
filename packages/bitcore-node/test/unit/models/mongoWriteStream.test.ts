@@ -190,5 +190,15 @@ describe('MongoWriteStream', function() {
       const error = await batchImportError();
       expect(error && error.message).to.equal('prune failed');
     });
+
+    it('should resolve once the mint, spend and tx stages have written', async () => {
+      const coins = fakeCollection();
+      const txs = fakeCollection();
+      stubStages(coins, txs);
+      sandbox.stub(TransactionStorage, 'pruneMempool').resolves();
+      await TransactionStorage.batchImport(batchImportParams);
+      expect(coins.calls.map(c => c.ops.length)).to.deep.equal([1, 2]);
+      expect(txs.calls.map(c => c.ops.length)).to.deep.equal([3]);
+    });
   });
 });
