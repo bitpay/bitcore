@@ -790,6 +790,27 @@ describe('Transaction Model', function() {
         expect(effects.map(e => [e.contractAddress, e.callStack])).to.deep.equal([[first, '0_0'], [first, '0_1']]);
       });
 
+      it('should look up DELEGATECALL parents without scanning the calls for each one', async () => {
+        const [router, proxy, impl] = [3, 4, 5].map(addr);
+        let depthReads = 0;
+        const counted = (c: any) => {
+          const { depth } = c;
+          return Object.defineProperty(c, 'depth', { get: () => { depthReads++; return depth; } });
+        };
+        const calls: any[] = [];
+        for (let i = 0; i < 200; i++) {
+          const input = transfer(addr(1000 + i), i + 1);
+          calls.push(counted(call('CALL', String(i), router, proxy, input)));
+          calls.push(counted(call('DELEGATECALL', i + '_0', proxy, impl, input)));
+        }
+        const tx = { txid: '0xabc', to: router, from: addr(2), calls } as any;
+
+        const effects = EVMTransactionStorage.getEffects(tx);
+        expect(effects.length).to.equal(200);
+        // A scan per DELEGATECALL reads about 40,000 depths here; an index reads a few per call
+        expect(depthReads).to.be.at.most(5 * calls.length);
+      });
+
       it('should get effects for USDC MultiSend transaction', async () => {
         const effects = EVMTransactionStorage.getEffects(EvmTxData.MultiSendUSDCTransfer);
         expect(effects.every(e => e.from === '0xF2a14015EaA3F9cC987f2c3b62FC93Eee41aA5d0')).to.equal(true);

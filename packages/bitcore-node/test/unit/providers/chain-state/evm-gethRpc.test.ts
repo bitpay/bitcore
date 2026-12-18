@@ -80,6 +80,15 @@ describe('GethRPC', function() {
       sandbox.stub(rpc, 'send').resolves(null);
       expect(await rpc.getTransactionsFromBlock(1)).to.deep.equal([]);
     });
+
+    it('should decode the top-level input once per transaction, however many calls it makes', async () => {
+      const response = traceResponse(50);
+      const topInput = response.result.input;
+      sandbox.stub(rpc, 'send').resolves([response]);
+      const abiDecode = sandbox.spy(EVMTransactionStorage, 'abiDecode');
+      await rpc.getTransactionsFromBlock(1);
+      expect(abiDecode.getCalls().filter(c => c.args[0] === topInput).length).to.equal(1);
+    });
   });
 
   describe('reconcileTraces', function() {

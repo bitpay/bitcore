@@ -490,6 +490,27 @@ describe('Cache Model', function() {
       expect(await CacheStorage.getForWallet(wallet, walletOnly)).to.deep.eq(walletValue);
     });
 
+    it('should expire every touched balance of the block in one retryable write', async () => {
+      const pinned = CacheStorage.collection;
+      sandbox.stub(CacheStorage, 'collection').get(() => pinned);
+      const updateOne = sandbox.spy(pinned, 'updateOne');
+      const updateMany = sandbox.spy(pinned, 'updateMany');
+      const bulkWrite = sandbox.spy(pinned, 'bulkWrite');
+      const many = Array.from({ length: 500 }, (_, i) => op(addr(1000 + i), addr(2000 + i)));
+
+      await EVMTransactionStorage.expireBalanceCache([...ops, ...many]);
+
+      expect(updateOne.callCount).to.eq(0);
+      // A multi-document update is never retried by the driver
+      expect(updateMany.callCount).to.eq(0);
+      expect(bulkWrite.callCount).to.eq(1);
+      const writes = bulkWrite.firstCall.args[0] as Array<any>;
+      expect(writes.every(w => Object.keys(w).join() === 'updateOne')).to.eq(true);
+      const keys = writes.map(w => w.updateOne.filter.key);
+      expect(keys.length).to.eq(new Set(keys).size);
+      expect(keys).to.include(nativeKey(addr(1))).and.include(tokenKey(addr(4), tokenA)).and.include(nativeKey(addr(1499)));
+    });
+
     it('should not write when no balance was touched', async () => {
       const pinned = CacheStorage.collection;
       sandbox.stub(CacheStorage, 'collection').get(() => pinned);
