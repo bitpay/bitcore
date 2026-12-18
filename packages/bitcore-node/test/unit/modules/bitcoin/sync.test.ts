@@ -517,4 +517,100 @@ describe('UtxoMultiThreadSync', function() {
       expect(done).to.equal(false);
     });
   });
+
+  describe('edge cases', function() {
+    it('should end when stop() is called while waiting to ask for more headers', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 600));
+      callbacks.getHeaders.resolves([]);
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      callbacks.processBlock.callsFake(async () => { await gate; });
+      stubThreads(sync, (_msg, reply) => reply());
+
+      const syncing = sync.sync();
+      await settle();
+      expect(callbacks.getHeaders.callCount).to.equal(1); // 600 blocks are still queued: too early to ask
+      sync.stop();
+      const outcome = await Promise.race([syncing.then(() => 'ended'), sleep(500).then(() => 'hung')]);
+      release();
+
+      expect(outcome).to.equal('ended');
+      expect(callbacks.getHeaders.callCount).to.equal(1);
+    });
+
+    it('should reject when a block fails while waiting to ask for more headers', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('h', 600));
+      callbacks.getHeaders.resolves([]);
+      callbacks.processBlock.callsFake(async () => { throw new Error('write failed'); });
+      stubThreads(sync, (_msg, reply) => reply());
+
+      const outcome = await Promise.race([
+        sync.sync().then(() => 'resolved', (err: any) => err),
+        sleep(1000).then(() => 'hung')
+      ]);
+
+      expect(outcome).to.be.instanceOf(Error);
+      expect(outcome.message).to.equal('write failed');
+      expect(callbacks.getHeaders.callCount).to.equal(1);
+    });
+
+    it('should finish when the local tip has nothing after the restart', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 2));
+      callbacks.getHeaders.onCall(1).resolves(headerBatch('x', 1, 'not-h1'));
+      callbacks.getHeaders.resolves([]);
+      stubThreads(sync, (_msg, reply) => reply());
+      let done = false;
+      sync.once('INITIALSYNCDONE', () => { done = true; });
+
+      await sync.sync();
+
+      expect(callbacks.getHeaders.args).to.deep.equal([[], [['h1']], []]);
+      expect(callbacks.processBlock.callCount).to.equal(2);
+      expect(done).to.equal(true);
+    });
+
+    it('should start from the configured start height when there is no local tip', async function() {
+      const { sync, callbacks } = createSync({ threads: 1, syncStartHeight: 50 });
+      callbacks.getLocalTip.resolves(null);
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 2));
+      callbacks.getHeaders.onCall(1).resolves(headerBatch('x', 1, 'not-h1'));
+      callbacks.getHeaders.onCall(2).resolves(headerBatch('f', 1, 'h1'));
+      callbacks.getHeaders.resolves([]);
+      const { posted } = stubThreads(sync, (_msg, reply) => reply());
+
+      await sync.sync();
+
+      expect(posted.map(m => `${m.hash}@${m.height}`)).to.deep.equal(['h0@51', 'h1@52', 'f0@51']);
+    });
+
+    it('should start from height 1 when there is neither a local tip nor a configured start height', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      callbacks.getLocalTip.resolves(null);
+      callbacks.getHeaders.onCall(0).resolves(headerBatch('h', 1));
+      callbacks.getHeaders.onCall(1).resolves(headerBatch('x', 1, 'not-h0'));
+      callbacks.getHeaders.onCall(2).resolves(headerBatch('f', 1, 'h0'));
+      callbacks.getHeaders.resolves([]);
+      const { posted } = stubThreads(sync, (_msg, reply) => reply());
+
+      await sync.sync();
+
+      expect(posted.map(m => `${m.hash}@${m.height}`)).to.deep.equal(['h0@1', 'f0@1']);
+    });
+
+    it('should retry a block that failed without an error message', async function() {
+      const { sync, callbacks } = createSync({ threads: 1 });
+      (sync as any).retryBaseMs = 1;
+      callbacks.getHeaders.onFirstCall().resolves(headerBatch('r', 1));
+      callbacks.getHeaders.resolves([]);
+      let attempts = 0;
+      const { posted } = stubThreads(sync, (_msg, reply) => reply(attempts++ === 0 ? { notFound: true } : {}));
+
+      await sync.sync();
+
+      expect(posted.length).to.equal(2);
+    });
+  });
 });
