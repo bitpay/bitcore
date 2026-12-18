@@ -170,6 +170,20 @@ describe('Block import', function() {
       expect(stored!.processed).to.equal(true);
     });
 
+    it('finds the previous block itself when it is not the local tip', async () => {
+      // a processed tip at height 0 means no reorg, while the previous block is a stored, unprocessed one
+      await seedPrevBlock({ hash: 'ff'.repeat(32), height: 0 });
+      await seedPrevBlock({ processed: false });
+      const block = makeBlock(PREV_HASH, 13);
+
+      await BitcoinBlockStorage.addBlock({ block, chain, network, initialSyncComplete: false });
+
+      const stored = await BitcoinBlockStorage.collection.findOne({ chain, network, hash: block.hash });
+      expect(stored!.height).to.equal(PREV_HEIGHT + 1);
+      const prev = await BitcoinBlockStorage.collection.findOne({ chain, network, hash: PREV_HASH });
+      expect(prev!.nextBlockHash).to.equal(block.hash);
+    });
+
     it('chains two blocks and keeps the tip lookup working', async () => {
       await seedPrevBlock();
       const first = makeBlock(PREV_HASH, 5);
