@@ -1,6 +1,6 @@
 {
   "name": "@bitpay-labs/bitcore-lib-ltc",
-  "version": "11.11.10",
+  "version": "11.12.0",
   "description": "A pure and powerful JavaScript Litecoin library.",
   "author": "BitPay <dev@bitpay.com>",
   "main": "index.js",
@@ -86,7 +86,7 @@
   },
   "dependencies": {
     "bech32": "=2.0.0",
-    "bn.js": "=4.11.8",
+    "bn.js": "=4.12.5",
     "bs58": "^4.0.1",
     "buffer-compare": "=1.1.1",
     "elliptic": "^6.5.3",

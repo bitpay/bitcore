@@ -14,7 +14,7 @@ import Moralis from 'moralis';
 import { singleton } from 'preconditions';
 import _request from 'request';
 import 'source-map-support/register';
-import Uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import { version } from '../../package.json';
 import config from '../config';
 import { serverMessages as deprecatedServerMessage } from '../deprecated-serverMessages';
@@ -2995,6 +2995,28 @@ export class WalletService implements IWalletService {
   private _createTx(opts, cb) {
     opts = opts ? _.clone(opts) : {};
 
+    const { outputs, sendMax } = opts;
+    if (!Array.isArray(outputs) || outputs.length === 0) {
+      return cb(new ClientError('No outputs were specified'));
+    }
+
+    for (const [index, output] of outputs.entries()) {
+      if (!Utils.isPlainObject(output)) {
+        return cb(new ClientError(`Invalid output #${index + 1}`));
+      }
+      const { toAddress, script, amount } = output;
+      if (script != null && typeof script !== 'string') {
+        return cb(Errors.SCRIPT_TYPE);
+      }
+      // The chain validates script contents, and sendMax fills in the amount later.
+      if (!(typeof toAddress === 'string' || (toAddress == null && script))) {
+        return cb(new ClientError(`Invalid destination in output #${index + 1}`));
+      }
+      if (!((sendMax && amount == null) || typeof amount === 'number' || typeof amount === 'string')) {
+        return cb(new ClientError('Invalid amount'));
+      }
+    }
+
     const checkTxpAlreadyExists = (txProposalId, cb) => {
       if (!txProposalId) return cb();
       this.storage.fetchTx(this.walletId, txProposalId, cb);
@@ -3530,10 +3552,14 @@ export class WalletService implements IWalletService {
           const deleteLockTime = this.getRemainingDeleteLockTime(txp);
           if (deleteLockTime > 0) return cb(Errors.TX_CANNOT_REMOVE);
 
-          this.storage.removeTx(this.walletId, txp.id, async () => {
-            try { 
-              const inputPaths = Array.isArray(txp.inputPaths) && txp.inputPaths?.length ? txp.inputPaths : [txp.inputPaths || 'm/0/0']; // doesn't actually matter what's in the array
-              await Promise.all(inputPaths.map((_, i) => this.storage.removeTssSigSession({ id: `${txp.id}:input${i}` })));
+          this.storage.removeTx(this.walletId, txp.id, async err => {
+            if (err) return cb(err);
+            try {
+              const items = !txp.chain || ChainService.isUTXOChain(txp.chain) ? txp.inputPaths : txp.outputs;
+              const sessionCount = Array.isArray(items) && items.length ? items.length : 1;
+              await Promise.all(Array.from({ length: sessionCount }, (_, i) =>
+                this.storage.removeTssSigSession({ id: `${txp.id}:input${i}` })
+              ));
             } catch (err) {
               logger.warn('Error removing tss sig session for wallet %s txp %s: %o', this.walletId, txp.id, err);
             }
@@ -4566,7 +4592,9 @@ export class WalletService implements IWalletService {
       tx.proposalType = proposal.type;
       tx.creatorName = proposal.creatorName;
       tx.message = proposal.message;
-      tx.nonce = proposal.nonce;
+      // proposal.txid is the hash of the last signed raw
+      const signedRawCount = Array.isArray(proposal.raw) ? proposal.raw.length : 1;
+      tx.nonce = signedRawCount > 1 ? Number(proposal.nonce ?? 0) + signedRawCount - 1 : proposal.nonce;
       tx.actions = proposal.actions.map(action => {
         return _.pick(action, ['createdOn', 'type', 'copayerId', 'copayerName', 'comment']);
       });
@@ -4620,7 +4648,7 @@ export class WalletService implements IWalletService {
         if (!result) {
           const x = new Advertisement();
 
-          x.advertisementId = opts.advertisementId || Uuid.v4();
+          x.advertisementId = opts.advertisementId || uuidv4();
           x.name = opts.name;
           x.title = opts.title;
           x.country = opts.country;

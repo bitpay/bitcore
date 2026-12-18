@@ -1285,6 +1285,43 @@ describe('client API', function() {
         ];
         signatures.should.deep.equal(expectedSignatures);
       });
+
+      it('should apply TSS signatures once when every participant accepted', async () => {
+        const toAddress = '0xa062a07a0a56beb2872b12f388f511d694626730';
+        const key = new Key({ seedData: masterPrivateKey, seedType: 'extendedPrivateKey' });
+        const path = "m/44'/60'/0'";
+        const xPubKey = new Bitcore.HDPrivateKey(masterPrivateKey).deriveChild(path).hdPublicKey.toString();
+        const from = Utils.deriveAddress('P2PKH', [{ xPubKey }], 'm/0/0', 1, 'livenet', 'eth');
+
+        const txp: any = {
+          version: 3,
+          status: 'accepted',
+          from: from.address,
+          coin: 'eth',
+          chain: 'eth',
+          network: 'livenet',
+          outputs: [
+            {
+              toAddress: toAddress,
+              amount: 3896000000000000,
+              gasLimit: 21000
+            }
+          ],
+          nonce: 6,
+          gasPrice: 20000000000,
+          amount: 3896000000000000
+        };
+        const signatures = await key.sign(path, txp);
+        txp.actions = ['copayer-1', 'copayer-2'].map(copayerId => ({ type: 'accept', copayerId, xpub: xPubKey, signatures }));
+        const t = Utils.buildTx(txp);
+
+        new Client()._applyAllSignatures(txp, t);
+
+        const rawTxs = t.uncheckedSerialize();
+        rawTxs.should.have.lengthOf(1);
+        should.equal(CWC.ethers.Transaction.from(rawTxs[0]).from, from.address);
+      });
+
       it('should sign BCH proposal correctly', async () => {
         const toAddress = 'msj42CCGruhRsFrGATiUuh25dtxYtnpbTx';
         const changeAddress = 'msj42CCGruhRsFrGATiUuh25dtxYtnpbTx';
@@ -3045,6 +3082,7 @@ describe('client API', function() {
     });
     sandbox.stub(blockchainExplorerMock, 'estimateFee').callsArgWith(1, null, 30000000000);
     sandbox.stub(blockchainExplorerMock, 'estimatePriorityFee').callsArgWith(1, null, 0);
+    sandbox.stub(blockchainExplorerMock, 'estimateGas').callsArgWith(1, null, 21000);
     for (const [txType, feePerKb] of [[0, 25000000000], [0, 25000000000n],
       [undefined, 25000000000n], [2, 25000000000]] as const) {
       const info = await clients[0].getSendMaxInfo({ feePerKb: Number(feePerKb), txType });

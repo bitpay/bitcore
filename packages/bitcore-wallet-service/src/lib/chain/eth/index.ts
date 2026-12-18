@@ -149,10 +149,25 @@ export class EthChain implements IChain {
   }
 
   getWalletSendMaxInfo(server, wallet, opts, cb) {
-    server.getBalance({}, (err, balance) => {
+    server.getBalance({}, async (err, balance) => {
       if (err) return cb(err);
       const { availableAmount } = balance;
-      const fee = opts.feePerKb * Defaults.MIN_GAS_LIMIT;
+      const from = balance.byAddress?.[0]?.address;
+      let gasLimit;
+      try {
+        const gasLimitEstimate = await server.estimateGas({
+          coin: wallet.coin,
+          chain: this.chain,
+          network: wallet.network,
+          from,
+          to: from,
+          value: availableAmount - opts.feePerKb * Defaults.MIN_GAS_LIMIT
+        });
+        gasLimit = gasLimitEstimate || Defaults.MIN_GAS_LIMIT;
+      } catch {
+        gasLimit = Defaults.MIN_GAS_LIMIT;
+      }
+      const fee = opts.feePerKb * gasLimit;
       return cb(null, {
         utxosBelowFee: 0,
         amountBelowFee: 0,

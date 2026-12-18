@@ -1,4 +1,6 @@
 
+import { mock } from 'node:test';
+import Bitcore from '@bitpay-labs/bitcore-lib';
 import { expect } from 'chai';
 import { Validation } from '../src';
 
@@ -110,6 +112,27 @@ describe('Address Validation', () => {
   it('should be able to validate an XRP address', async () => {
     const isValidAddress = await Validation.validateAddress('XRP', 'mainnet', xrpAddress);
     expect(isValidAddress).to.equal(true);
+  });
+
+  it('should require every XRP checksum byte to match', () => {
+    const sha256 = Bitcore.crypto.Hash.sha256;
+
+    for (let byte = 0; byte < 4; byte++) {
+      let hashCalls = 0;
+      const hash = mock.method(Bitcore.crypto.Hash, 'sha256', (input: Buffer) => {
+        const digest = sha256(input);
+        if (++hashCalls === 2) {
+          digest[byte] = (digest[byte] + 1) % 256;
+        }
+        return digest;
+      });
+
+      try {
+        expect(Validation.validateAddress('XRP', 'mainnet', xrpAddress)).to.equal(false);
+      } finally {
+        hash.mock.restore();
+      }
+    }
   });
 
   it('should be able to validate an MATIC address', async () => {
