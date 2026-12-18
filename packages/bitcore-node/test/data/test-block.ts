@@ -8,6 +8,7 @@ export const TEST_BLOCK: BitcoinBlockType = {
     return { length: 264 } as Buffer;
   },
   header: {
+    toBuffer: () => Buffer.alloc(80),
     toObject: () => {
       return {
         hash: '64bfb3eda276ae4ae5b64d9e36c9c0b629bc767fb7ae66f9d55d2c5c8103a929',
@@ -38,6 +39,7 @@ export const TEST_BLOCK_1: BitcoinBlockType = {
     return { length: 264 } as Buffer;
   },
   header: {
+    toBuffer: () => Buffer.alloc(80),
     toObject: () => {
       return {
         hash: '528f01c17829622ed6a4af51b3b3f6c062f304fa60e66499c9cbb8622c8407f7',
@@ -68,6 +70,7 @@ export const TEST_BLOCK_2: BitcoinBlockType = {
     return { length: 264 } as Buffer;
   },
   header: {
+    toBuffer: () => Buffer.alloc(80),
     toObject: () => {
       return {
         hash: '2a883ff89c7d6e9302bb4a4634cd580319a4fd59d69e979b344972b0ba042b86',
@@ -98,6 +101,7 @@ export const TEST_BLOCK_3: BitcoinBlockType = {
     return { length: 264 } as Buffer;
   },
   header: {
+    toBuffer: () => Buffer.alloc(80),
     toObject: () => {
       return {
         hash: '3279069d22ce5af68ef38332d5b40e79e1964b154d466e7fa233015a34c27312',

@@ -11,6 +11,7 @@ import { TransactionJSON } from '../types/Transaction';
 import { TransformOptions } from '../types/TransformOptions';
 import { BitcoinTransaction } from '../types/namespaces/Bitcoin';
 import { partition, uniqBy } from '../utils';
+import { getTxSize } from '../utils/txSize';
 import { MongoBound } from './base';
 import { BaseTransaction, ITransaction } from './baseTransaction';
 import { CoinStorage, ICoin } from './coin';
@@ -373,7 +374,7 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
                 blockTimeNormalized,
                 coinbase: tx.isCoinbase(),
                 fee,
-                size: tx.toBuffer().length,
+                size: getTxSize(tx),
                 locktime: tx.nLockTime,
                 inputCount: tx.inputs.length,
                 outputCount: tx.outputs.length,
@@ -490,7 +491,7 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
     // a tx's outputs always land in one mint batch; tag each batch's txs from that batch alone
     let batchTxs = new Array<BitcoinTransaction>();
     for (const tx of params.txs) {
-      tx._hash = tx.hash;
+      tx._hash ||= tx.hash;
       batchTxs.push(tx);
       const isCoinbase = tx.isCoinbase();
       for (const [index, output] of tx.outputs.entries()) {
@@ -528,7 +529,8 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
                 mintHeight: height,
                 coinbase: isCoinbase,
                 value: output.satoshis,
-                script: output.script && output.script.toBuffer()
+                // null when bitcore-lib cannot parse the script; otherwise the bytes as received, not a re-serialization of the parsed script
+                script: (output.script ? output._scriptBuffer : null) as Buffer
               },
               $setOnInsert: {
                 spentHeight: SpentHeightIndicators.unspent,
@@ -575,18 +577,17 @@ export class TransactionModel extends BaseTransaction<IBtcTransaction> {
         continue;
       }
       for (const input of tx.inputs) {
-        const inputObj = input.toObject();
         const updateQuery = {
           updateOne: {
             filter: {
-              mintTxid: inputObj.prevTxId,
-              mintIndex: inputObj.outputIndex,
+              mintTxid: input.prevTxId.toString('hex'),
+              mintIndex: input.outputIndex,
               spentHeight: { $lt: SpentHeightIndicators.minimum },
               chain,
               network
             },
             update: {
-              $set: { spentTxid: tx._hash || tx.hash, spentHeight: height, sequenceNumber: inputObj.sequenceNumber }
+              $set: { spentTxid: tx._hash || tx.hash, spentHeight: height, sequenceNumber: input.sequenceNumber }
             }
           }
         };

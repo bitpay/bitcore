@@ -15,9 +15,15 @@ export interface BitcoinInputObj {
 }
 export interface BitcoinInput {
   toObject: () => BitcoinInputObj;
+  prevTxId: Buffer;
+  outputIndex: number;
+  sequenceNumber: number;
+  _scriptBuffer: Buffer;
+  getWitnesses?: () => Buffer[]; // not defined by chains without segwit
 }
 export interface BitcoinOutput {
   script: BitcoinScript;
+  _scriptBuffer: Buffer;
   satoshis: number;
 }
 export interface BitcoinTransactionType {
@@ -25,6 +31,7 @@ export interface BitcoinTransactionType {
   hash: string;
   _hash?: string;
   isCoinbase: () => boolean;
+  hasWitnesses?: () => boolean; // not defined by chains without segwit
   outputs: BitcoinOutput[];
   inputs: BitcoinInput[];
   toBuffer: () => Buffer;
