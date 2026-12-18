@@ -70,6 +70,17 @@ describe('InternalStateProvider: read preference of API lookups (default config)
     }
   });
 
+  it('getCoinsForTx throws after one read when the tx is missing', async function() {
+    collections.tx.findOne.resolves(null);
+
+    let error: Error | undefined;
+    await provider.getCoinsForTx({ chain, network, txid }).catch(err => (error = err));
+
+    expect(error && error.message).to.equal(`No such transaction ${txid}`);
+    expect(collections.tx.findOne.callCount).to.equal(1);
+    expect(collections.coins.find.callCount).to.equal(0);
+  });
+
   it('getLocalTip reads from the connection default', async function() {
     await provider.getLocalTip({ chain, network });
 
