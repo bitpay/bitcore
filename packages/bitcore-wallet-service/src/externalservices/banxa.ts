@@ -7,6 +7,22 @@ import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
 
+const CREATE_ORDER_FIELDS = [
+  'account_reference',
+  'source',
+  'source_amount',
+  'target',
+  'target_amount',
+  'wallet_address',
+  'wallet_address_tag',
+  'blockchain',
+  'payment_method_id',
+  'return_url_on_success',
+  'return_url_on_cancelled',
+  'return_url_on_failure',
+  'meta_data'
+];
+
 export class BanxaService {
   request: any = request;
 
@@ -230,9 +246,11 @@ export class BanxaService {
       }
       delete req.body.userId;
 
+      const body: any = _.pick(req.body, CREATE_ORDER_FIELDS);
+
       const UriPath = '/orders';
       const URL: string = API + UriPath;
-      const auth = this.getBanxaSignature('post', UriPath, API_KEY, SECRET_KEY, req.body);
+      const auth = this.getBanxaSignature('post', UriPath, API_KEY, SECRET_KEY, body);
 
       const headers = {
         'Content-Type': 'application/json',
@@ -243,7 +261,7 @@ export class BanxaService {
         URL,
         {
           headers,
-          body: req.body,
+          body,
           json: true
         },
         (err, data) => {
@@ -258,7 +276,11 @@ export class BanxaService {
             if (!data.body) {
               return reject(new ClientError('Banxa did not return order'));
             }
-            return resolve(data.body);
+            const order = data.body.data?.order;
+            if (!order) {
+              return resolve(data.body);
+            }
+            return resolve({ data: { order: { id: order.id, checkout_url: order.checkout_url } } });
           }
         }
       );
