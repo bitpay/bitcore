@@ -4,6 +4,7 @@ import { BitcoinP2PWorker } from '../../../../src/modules/bitcoin/p2p';
 import { ChainStateProvider } from '../../../../src/providers/chain-state';
 import { StateStorage } from '../../../../src/models/state';
 import { Libs } from '../../../../src/providers/libs';
+import * as utils from '../../../../src/utils';
 import { unitBeforeHelper, unitAfterHelper } from '../../../helpers/unit';
 
 describe('BitcoinP2PWorker', function() {
@@ -376,6 +377,48 @@ describe('BitcoinP2PWorker', function() {
       await worker.sync();
 
       expect(mtSyncStub.called).to.equal(false);
+    });
+  });
+
+  describe('multi-thread sync header requests', function() {
+    it('should use the given locators instead of the locators from the database', async function() {
+      const worker = createWorker({ threads: 4 });
+      setupSyncStubs();
+      const getHeaders = sandbox.stub(worker, 'getHeaders').resolves([]);
+
+      await (worker as any).multiThreadSync.callbacks.getHeaders(['lasthash']);
+
+      expect(getHeaders.args).to.deep.equal([[['lasthash']]]);
+      expect((ChainStateProvider.getLocatorHashes as sinon.SinonStub).called).to.equal(false);
+    });
+
+    it('should use the locators from the database when none are given', async function() {
+      const worker = createWorker({ threads: 4 });
+      setupSyncStubs();
+      (ChainStateProvider.getLocatorHashes as sinon.SinonStub).resolves(['dbhash1', 'dbhash2']);
+      const getHeaders = sandbox.stub(worker, 'getHeaders').resolves([]);
+
+      await (worker as any).multiThreadSync.callbacks.getHeaders();
+
+      expect(getHeaders.args).to.deep.equal([[['dbhash1', 'dbhash2']]]);
+    });
+
+    it('should start the multi-thread sync over after it fails', async function() {
+      const worker = createWorker({ threads: 4 });
+      sandbox.stub(utils, 'wait').resolves();
+      const mtSyncStub = sandbox.stub((worker as any).multiThreadSync, 'sync');
+      mtSyncStub.onFirstCall().rejects(new Error('reorg'));
+      mtSyncStub.onSecondCall().resolves(true);
+      sandbox.stub(StateStorage, 'collection').value({
+        findOne: sandbox.stub().resolves({ initialSyncComplete: [] }),
+        findOneAndUpdate: sandbox.stub().resolves()
+      });
+      sandbox.stub(ChainStateProvider, 'getLocalTip').resolves({ height: 100 } as any);
+      sandbox.stub(worker as any, 'getHeadersForSync').resolves([]);
+      (worker as any).isSyncingNode = true;
+
+      expect(await worker.sync()).to.equal(true);
+      expect(mtSyncStub.callCount).to.equal(2);
     });
   });
 });
