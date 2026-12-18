@@ -569,7 +569,8 @@ export class InternalStateProvider implements IChainStateService {
     { chain, network, txid }: { chain: string; network: string; txid: string },
     readOptions: ReturnType<typeof apiReadOptions>
   ) {
-    const tx = await TransactionStorage.collection.findOne({ txid }, readOptions);
+    // a txid can be on several chains or networks (e.g. history a chain shares with its parent)
+    const tx = await TransactionStorage.collection.findOne({ chain, network, txid }, readOptions);
     if (!tx) {
       return { tx, inputs: [], outputs: [] };
     }
