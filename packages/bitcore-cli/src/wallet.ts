@@ -42,12 +42,6 @@ import type {
   WalletData
 } from '../types/wallet';
 
-type SolanaTxp = Txp & {
-  blockHash?: string;
-  nonceAddress?: string;
-  refreshOnPublish?: boolean;
-};
-
 const Client = API;
 
 const WALLET_ENCRYPTION_OPTS = {
@@ -869,7 +863,11 @@ export class Wallet implements IWallet {
     return flags;
   }
 
-  private async refreshSolanaProposalForSigning(txp: SolanaTxp): Promise<Txp> {
+  private async refreshSolanaProposalForSigning(txp: Txp & {
+    blockHash?: string;
+    nonceAddress?: string;
+    refreshOnPublish?: boolean;
+  }): Promise<Txp> {
     if (this.chain !== 'sol' || txp.chain !== 'sol'
       || txp.status !== 'pending' || txp.requiredSignatures !== 1
       || !txp.refreshOnPublish || !txp.blockHash || txp.nonceAddress
