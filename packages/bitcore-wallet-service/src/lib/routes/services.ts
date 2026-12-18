@@ -228,13 +228,13 @@ export function registerServiceRoutes(router: express.Router, context: RouteCont
 
   router.post('/v1/service/banxa/quote', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.externalServices.banxa.banxaGetQuote(req);
+      return server.externalServices.banxa.banxaGetQuote(req, server.walletId);
     });
   });
 
   router.post('/v1/service/banxa/createOrder', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.externalServices.banxa.banxaCreateOrder(req);
+      return server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
     });
   });
 

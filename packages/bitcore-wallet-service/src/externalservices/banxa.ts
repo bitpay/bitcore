@@ -57,6 +57,16 @@ export class BanxaService {
     return auth;
   }
 
+  private isAccountReferenceAllowed(accountReference: unknown, walletId: string): boolean {
+    if (accountReference == null) return true;
+    if (typeof accountReference !== 'string') return false;
+    const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    if (!uuidPattern.test(accountReference) || accountReference === walletId) return true;
+    // Token wallets use `${walletId}-${tokenAddress}` as their ID and sign with the base wallet.
+    if (!walletId || !accountReference.startsWith(`${walletId}-`)) return false;
+    return !uuidPattern.test(accountReference.slice(walletId.length + 1));
+  }
+
   banxaGetCoins(req): Promise<any> {
     return new Promise((resolve, reject) => {
       const keys = this.banxaGetKeys(req);
@@ -150,7 +160,7 @@ export class BanxaService {
     });
   }
 
-  banxaGetQuote(req): Promise<any> {
+  banxaGetQuote(req, walletId: string): Promise<any> {
     return new Promise((resolve, reject) => {
       const keys = this.banxaGetKeys(req);
       const API = keys.API;
@@ -159,6 +169,10 @@ export class BanxaService {
 
       if (!checkRequired(req.body, ['source', 'target'])) {
         return reject(new ClientError("Banxa's request missing arguments"));
+      }
+
+      if (!this.isAccountReferenceAllowed(req.body.account_reference, walletId)) {
+        return reject(new ClientError('Invalid Banxa account_reference'));
       }
 
       const qs: string[] = [];
@@ -205,7 +219,7 @@ export class BanxaService {
     });
   }
 
-  banxaCreateOrder(req): Promise<any> {
+  banxaCreateOrder(req, walletId: string): Promise<any> {
     return new Promise((resolve, reject) => {
       const keys = this.banxaGetKeys(req);
       const API = keys.API;
@@ -214,6 +228,10 @@ export class BanxaService {
 
       if (!checkRequired(req.body, ['account_reference', 'source', 'target', 'wallet_address', 'return_url_on_success'])) {
         return reject(new ClientError("Banxa's request missing arguments"));
+      }
+
+      if (!this.isAccountReferenceAllowed(req.body.account_reference, walletId)) {
+        return reject(new ClientError('Invalid Banxa account_reference'));
       }
 
       if (!req.body.payment_method || req.body.payment_method === 'other') {

@@ -247,13 +247,13 @@ describe('Banxa integration', () => {
     });
 
     it('should work properly if req is OK', async () => {
-      const data = await server.externalServices.banxa.banxaGetQuote(req);
+      const data = await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
       should.exist(data);
     });
 
     it('should work properly if req is OK for web', async () => {
       req.body.context = 'web';
-      const data = await server.externalServices.banxa.banxaGetQuote(req);
+      const data = await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
       should.exist(data);
     });
 
@@ -264,7 +264,7 @@ describe('Banxa integration', () => {
 
       server.externalServices.banxa.request = fakeRequest2;
       try {
-        await server.externalServices.banxa.banxaGetQuote(req);
+        await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
         should.fail('should have thrown');
       } catch (err) {
         loggerError.callCount.should.equal(1);
@@ -280,7 +280,7 @@ describe('Banxa integration', () => {
 
       server.externalServices.banxa.request = fakeRequest2;
       try {
-        await server.externalServices.banxa.banxaGetQuote(req);
+        await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa did not return quote');
@@ -290,18 +290,53 @@ describe('Banxa integration', () => {
     it('should return error if there is some missing arguments', async () => {
       delete req.body.target;
       try {
-        await server.externalServices.banxa.banxaGetQuote(req);
+        await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa\'s request missing arguments');
       }
     });
 
+    it('should send the signing wallet ID as account_reference', async () => {
+      server.walletId.should.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      const spy = sandbox.spy(fakeRequest, 'get');
+      req.body.account_reference = server.walletId;
+      await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
+      spy.args[0][0].should.contain(`account_reference=${server.walletId}`);
+    });
+
+    it('should send an account_reference that is not a wallet ID', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      req.body.account_reference = 'account_reference1';
+      await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
+      spy.args[0][0].should.contain('account_reference=account_reference1');
+    });
+
+    it('should send a token wallet ID of the signing wallet as account_reference', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      const tokenWalletId = `${server.walletId}-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48`;
+      req.body.account_reference = tokenWalletId;
+      await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
+      spy.args[0][0].should.contain(`account_reference=${tokenWalletId}`);
+    });
+
+    it('should reject another wallet ID as account_reference without calling Banxa', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      req.body.account_reference = '5c1d7b9e-2f3a-4b6c-8d0e-1f2a3b4c5d6e';
+      try {
+        await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
+        should.fail('should have thrown');
+      } catch (err) {
+        err.message.should.equal('Invalid Banxa account_reference');
+      }
+      spy.called.should.equal(false);
+    });
+
     it('should return error if banxa is commented in config', async () => {
       config.banxa = undefined;
 
       try {
-        await server.externalServices.banxa.banxaGetQuote(req);
+        await server.externalServices.banxa.banxaGetQuote(req, server.walletId);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa missing credentials');
@@ -326,13 +361,13 @@ describe('Banxa integration', () => {
     });
 
     it('should work properly if req is OK', async () => {
-      const data = await server.externalServices.banxa.banxaCreateOrder(req);
+      const data = await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
       should.exist(data);
     });
 
     it('should work properly if req is OK for web', async () => {
       req.body.context = 'web';
-      const data = await server.externalServices.banxa.banxaCreateOrder(req);
+      const data = await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
       should.exist(data);
     });
 
@@ -343,7 +378,7 @@ describe('Banxa integration', () => {
 
       server.externalServices.banxa.request = fakeRequest2;
       try {
-        await server.externalServices.banxa.banxaCreateOrder(req);
+        await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
         should.fail('should have thrown');
       } catch (err) {
         loggerError.callCount.should.equal(1);
@@ -359,7 +394,7 @@ describe('Banxa integration', () => {
 
       server.externalServices.banxa.request = fakeRequest2;
       try {
-        await server.externalServices.banxa.banxaCreateOrder(req);
+        await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa did not return order');
@@ -369,17 +404,74 @@ describe('Banxa integration', () => {
     it('should return error if there is some missing arguments', async () => {
       delete req.body.source;
       try {
-        await server.externalServices.banxa.banxaCreateOrder(req);
+        await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa\'s request missing arguments');
       }
     });
 
+    it('should send the signing wallet ID as account_reference', async () => {
+      const spy = sandbox.spy(fakeRequest, 'post');
+      req.body.account_reference = server.walletId;
+      await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
+      spy.args[0][1].body.account_reference.should.equal(server.walletId);
+    });
+
+    it('should send an account_reference that is not a wallet ID', async () => {
+      const spy = sandbox.spy(fakeRequest, 'post');
+      await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
+      spy.args[0][1].body.account_reference.should.equal('account_reference1');
+    });
+
+    it('should send a token wallet ID of the signing wallet as account_reference', async () => {
+      const references = [
+        `${server.walletId}-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48`,
+        `${server.walletId}-EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`
+      ];
+      for (const reference of references) {
+        const spy = sandbox.spy(fakeRequest, 'post');
+        req.body.account_reference = reference;
+        await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
+        spy.args[0][1].body.account_reference.should.equal(reference);
+        spy.restore();
+      }
+    });
+
+    it('should reject another wallet ID as account_reference without calling Banxa', async () => {
+      const otherWalletId = '5c1d7b9e-2f3a-4b6c-8d0e-1f2a3b4c5d6e';
+      const references = [otherWalletId, `${otherWalletId}-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48`];
+      const spy = sandbox.spy(fakeRequest, 'post');
+      for (const reference of references) {
+        req.body.account_reference = reference;
+        try {
+          await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal('Invalid Banxa account_reference', reference);
+        }
+      }
+      spy.called.should.equal(false);
+    });
+
+    it('should reject an account_reference that is not a string without calling Banxa', async () => {
+      const spy = sandbox.spy(fakeRequest, 'post');
+      for (const reference of [[server.walletId], { id: server.walletId }, 123]) {
+        req.body.account_reference = reference;
+        try {
+          await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal('Invalid Banxa account_reference');
+        }
+      }
+      spy.called.should.equal(false);
+    });
+
     it('should return error if banxa is commented in config', async () => {
       config.banxa = undefined;
       try {
-        await server.externalServices.banxa.banxaCreateOrder(req);
+        await server.externalServices.banxa.banxaCreateOrder(req, server.walletId);
         should.fail('should have thrown');
       } catch (err) {
         err.message.should.equal('Banxa missing credentials');
