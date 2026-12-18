@@ -43,6 +43,8 @@ describe('ApiService: services.api read preference settings', function() {
     ['maxStalenessSeconds below 90', { readPreference: 'secondaryPreferred', maxStalenessSeconds: 89 }, /maxStalenessSeconds/],
     ['a fractional maxStalenessSeconds', { readPreference: 'secondaryPreferred', maxStalenessSeconds: 90.5 }, /maxStalenessSeconds/],
     ['a string maxStalenessSeconds', { readPreference: 'secondaryPreferred', maxStalenessSeconds: '90' }, /maxStalenessSeconds/],
+    ['a zero maxStalenessSeconds', { readPreference: 'secondaryPreferred', maxStalenessSeconds: 0 }, /maxStalenessSeconds/],
+    ['a null maxStalenessSeconds', { readPreference: 'secondaryPreferred', maxStalenessSeconds: null }, /maxStalenessSeconds/],
     ['maxStalenessSeconds with primary', { readPreference: 'primary', maxStalenessSeconds: 90 }, /Primary read preference cannot be combined with maxStalenessSeconds/],
     ['maxStalenessSeconds without a mode', { maxStalenessSeconds: 90 }, /requires services\.api\.readPreference/]
   ];

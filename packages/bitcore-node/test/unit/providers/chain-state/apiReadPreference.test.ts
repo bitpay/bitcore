@@ -172,6 +172,22 @@ describe('InternalStateProvider: read preference of API lookups (services.api.re
     expectReadPreference(options, 'secondaryPreferred', 90);
   });
 
+  it('getWalletBalance still aggregates with the connection default', async function() {
+    const wallet = { _id: 'wallet-id', chain, network } as any;
+    await provider.getWalletBalance({ chain, network, wallet } as any);
+
+    expect(collections.coins.aggregate.callCount).to.equal(1);
+    expect(collections.coins.aggregate.firstCall.args[1]).to.deep.equal({});
+  });
+
+  it('streamWalletUtxos still finds with the connection default', async function() {
+    const wallet = { _id: 'wallet-id', chain, network } as any;
+    await provider.streamWalletUtxos({ chain, network, wallet, limit: 5, args: {} } as any);
+
+    expect(collections.coins.find.callCount).to.equal(1);
+    expect(collections.coins.find.firstCall.args[1]).to.deep.equal({ limit: 5 });
+  });
+
   it('leaves maxStalenessSeconds unset when only the mode is configured', async function() {
     sandbox.restore();
     collections = pinCollections(sandbox);

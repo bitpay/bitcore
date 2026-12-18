@@ -320,6 +320,9 @@ describe('Address Routes', function () {
     const paths = [`${base}/txs?limit=5`, `${base}/coins?unspent=true`, `${base}/balance`];
     const fetchAll = () => Promise.all(paths.map(path => request.get(path).expect(200).then(res => res.body)));
     const withDefault = await fetchAll();
+    expect(withDefault[0]).to.have.length(5);
+    expect(withDefault[1]).to.not.be.empty;
+    expect(withDefault[2].balance).to.be.above(0);
     const api = Config.for('api');
     sandbox.stub(Config, 'for').callThrough()
       .withArgs('api').returns({ ...api, readPreference: 'secondaryPreferred', maxStalenessSeconds: 90 } as any);
