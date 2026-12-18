@@ -24,6 +24,8 @@ function shouldFire(obj: { wallets?: Array<ObjectID> }) {
   return !onlyWalletEvents || (onlyWalletEvents && obj.wallets && obj.wallets.length > 0);
 }
 const MAX_BATCH_SIZE = 50000;
+// smallest bulkWrite MongoWriteStream sends, so small batches are one command and large ones are still parallel
+const MIN_BULK_WRITE_SIZE = 100;
 // mintTxids per pruneMempool coin query
 const PRUNE_MEMPOOL_QUERY_SIZE = 1000;
 
@@ -172,9 +174,9 @@ export class MongoWriteStream extends Transform {
   }
 
   async _transform(data: Array<any>, _, done) {
-    await Promise.all(
-      partition(data, data.length / Config.get().maxPoolSize).map(batch => this.collection.bulkWrite(batch))
-    );
+    const chunkSize = Math.max(MIN_BULK_WRITE_SIZE, Math.ceil(data.length / Config.get().maxPoolSize));
+    // the ops of a stage are independent upserts or updates, so the server needn't stop at the first failure
+    await Promise.all(partition(data, chunkSize).map(batch => this.collection.bulkWrite(batch, { ordered: false })));
     done(null, data);
   }
 }
