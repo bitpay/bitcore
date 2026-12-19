@@ -195,8 +195,9 @@ module.exports = {
     },
   },
   suspendedChains: [],
-  staticRoot: '/tmp/static'
+  staticRoot: '/tmp/static',
   // webProxyCopayerIds: ['web_proxy_copayer_id_here'],
+  // webProxyBanxaCreateOrderLimit: 500,
   // banxa: {
   //   webhooksEnabled: false,
   //   sandbox: {

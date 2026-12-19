@@ -502,15 +502,27 @@ describe('Banxa integration', () => {
     const max = Defaults.RateLimit.banxaCreateOrder.max;
     const webProxyMax = Defaults.RateLimit.banxaCreateOrderWebProxy.max;
     let webProxyCopayerIds;
+    let webProxyBanxaCreateOrderLimit;
+
+    const countAllowed = (limiter, identity: string, requests: number) => {
+      const next = sinon.spy();
+      for (let i = 0; i < requests; i++) {
+        limiter(orderReq({ identity, ip: '198.51.100.7' }), orderRes(), next);
+      }
+      return next.callCount;
+    };
 
     beforeEach(() => {
       sandbox.stub(logger, 'info');
       webProxyCopayerIds = config.webProxyCopayerIds;
+      webProxyBanxaCreateOrderLimit = config.webProxyBanxaCreateOrderLimit;
       config.webProxyCopayerIds = ['webProxyCopayer'];
+      delete config.webProxyBanxaCreateOrderLimit;
     });
 
     afterEach(() => {
       config.webProxyCopayerIds = webProxyCopayerIds;
+      config.webProxyBanxaCreateOrderLimit = webProxyBanxaCreateOrderLimit;
     });
 
     it('should count by copayer across IPs and return 429 over the limit', () => {
@@ -538,7 +550,13 @@ describe('Banxa integration', () => {
       res.statusCode.should.equal(200);
     });
 
-    it('should apply the web proxy limit to the configured web proxy copayers', () => {
+    it('should use webProxyBanxaCreateOrderLimit as the web proxy limit', () => {
+      config.webProxyBanxaCreateOrderLimit = 30;
+      const limiter = createBanxaCreateOrderLimiter({});
+      countAllowed(limiter, 'webProxyCopayer', 31).should.equal(30);
+    });
+
+    it('should apply the default web proxy limit to the configured web proxy copayers', () => {
       const limiter = createBanxaCreateOrderLimiter({});
       const next = sinon.spy();
       let res;

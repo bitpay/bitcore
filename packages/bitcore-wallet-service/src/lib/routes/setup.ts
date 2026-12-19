@@ -105,17 +105,21 @@ export function createTransakOtpLimiter(opts) {
 export function createBanxaCreateOrderLimiter(opts) {
   const webProxyCopayerIds = config.webProxyCopayerIds;
   if (Defaults.RateLimit.banxaCreateOrder && !opts.ignoreRateLimiter && Array.isArray(webProxyCopayerIds)) {
+    const webProxyOpts = {
+      ...Defaults.RateLimit.banxaCreateOrderWebProxy,
+      max: config.webProxyBanxaCreateOrderLimit ?? Defaults.RateLimit.banxaCreateOrderWebProxy.max
+    };
     logger.info(
       'Limiting Banxa orders per copayer: %o req/h, %o req/h for the web proxy',
       ((Defaults.RateLimit.banxaCreateOrder.max / Defaults.RateLimit.banxaCreateOrder.windowMs) * 60 * 60 * 1000).toFixed(2),
-      ((Defaults.RateLimit.banxaCreateOrderWebProxy.max / Defaults.RateLimit.banxaCreateOrderWebProxy.windowMs) * 60 * 60 * 1000).toFixed(2)
+      ((webProxyOpts.max / webProxyOpts.windowMs) * 60 * 60 * 1000).toFixed(2)
     );
     const keyGenerator = req => {
       const identity = req.header('x-identity');
       return identity ? `copayer:${identity}` : `ip:${req.header('CF-Connecting-IP') || req.ip}`;
     };
     const limiter = new RateLimit({ ...Defaults.RateLimit.banxaCreateOrder, keyGenerator });
-    const webProxyLimiter = new RateLimit({ ...Defaults.RateLimit.banxaCreateOrderWebProxy, keyGenerator });
+    const webProxyLimiter = new RateLimit({ ...webProxyOpts, keyGenerator });
     return (req, res, next) => {
       const isWebProxy = webProxyCopayerIds.includes(req.header('x-identity'));
       return (isWebProxy ? webProxyLimiter : limiter)(req, res, next);
