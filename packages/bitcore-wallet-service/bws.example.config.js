@@ -121,6 +121,17 @@ module.exports = {
     pushServerUrl: 'https://fcm.googleapis.com/fcm',
     authorizationKey: 'You_have_to_put_something_here'
   },
+  // Price alerts run by default. Set workerEnabled to false for API-only operation.
+  priceAlertsOpts: {
+    enabled: true,
+    workerEnabled: true,
+    pollIntervalMs: 60000,
+    maxEnabledRules: 20,
+    thresholds: [5, 10, 15, 20], // Internal testing only: explicitly add 0.1 to this list.
+    campaignId: '',
+    appleMessageVariationId: '',
+    androidMessageVariationId: ''
+  },
   fiatRateServiceOpts: {
     defaultProvider: 'BitPay',
     fetchInterval: 5 // in minutes
@@ -195,7 +206,7 @@ module.exports = {
     },
   },
   suspendedChains: [],
-  staticRoot: '/tmp/static'
+  staticRoot: '/tmp/static',
   // banxa : {
   //   webhooksEnabled: false,
   //   sandbox: {
