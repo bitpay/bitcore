@@ -23,6 +23,7 @@ import {
 } from './model';
 import { TssKeyGenModel } from './model/tsskeygen';
 import { TssSigGenModel } from './model/tsssign';
+import { PRICE_ALERT_COLLECTIONS, PriceAlertStorage } from './pricealerts/storage';
 import type { ITssKeyMessageObject } from './model/tsskeygen';
 import type { ITssSigMessageObject } from './model/tsssign';
 import type { Db } from 'mongodb';
@@ -31,6 +32,7 @@ const $ = preconditions.singleton();
 
 const collections = {
   // Duplciated in helpers.. TODO
+  ...PRICE_ALERT_COLLECTIONS,
   WALLETS: 'wallets',
   TXS: 'txs',
   ADDRESSES: 'addresses',
@@ -92,12 +94,17 @@ export class Storage {
     this.db = opts.db;
   }
 
+  get priceAlerts(): PriceAlertStorage {
+    return new PriceAlertStorage(this);
+  }
+
   static createIndexes(db) {
     logger.info('Creating DB indexes');
     if (!db.collection) {
       logger.error('DB not ready: [storage.ts] no db.collection');
       return;
     }
+    PriceAlertStorage.createIndexes(db).catch(err => logger.error('Price alert index creation failed: %o', err));
     db.collection(collections.WALLETS).createIndex({
       id: 1
     });
@@ -217,9 +224,15 @@ export class Storage {
     }, { expireAfterSeconds: 0 });
   }
 
-  connect(opts, cb) {
+  connect(opts, cb, initializeIndexes?: (db: Db) => Promise<void>) {
+    // A service can require its own indexes before it starts, including on an index retry.
+    const ready = () => {
+      if (initializeIndexes) return initializeIndexes(this.db).then(() => cb(), cb);
+      Storage.createIndexes(this.db);
+      cb();
+    };
+    if (this.db) return initializeIndexes ? ready() : cb();
     opts = opts || {};
-    if (this.db) return cb();
     const config = opts.mongoDb || {};
 
     if (opts.secondaryPreferred) {
@@ -239,16 +252,14 @@ export class Storage {
 
     mongodb.MongoClient.connect(config.uri, { useUnifiedTopology: true }, (err, client) => {
       if (err) {
-        logger.error('Unable to connect to the mongoDB. Check the credentials.');
+        logger.error('Unable to connect to MongoDB.');
         return cb(err);
       }
       this.db = client.db(config.dbname);
       this.client = client;
 
-      logger.info(`Connection established to db: ${config.uri}`);
-
-      Storage.createIndexes(this.db);
-      return cb();
+      logger.info('Connected to MongoDB database %s', this.db.databaseName);
+      ready();
     });
   }
 
