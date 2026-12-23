@@ -1213,6 +1213,7 @@ describe('TSS', function() {
     const createSigSession = async (opts: { timeLimit?: number } = {}) => {
       const doc = TssSigGenModel.create({
         id: SESSION_ID,
+        walletId: 'test',
         message: sigMessage(0) as any,
         m: 2,
         copayerId: copayerIds[0],
@@ -1260,7 +1261,7 @@ describe('TSS', function() {
         const res = await post(path, { message: broadcastMessage(0), m: 2, version: 1.1 }, partyAuth(0));
         res.status.should.equal(200);
 
-        const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+        const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
         session.m.should.equal(2);
         session.participants.should.deep.equal([{ partyId: 0, copayerId: copayerIds[0] }]);
       });
@@ -1271,7 +1272,7 @@ describe('TSS', function() {
         const res = await post(path, { message: broadcastMessage(1), version: 1.1 }, partyAuth(1));
         res.status.should.equal(200);
 
-        const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+        const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
         session.participants.should.deep.equal([
           { partyId: 0, copayerId: copayerIds[0] },
           { partyId: 1, copayerId: copayerIds[1] }
@@ -1285,7 +1286,7 @@ describe('TSS', function() {
          * creates the session with `m` signers, so the original insert fails on the unique id.
          */
         const stubStartRaceCondition = (partyId: number, m: number) => {
-          const rival = TssSigGenModel.create({ id: SESSION_ID, message: broadcastMessage(partyId) as any, m, copayerId: copayerIds[partyId], version: 1.1 });
+          const rival = TssSigGenModel.create({ id: SESSION_ID, walletId: 'test', message: broadcastMessage(partyId) as any, m, copayerId: copayerIds[partyId], version: 1.1 });
           const stub = sandbox.stub(BWS.Storage.prototype, 'storeTssSigSession');
           stub.callsFake(async function(params) {
             await stub.wrappedMethod.call(this, { doc: rival });
@@ -1301,7 +1302,7 @@ describe('TSS', function() {
           res.status.should.equal(200, res.text);
           stub.callCount.should.equal(1);
 
-          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
           session.participants.should.deep.equal([
             { partyId: 1, copayerId: copayerIds[1] },
             { partyId: 0, copayerId: copayerIds[0] }
@@ -1317,7 +1318,7 @@ describe('TSS', function() {
           expectError(res, 400, 'TSS_MAX_PARTICIPANTS_REACHED');
           stub.callCount.should.equal(1);
 
-          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
           session.participants.should.deep.equal([{ partyId: 1, copayerId: copayerIds[1] }]);
         });
 
@@ -1328,7 +1329,7 @@ describe('TSS', function() {
           expectError(res, 400, 'TSS_ROUND_MESSAGE_EXISTS');
           stub.callCount.should.equal(1);
 
-          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
           session.participants.should.deep.equal([{ partyId: 0, copayerId: copayerIds[0] }]);
           session.rounds[0].map(r => r.fromPartyId).should.deep.equal([0]);
         });
@@ -1341,7 +1342,7 @@ describe('TSS', function() {
           expectError(res, 401, 'NOT_AUTHORIZED', 'Copayer not found in session');
           stub.callCount.should.equal(1);
 
-          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
           session.participants.should.deep.equal([{ partyId: 0, copayerId: copayerIds[0] }]);
           session.rounds[0].map(r => r.fromPartyId).should.deep.equal([0]);
         });
@@ -1354,7 +1355,7 @@ describe('TSS', function() {
           expectError(res, 400, 'TSS_NON_PARTICIPANT');
           stub.callCount.should.equal(1);
 
-          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
           session.participants.should.deep.equal([{ partyId: 1, copayerId: copayerIds[1] }]);
           session.rounds[0].map(r => r.fromPartyId).should.deep.equal([1]);
         });
@@ -1362,7 +1363,7 @@ describe('TSS', function() {
         it('should let only one of two signers that lost the race take the last slot', async function() {
           // Parties 0 and 2 both try to start the session, and party 1 starts it with 2 signers first.
           // Both inserts fail, and both retries load the one-participant session before either joins it.
-          const rival = TssSigGenModel.create({ id: SESSION_ID, message: broadcastMessage(1) as any, m: 2, copayerId: copayerIds[1], version: 1.1 });
+          const rival = TssSigGenModel.create({ id: SESSION_ID, walletId: 'test', message: broadcastMessage(1) as any, m: 2, copayerId: copayerIds[1], version: 1.1 });
           /** Returns a function that blocks its first two callers until both have called it */
           const meetingPoint = () => {
             let arrived = 0;
@@ -1404,7 +1405,7 @@ describe('TSS', function() {
           expectError(res0.status === 200 ? res2 : res0, 400, 'TSS_MAX_PARTICIPANTS_REACHED');
           insert.callCount.should.equal(2);
 
-          const session = await fetch.wrappedMethod.call(storage, { id: SESSION_ID });
+          const session = await fetch.wrappedMethod.call(storage, { walletId: 'test', id: SESSION_ID });
           session.participants.length.should.equal(2);
           session.rounds[0].map(r => r.fromPartyId).should.deep.equal(session.participants.map(p => p.partyId));
           session.getCurrentRound().should.equal(1);
@@ -1416,7 +1417,7 @@ describe('TSS', function() {
           const res = await post(path, { message: broadcastMessage(0), m: 2, version: 1.1 }, partyAuth(0));
           res.status.should.equal(500);
           stub.callCount.should.equal(1);
-          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
           (session == null).should.equal(true);
         });
       });
@@ -1453,7 +1454,7 @@ describe('TSS', function() {
             res.status.should.equal(200, `round ${round}: ${res.text}`);
           }
 
-          const session = await storage.fetchTssSigSession({ id: SESSION_ID });
+          const session = await storage.fetchTssSigSession({ walletId: 'test', id: SESSION_ID });
           session.rounds.length.should.equal(5);
           session.getCurrentRound().should.equal(5);
 
@@ -1545,19 +1546,19 @@ describe('TSS', function() {
       /** Make the session look unsigned for the first 2 fetches (middleware + storeSignature) to simulate a concurrent store */
       const stubStoreRaceCondition = () => {
         const fetchSessionStub = sandbox.stub(BWS.Storage.prototype, 'fetchTssSigSession');
-        fetchSessionStub.callsFake(async function({ id }) {
-          const session = await fetchSessionStub.wrappedMethod.call(this, { id });
+        fetchSessionStub.callsFake(async function(params) {
+          const session = await fetchSessionStub.wrappedMethod.call(this, params);
           session.signature = null;
           return session;
         });
-        fetchSessionStub.onThirdCall().callsFake(async function({ id }) {
-          return fetchSessionStub.wrappedMethod.call(this, { id });
+        fetchSessionStub.onThirdCall().callsFake(async function(params) {
+          return fetchSessionStub.wrappedMethod.call(this, params);
         });
       };
 
       beforeEach(async function() {
         await createSigSession();
-        await storage.storeTssSignature({ id: SESSION_ID, signature });
+        await storage.storeTssSignature({ walletId: 'test', id: SESSION_ID, signature });
       });
 
       it('should accept a signature matching the session signature', async function() {
