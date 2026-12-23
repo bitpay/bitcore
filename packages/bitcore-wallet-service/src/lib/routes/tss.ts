@@ -136,7 +136,8 @@ export class TssRouter {
         // version was not given by client until 1.1, so fallback to 1.0
         const { message, m, version = 1.0, timeLimit } = req.body;
         const copayerId = req.headers['x-identity'] as string;
-        await TssSign.processMessage({ id, message, m, copayerId, version, timeLimit });
+        // walletId must be added to req by authTssSignRequest
+        await TssSign.processMessage({ id, walletId: req.walletId as string, message, m, copayerId, version, timeLimit });
         return res.send();
       } catch (err) {
         return returnError(err ?? 'unknown', res, req);
@@ -156,7 +157,8 @@ export class TssRouter {
         // Validate access and fetch session before committing to a streaming response, so that errors like
         //   "session not found" or "not a participant" can still be returned with a proper
         //   HTTP status instead of silently becoming an empty 200 (see below).
-        const session = await TssSign.getSessionForCopayer({ id, copayerId });
+        // walletId must be added to req by authTssSignRequest
+        const session = await TssSign.getSessionForCopayer({ id, walletId: req.walletId as string, copayerId });
 
         if (abort.signal.aborted || res.closed) {
           return; // Connection closed by client, stop processing
@@ -183,7 +185,8 @@ export class TssRouter {
         const id = req.params.id;
         const { signature } = req.body;
         const copayerId = req.headers['x-identity'] as string;
-        await TssSign.storeSignature({ id, signature, copayerId });
+        // walletId must be added to req by authTssSignRequest
+        await TssSign.storeSignature({ id, walletId: req.walletId as string, signature, copayerId });
         return res.send();
       } catch (err) {
         return returnError(err ?? 'unknown', res, req);

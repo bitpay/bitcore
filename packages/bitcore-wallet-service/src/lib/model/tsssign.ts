@@ -35,9 +35,14 @@ export interface ITssSigMessageObject {
 
 export interface ITssSigGenModel {
   /**
-   * The ID of the TSS signature generation session.
+   * The ID of the TSS signature generation session. Unique only within the owning wallet.
    */
   id: string;
+  /**
+   * The wallet the session belongs to: the wallet of the copayer who created it.
+   * Session IDs are client-chosen and can repeat across wallets, so every lookup is scoped by this.
+   */
+  walletId: string;
   /**
    * The version of the BWC/BWS TSS signature generation scheme.
    * This should be incremented any time there are breaking changes to the way
@@ -90,6 +95,7 @@ export interface ITssSigGenModel {
 
 export class TssSigGenModel implements ITssSigGenModel {
   id: string;
+  walletId: string;
   m: number;
   participants: Array<{
     partyId: number;
@@ -106,8 +112,8 @@ export class TssSigGenModel implements ITssSigGenModel {
   __v: number;
 
 
-  static create(params: { id: string; message: ITssSigMessageObject; m: number; copayerId: string; version: number; timeLimit?: number }): TssSigGenModel {
-    const { id, message, m, copayerId, version } = params;
+  static create(params: { id: string; walletId: string; message: ITssSigMessageObject; m: number; copayerId: string; version: number; timeLimit?: number }): TssSigGenModel {
+    const { id, walletId, message, m, copayerId, version } = params;
     const { partyId } = message;
     const timeLimit = parseFloat(params.timeLimit?.toString());
     $.checkArgument(!timeLimit || (Number.isFinite(timeLimit) && timeLimit > 0), 'Time limit must be a positive number');
@@ -117,6 +123,7 @@ export class TssSigGenModel implements ITssSigGenModel {
 
     const x = new TssSigGenModel();
     x.id = id;
+    x.walletId = walletId;
     x.schemeVersion = version || Defaults.TSS_SIGGEN_SCHEME_VERSION;
     x.createdOn = Date.now();
     x.timeLimit = (timeLimit === 0
@@ -138,6 +145,7 @@ export class TssSigGenModel implements ITssSigGenModel {
   static fromObj(obj: ITssSigGenModel): TssSigGenModel {
     const x = new TssSigGenModel();
     x.id = obj.id;
+    x.walletId = obj.walletId;
     x.schemeVersion = obj.schemeVersion;
     x.createdOn = obj.createdOn;
     x.timeLimit = obj.timeLimit;

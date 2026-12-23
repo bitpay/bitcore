@@ -1179,7 +1179,9 @@ describe('TSS', function() {
     });
 
     it(happyPath('should have stored the signature'), async function() {
-      const session = await storage.fetchTssSigSession({ id: sig0.id });
+      // Sessions belong to the wallet of the copayer who signs, as the server finds it from the copayer lookup
+      const { walletId } = await storage.fetchCopayerLookup(party0Creds.copayerId);
+      const session = await storage.fetchTssSigSession({ walletId, id: sig0.id });
       const sig = sig0.getSignature();
       should.exist(session.signature);
       session.signature.should.deep.equal(sig);

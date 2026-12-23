@@ -7,13 +7,21 @@ chai.config.includeStack = true;
 import sinon from 'sinon';
 import async from 'async';
 import * as Uuid from 'uuid';
+import { once } from 'events';
+import request from 'supertest';
 import log from '../src/lib/log';
 import oldCredentials from './data/legacyCredentialsExports';
 import * as CWC from '@bitpay-labs/crypto-wallet-core';
 import BWS from '@bitpay-labs/bitcore-wallet-service';
 import { CoinGeckoService } from '@bitpay-labs/bitcore-wallet-service/ts_build/src/externalservices/coingecko';
+import {
+  TssKeyGen as BwsTssKeyGen,
+  TssSign as BwsTssSign
+} from '@bitpay-labs/bitcore-wallet-service/ts_build/src/lib/tss';
 import Client, { Credentials } from '../src';
 import { Request } from '../src/lib/request';
+import { TssKeyGen } from '../src/lib/tsskey';
+import { type ISignature, TssSign } from '../src/lib/tsssign';
 import { Verifier } from '../src/lib/verifier';
 import { Utils } from '../src/lib/common';
 import * as TestData from './data/testdata';
@@ -5746,6 +5754,19 @@ describe('client API', function() {
   });
 
   describe('Proposals with explicit ID', () => {
+    beforeEach(function() {
+      // The server's long poll for a TSS round otherwise waits up to 20 seconds when it misses the update,
+      // which makes key generation slow and flaky. Matches the stubs in tss.test.ts.
+      sandbox.stub(BwsTssKeyGen, 'getMessagesForParty').callsFake(async function(this: unknown, params) {
+        params.maxWaitTimeSec = 1;
+        return (BwsTssKeyGen.getMessagesForParty as any).wrappedMethod.call(this, params);
+      });
+      sandbox.stub(BwsTssSign, 'getMessagesForParty').callsFake(async function(this: unknown, params) {
+        params.maxWaitTimeSec = 1;
+        return (BwsTssSign.getMessagesForParty as any).wrappedMethod.call(this, params);
+      });
+    });
+
     it('Should create and publish a proposal', function(done) {
       helpers.createAndJoinWallet(clients, keys, 1, 1, {}, w => {
         const id = 'anId';
@@ -5788,6 +5809,390 @@ describe('client API', function() {
           });
         });
       });
+    });
+
+    const tssChain = 'btc';
+    const tssNetwork = 'testnet';
+    const tssTransport = () => ({ baseUrl: '/bws/api', request: request(app) });
+
+    /** Creates a 2-of-2 TSS wallet on the server and returns each party's key and credentials */
+    async function createTssWallet() {
+      const parties = [0, 1].map(() => new TssKeyGen({
+        ...tssTransport(), chain: tssChain, network: tssNetwork, key: new Key({ seedType: 'new' })
+      }));
+      await parties[0].newKey({ m: 2, n: 2 });
+      const code = await parties[0].createJoinCode({ partyId: 1, partyPubKey: parties[1].getAuthPublicKey() });
+      await parties[1].joinKey({ code });
+      try {
+        const wallets = parties.map(party => once(party, 'wallet'));
+        parties[0].subscribe({ timeout: 10, walletName: 'TSS wallet', copayerName: 'Alice' });
+        parties[1].subscribe({ timeout: 10, copayerName: 'Bob' });
+        await Promise.all(wallets);
+      } finally {
+        for (const party of parties) {
+          party.unsubscribe();
+        }
+      }
+
+      // Destructured because checking array elements by index doesn't narrow the array's type
+      const [tssKey0, tssKey1] = parties.map(party => party.getTssKey());
+      // Stops TS from griping
+      if (!tssKey0 || !tssKey1) {
+        chai.assert.fail('Expected tss keys to be retrieved');
+      }
+      return [tssKey0, tssKey1].map(tssKey => ({
+        tssKey,
+        credentials: tssKey.createCredentials(null, { chain: tssChain, network: tssNetwork, account: 0 })
+      }));
+    }
+
+    type TssParty = Awaited<ReturnType<typeof createTssWallet>>[number];
+
+    /**
+     * Publishes a proposal from the party's wallet and returns the signing parameters for its first input,
+     * with the session named the way the CLI names it: one session per input, named after the proposal
+     */
+    async function createTxpSigningParams(client: Client, party: TssParty, txProposalId?: string) {
+      client.fromObj(party.credentials.toObj());
+      await client.openWallet();
+      // The explorer mock returns every stored UTXO to every wallet, so keep only this wallet's UTXO
+      blockchainExplorerMock.utxos = [];
+      blockchainExplorerMock.setUtxo(await client.createAddress(), 1, 1);
+      const txp = await helpers.createAndPublishTxProposal(client, {
+        txProposalId,
+        outputs: [{ toAddress: 'n2TBMPzPECGUfcT2EByiTJ12TPZkhN2mN5', amount: 40000 }],
+        feePerKb: 10000
+      });
+      const derivationPath = txp.inputPaths[0];
+      const messageHash = Buffer.from(CWC.Transactions.getSighash({
+        chain: tssChain, network: tssNetwork, tx: Utils.buildTx(txp), index: 0,
+        pubKey: client.credentials.clientDerivedPublicKey, path: derivationPath
+      }), 'hex');
+      return { txpId: txp.id, id: `${txp.id}:input0`, derivationPath, messageHash };
+    }
+
+    /** Parameters for starting to sign. Without an `id`, BWC names the session after the message hash. */
+    type SigningParams = { id?: string; derivationPath: string; messageHash: Buffer };
+
+    function startSigning(party: TssParty, params: SigningParams) {
+      const { id, derivationPath, messageHash } = params;
+      return new TssSign({ ...tssTransport(), ...party }).start({ id, derivationPath, messageHash });
+    }
+
+    /** What an attacker signs: it needs only the victim's session ID, with no proposal of its own and any message */
+    const attackerParams = (id: string) => ({
+      id,
+      derivationPath: 'm/0/0',
+      messageHash: Bitcore.crypto.Hash.sha256(Buffer.from('attacker message'))
+    });
+
+    /** Returns a party's error when it starts signing, or undefined if it started */
+    async function startSigningError(party: TssParty, params: SigningParams): Promise<Error | undefined> {
+      try {
+        await startSigning(party, params);
+      } catch (err) {
+        return err as Error;
+      }
+    }
+
+    /** The session participants the given parties make, in the order they join */
+    const asParticipants = (...parties: TssParty[]) =>
+      parties.map(party => ({ partyId: party.tssKey.metadata.partyId, copayerId: party.credentials.copayerId }));
+
+    /** Returns the participants of the signing session a party is in. Each party signs in at most one session per test. */
+    async function sessionParticipants(party: TssParty) {
+      const session = await db.collection(Storage.collections.TSS_SIGN)
+        .findOne({ 'participants.copayerId': party.credentials.copayerId });
+      if (!session) {
+        chai.assert.fail(`Expected copayer ${party.credentials.copayerId} to be in a signing session`);
+      }
+      return session.participants;
+    }
+
+    it('should allow independent wallets to create proposals with the same ID', async function() {
+      const txProposalId = Uuid.v4();
+      const toAddress = 'n2TBMPzPECGUfcT2EByiTJ12TPZkhN2mN5';
+      const [firstClient, secondClient] = clients;
+
+      for (const client of [firstClient, secondClient]) {
+        await helpers.createAndJoinWallet([client], [], 1, 1);
+        const address = await client.createAddress();
+        blockchainExplorerMock.setUtxo(address, 1, 1);
+      }
+
+      const firstProposal = await firstClient.createTxProposal({
+        txProposalId,
+        outputs: [{ toAddress, amount: 40000 }],
+        feePerKb: 10000
+      });
+      const secondProposal = await secondClient.createTxProposal({
+        txProposalId,
+        outputs: [{ toAddress, amount: 50000 }],
+        feePerKb: 10000
+      });
+
+      // Fixes TS griping about undefined
+      if (!firstProposal || !secondProposal) {
+        chai.assert.fail('Expected both clients to create a proposal');
+      }
+
+      firstProposal.id.should.equal(secondProposal.id);
+      firstProposal.id.should.equal(txProposalId);
+      firstProposal.walletId.should.not.equal(secondProposal.walletId);
+
+      const firstRead = await firstClient.getTx(firstProposal.id);
+      const secondRead = await secondClient.getTx(secondProposal.id);
+      if (!firstRead?.outputs || !secondRead?.outputs) {
+        chai.assert.fail('Expected both wallets to return proposals with outputs');
+      }
+
+      firstRead.walletId.should.equal(firstClient.credentials.walletId);
+      firstRead.outputs.map(output => output.amount).should.deep.equal([40000]);
+      secondRead.walletId.should.equal(secondClient.credentials.walletId);
+      secondRead.outputs.map(output => output.amount).should.deep.equal([50000]);
+    });
+
+    it('should keep a copayer from another wallet who knows the session ID out of a TSS signing session', async function() {
+      this.timeout(30000);
+      const [[victim0, victim1], [, attacker]] = await Promise.all([createTssWallet(), createTssWallet()]);
+
+      const signingParams = await createTxpSigningParams(clients[0], victim0);
+      await startSigning(victim0, signingParams);
+
+      // The attacker's key is party 1: the slot the victim's second signer has yet to fill. Its wallet has no session
+      // under this ID, so its start request creates one there.
+      const attackerError = await startSigningError(attacker, attackerParams(signingParams.id));
+      should.not.exist(attackerError, 'Expected the attacker to start a session in its own wallet');
+
+      const victim1Error = await startSigningError(victim1, signingParams);
+      should.not.exist(victim1Error, 'Expected the victim\'s second signer to join its wallet\'s session');
+      (await sessionParticipants(victim0)).should.deep.equal(asParticipants(victim0, victim1));
+      (await sessionParticipants(attacker)).should.deep.equal(asParticipants(attacker));
+    });
+
+    it('should keep a TSS signing session started first by another wallet apart from the victim wallet', async function() {
+      this.timeout(30000);
+      const [[victim0, victim1], [, attacker]] = await Promise.all([createTssWallet(), createTssWallet()]);
+      const signingParams = await createTxpSigningParams(clients[0], victim0);
+
+      // The session ID follows from the proposal ID, so it is known from the moment the proposal is published,
+      // and signers may start long after that. An attacker who learns the proposal ID in that window opens a
+      // session under the victim's session ID before any victim signer does.
+      // Its key is party 1, so the victim's party 0 still finds its own slot free and joins without an error.
+      const attackerError = await startSigningError(attacker, attackerParams(signingParams.id));
+      should.not.exist(attackerError, 'Expected the attacker to start a session in its own wallet');
+
+      await startSigning(victim0, signingParams);
+      (await sessionParticipants(victim0)).should.deep.equal(
+        asParticipants(victim0),
+        'Expected the victim signer to start its own session, not join the attacker\'s'
+      );
+
+      const victim1Error = await startSigningError(victim1, signingParams);
+      should.not.exist(victim1Error, 'Expected the victim\'s second signer to join its wallet\'s session');
+      (await sessionParticipants(victim0)).should.deep.equal(asParticipants(victim0, victim1));
+      (await sessionParticipants(attacker)).should.deep.equal(asParticipants(attacker));
+    });
+
+    it('should keep a TSS signing session started first by another wallet for a same-ID proposal apart from the victim wallet', async function() {
+      this.timeout(30000);
+      const [[victim0, victim1], [, attacker]] = await Promise.all([createTssWallet(), createTssWallet()]);
+      const signingParams = await createTxpSigningParams(clients[0], victim0);
+
+      // An attacker who learns the victim's proposal ID creates a proposal with that same ID in its own wallet,
+      // which wallets are allowed to do, and starts signing it before any victim signer does.
+      // Its key is party 1, so the victim's party 0 still finds its own slot free.
+      const attackerSigningParams = await createTxpSigningParams(clients[1], attacker, signingParams.txpId);
+      attackerSigningParams.id.should.equal(signingParams.id);
+      await startSigning(attacker, attackerSigningParams);
+
+      await startSigning(victim0, signingParams);
+      (await sessionParticipants(victim0)).should.deep.equal(
+        asParticipants(victim0),
+        'Expected the victim signer to start its own session, not join the attacker\'s'
+      );
+
+      const victim1Error = await startSigningError(victim1, signingParams);
+      should.not.exist(victim1Error, 'Expected the victim\'s second signer to join its wallet\'s session');
+      (await sessionParticipants(victim0)).should.deep.equal(asParticipants(victim0, victim1));
+      (await sessionParticipants(attacker)).should.deep.equal(asParticipants(attacker));
+    });
+
+    it('should leave another wallet\'s TSS signing session in place when removing a proposal with the same ID', async function() {
+      this.timeout(30000);
+      const [[victim0, victim1], [, attacker]] = await Promise.all([createTssWallet(), createTssWallet()]);
+      const signingParams = await createTxpSigningParams(clients[0], victim0);
+
+      // An attacker who learns the victim's proposal ID creates a proposal with that same ID in its own wallet,
+      // starts signing it, and then removes it. Removal deletes the signing sessions named after the proposal.
+      const attackerSigningParams = await createTxpSigningParams(clients[1], attacker, signingParams.txpId);
+      attackerSigningParams.id.should.equal(signingParams.id);
+      await startSigning(victim0, signingParams);
+      await startSigning(attacker, attackerSigningParams);
+      await clients[1].removeTxProposal({ id: attackerSigningParams.txpId });
+
+      const sessions = db.collection(Storage.collections.TSS_SIGN);
+      const victimSession = await sessions.findOne({ 'participants.copayerId': victim0.credentials.copayerId });
+      if (!victimSession) {
+        chai.assert.fail('Expected removing another wallet\'s proposal to leave the victim\'s session in place');
+      }
+      victimSession.participants.should.deep.equal(asParticipants(victim0));
+      should.not.exist(
+        await sessions.findOne({ 'participants.copayerId': attacker.credentials.copayerId }),
+        'Expected removing the attacker\'s proposal to remove its own wallet\'s session'
+      );
+
+      const victim1Error = await startSigningError(victim1, signingParams);
+      should.not.exist(victim1Error, 'Expected the victim\'s second signer to join its wallet\'s session');
+      (await sessionParticipants(victim0)).should.deep.equal(asParticipants(victim0, victim1));
+    });
+
+    const messageDerivationPath = 'm/0/0';
+
+    /**
+     * Parameters for signing a standalone message under the session ID the CLI and BWC give it: no `id` here, so BWC
+     * falls back to sha256(messageHash), the same ID the CLI passes explicitly. Any wallet that signs the message, or
+     * anyone who knows it, arrives at that same ID. Each call makes a new message because the database, and so any
+     * session, outlives a test.
+     */
+    const newMessageSigningParams = (): SigningParams => ({
+      derivationPath: messageDerivationPath,
+      messageHash: Bitcore.crypto.Hash.sha256(Buffer.from(`Sign in to example.com with nonce ${Uuid.v4()}`))
+    });
+
+    /** The public key a party's wallet signs standalone messages with */
+    function messagePublicKey(party: TssParty): string {
+      return new Bitcore.HDPublicKey(party.tssKey.getXPubKey())
+        .deriveChild(messageDerivationPath).publicKey.toString('hex');
+    }
+
+    /** Runs started signers to the end of their ceremonies and returns each signer's signature, in order */
+    async function finishSigning(signers: TssSign[]): Promise<ISignature[]> {
+      try {
+        return await Promise.all(signers.map(signer => new Promise<ISignature>((resolve, reject) => {
+          let signature: ISignature | undefined;
+          signer.once('signature', sig => { signature = sig; });
+          signer.once('complete', () => signature ? resolve(signature) : reject(new Error('Signing completed without a signature')));
+          signer.once('error', reject);
+          signer.subscribe({ timeout: 10 });
+        })));
+      } finally {
+        for (const signer of signers) {
+          signer.unsubscribe();
+        }
+      }
+    }
+
+    it('should give independent wallets signing the same message at the same time a TSS signing session each', async function() {
+      this.timeout(30000);
+      const [[walletA0, walletA1], [walletB0, walletB1]] = await Promise.all([createTssWallet(), createTssWallet()]);
+      const messageSigningParams = newMessageSigningParams();
+
+      // Both wallets' first signers start before either second signer joins, so both ceremonies are open at once
+      const starts = [
+        { label: 'wallet A\'s first signer', party: walletA0 },
+        { label: 'wallet B\'s first signer', party: walletB0 },
+        { label: 'wallet A\'s second signer', party: walletA1 },
+        { label: 'wallet B\'s second signer', party: walletB1 }
+      ];
+      const signers: TssSign[] = [];
+      for (const { label, party } of starts) {
+        try {
+          signers.push(await startSigning(party, messageSigningParams));
+        } catch (err) {
+          chai.assert.fail(`Expected ${label} to start signing, but it got: ${(err as Error).message}`);
+        }
+      }
+
+      (await sessionParticipants(walletA0)).should.deep.equal(asParticipants(walletA0, walletA1));
+      (await sessionParticipants(walletB0)).should.deep.equal(asParticipants(walletB0, walletB1));
+
+      // Each wallet's signers finish with a signature from their own wallet's key
+      const [signatureA0, signatureB0, signatureA1, signatureB1] = await finishSigning(signers);
+      for (const signature of [signatureA0, signatureA1]) {
+        signature.pubKey.should.equal(messagePublicKey(walletA0));
+      }
+      for (const signature of [signatureB0, signatureB1]) {
+        signature.pubKey.should.equal(messagePublicKey(walletB0));
+      }
+    });
+
+    it('should keep a copayer from another wallet who knows the message out of a TSS message signing session', async function() {
+      this.timeout(30000);
+      const [[victim0, victim1], [, attacker]] = await Promise.all([createTssWallet(), createTssWallet()]);
+      const messageSigningParams = newMessageSigningParams();
+      await startSigning(victim0, messageSigningParams);
+
+      // Knowing the message is enough to name the victim's session. The attacker's key is party 1: the slot the
+      // victim's second signer has yet to fill. Its wallet has no session under this ID, so its start request
+      // creates one there.
+      const attackerError = await startSigningError(attacker, messageSigningParams);
+      should.not.exist(attackerError, 'Expected the attacker to start a session in its own wallet');
+
+      const victim1Error = await startSigningError(victim1, messageSigningParams);
+      should.not.exist(victim1Error, 'Expected the victim\'s second signer to join its wallet\'s session');
+      (await sessionParticipants(victim0)).should.deep.equal(asParticipants(victim0, victim1));
+      (await sessionParticipants(attacker)).should.deep.equal(asParticipants(attacker));
+    });
+
+    it('should keep a TSS message signing session started first by another wallet apart from the victim wallet', async function() {
+      this.timeout(30000);
+      const [[victim0, victim1], [, attacker]] = await Promise.all([createTssWallet(), createTssWallet()]);
+      const messageSigningParams = newMessageSigningParams();
+
+      // A message, and so its session ID, can be known before anyone signs it. An attacker who knows it opens a
+      // session under that ID before any victim signer does. Its key is party 1, so the victim's party 0 still
+      // finds its own slot free and joins without an error.
+      const attackerError = await startSigningError(attacker, messageSigningParams);
+      should.not.exist(attackerError, 'Expected the attacker to start a session in its own wallet');
+
+      await startSigning(victim0, messageSigningParams);
+      (await sessionParticipants(victim0)).should.deep.equal(
+        asParticipants(victim0),
+        'Expected the victim signer to start its own session, not join the attacker\'s'
+      );
+
+      const victim1Error = await startSigningError(victim1, messageSigningParams);
+      should.not.exist(victim1Error, 'Expected the victim\'s second signer to join its wallet\'s session');
+      (await sessionParticipants(victim0)).should.deep.equal(asParticipants(victim0, victim1));
+      (await sessionParticipants(attacker)).should.deep.equal(asParticipants(attacker));
+    });
+
+    it('should answer a copayer from another wallet as if the victim wallet\'s TSS signing session did not exist', async function() {
+      this.timeout(30000);
+      const [[victim0], [, attacker]] = await Promise.all([createTssWallet(), createTssWallet()]);
+      const { id } = await startSigning(victim0, newMessageSigningParams());
+      const sessions = db.collection(Storage.collections.TSS_SIGN);
+      const victimSession = await sessions.findOne({ 'participants.copayerId': victim0.credentials.copayerId });
+
+      // The attacker's wallet has no session under this ID. Only a start request creates one; every other request
+      // finds nothing, and so can't tell whether another wallet has a session under the ID.
+      const { baseUrl, request: r } = tssTransport();
+      const attackerRequest = new Request(baseUrl, { r });
+      attackerRequest.setCredentials(attacker.credentials);
+      const attempts = [
+        { action: 'read a round', send: () => attackerRequest.get(`/v1/tss/sign/${id}/0`) },
+        {
+          action: 'submit a round',
+          send: () => attackerRequest.post(`/v1/tss/sign/${id}`, {
+            message: { round: 1, partyId: 1, publicKey: attacker.credentials.requestPubKey, broadcastMessages: [] }
+          })
+        },
+        {
+          action: 'store a signature',
+          send: () => attackerRequest.post(`/v1/tss/sign/${id}/store`, { signature: { r: '00', s: '00', v: 0, pubKey: '00' } })
+        }
+      ];
+      for (const { action, send } of attempts) {
+        const error = await send().then(() => undefined, (err: Error) => err);
+        if (!error) {
+          chai.assert.fail(`Expected the attacker to find no session when it tries to ${action}`);
+        }
+        error.message.should.match(/^TSS_SESSION_NOT_FOUND/, `Expected the attacker to find no session when it tries to ${action}`);
+      }
+
+      (await sessions.findOne({ 'participants.copayerId': victim0.credentials.copayerId }))
+        .should.deep.equal(victimSession, 'Expected the victim\'s session to be unchanged');
     });
   });
 

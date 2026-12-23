@@ -17,12 +17,13 @@ type SessionHandler = (message: INotification) => Promise<void>;
 const sessionRegistry = new Map<string, Set<SessionHandler>>();
 let dispatcherRegistered = false;
 
-function sessionKey(type: string, id: string | number): string {
-  return JSON.stringify([type, id]);
+/** Signing session IDs are unique only within a wallet, so signing sessions are keyed by wallet too (keygen sessions have none) */
+function sessionKey(type: string, id: string | number, walletId?: string): string {
+  return JSON.stringify([type, id, walletId ?? null]);
 }
 
 function dispatchSessionMessage(message: INotification): void {
-  const handlers = sessionRegistry.get(sessionKey(message.type, message.id));
+  const handlers = sessionRegistry.get(sessionKey(message.type, message.id, message.walletId));
   for (const notify of [...(handlers ?? [])]) {
     void notify(message).catch(err => {
       logger.error('Error handling TSS session update: %o', err);
@@ -30,13 +31,13 @@ function dispatchSessionMessage(message: INotification): void {
   }
 }
 
-function subscribeToSession(type: string, id: string, handler: SessionHandler): () => void {
+function subscribeToSession(type: string, id: string, walletId: string | undefined, handler: SessionHandler): () => void {
   if (!dispatcherRegistered) {
     WalletService.getMessageBroker().onMessage(dispatchSessionMessage);
     dispatcherRegistered = true;
   }
 
-  const key = sessionKey(type, id);
+  const key = sessionKey(type, id, walletId);
   let handlers = sessionRegistry.get(key);
   if (!handlers) {
     handlers = new Set();
@@ -80,6 +81,8 @@ async function listenForSessionComplete<T extends TssKeyGenModel | TssSigGenMode
   messageType: typeof TssKeyGenClass.TSS_KEYGEN_MESSAGE_TYPE | typeof TssSignClass.TSS_SIGGEN_MESSAGE_TYPE;
   /** Session to listen for updates */
   session: T;
+  /** Wallet that owns the session, for sessions scoped to a wallet */
+  walletId?: string;
   /** Function to determine if the round is complete */
   isComplete: (session: T) => boolean;
   /** Function to fetch the latest session state */
@@ -89,7 +92,7 @@ async function listenForSessionComplete<T extends TssKeyGenModel | TssSigGenMode
   /** Abort signal to cancel waiting for a complete round */
   abortSignal?: AbortSignal;
 }): Promise<T> {
-  const { messageType, isComplete, fetchSession, maxWaitTime, abortSignal } = params;
+  const { messageType, walletId, isComplete, fetchSession, maxWaitTime, abortSignal } = params;
   let { session } = params;
 
   const events = new EventEmitter();
@@ -105,7 +108,7 @@ async function listenForSessionComplete<T extends TssKeyGenModel | TssSigGenMode
       logger.error('Error fetching updated TSS session: %o - %o', session.id, err);
     }
   };
-  const unsubscribe = subscribeToSession(messageType, session.id, sessionUpdateHandler);
+  const unsubscribe = subscribeToSession(messageType, session.id, walletId, sessionUpdateHandler);
   
   // Listen for session update events over the message broker service
   let timer: NodeJS.Timeout;
@@ -732,12 +735,13 @@ class TssSignClass {
   async getSessionForCopayer(params: {
     /** Session ID */
     id: string;
+    walletId: string;
     /** Copayer ID of the requesting party */
     copayerId: string;
   }): Promise<TssSigGenModel> {
-    const { id, copayerId } = params;
+    const { id, walletId, copayerId } = params;
     const storage = WalletService.getStorage();
-    const session = await storage.fetchTssSigSession({ id });
+    const session = await storage.fetchTssSigSession({ walletId, id });
     if (!session) {
       throw Errors.TSS_SESSION_NOT_FOUND;
     }
@@ -787,11 +791,13 @@ class TssSignClass {
 
     if (!isRoundComplete(session)) {
       const storage = WalletService.getStorage();
+      const { walletId } = session;
       session = await listenForSessionComplete<TssSigGenModel>({
         messageType: TssSignClass.TSS_SIGGEN_MESSAGE_TYPE,
         session,
+        walletId,
         isComplete: isRoundComplete,
-        fetchSession: storage.fetchTssSigSession.bind(storage),
+        fetchSession: ({ id }) => storage.fetchTssSigSession({ walletId, id }),
         maxWaitTime,
         abortSignal
       });
@@ -820,6 +826,7 @@ class TssSignClass {
   async processMessage(params: {
     /** Session ID */
     id: string;
+    walletId: string;
     /** Submitted message to send to others */
     message: ITssSigMessageObject;
     /** Number of signers (only required for the initial message from party 0) */
@@ -831,9 +838,12 @@ class TssSignClass {
     /** Time limit for the session in minutes, after which the session expires. Only applies on session initialization */
     timeLimit?: number;
   }) {
-    const { id, message, m, copayerId, timeLimit } = params;
+    const { id, walletId, message, m, copayerId, timeLimit } = params;
     if (!id || typeof id !== 'string') {
       throw Errors.TSS_GENERIC_ERROR.withMessage('Invalid id provided: ' + id);
+    }
+    if (!walletId || typeof walletId !== 'string') {
+      throw Errors.TSS_GENERIC_ERROR.withMessage('Invalid walletId provided: ' + walletId);
     }
     if (typeof copayerId !== 'string') {
       throw Errors.TSS_GENERIC_ERROR.withMessage('Invalid copayerId provided: ' + copayerId);
@@ -852,7 +862,7 @@ class TssSignClass {
     }
 
     const storage = WalletService.getStorage();
-    const session = await storage.fetchTssSigSession({ id });
+    const session = await storage.fetchTssSigSession({ walletId, id });
 
     if (session) {
       if (session.isExpired()) {
@@ -895,7 +905,7 @@ class TssSignClass {
         throw Errors.TSS_INVALID_MESSAGE.withMessage('Invalid broadcast message provided');
       }  
       try {
-        await this._initSession({ id, message, m, storage, copayerId, version, timeLimit });
+        await this._initSession({ id, walletId, message, m, storage, copayerId, version, timeLimit });
       } catch (e) {
         if (isDuplicateKeyError(e)) {
           // Another signer created the session between our fetch and insert, so join it instead
@@ -931,6 +941,8 @@ class TssSignClass {
   private async _initSession(params: {
     /** Session ID */
     id: string;
+    /** Wallet of party 0, which owns the session */
+    walletId: string;
     /** Initial broadcast message by party 0 */
     message: ITssSigMessageObject;
     /** Number of signers */
@@ -944,13 +956,14 @@ class TssSignClass {
     /** Time limit for the session in minutes, after which the session expires. Only applies on session initialization */
     timeLimit?: number;
   }): Promise<void> {
-    const { id, message, storage, copayerId, version, timeLimit } = params;
+    const { id, walletId, message, storage, copayerId, version, timeLimit } = params;
     const m = parseInt(params.m as string);
     if (!m || m < 1) {
       throw Errors.TSS_GENERIC_ERROR.withMessage('Invalid m provided: ' + m);
     }
     const doc = TssSigGenModel.create({
       id,
+      walletId,
       message,
       m,
       copayerId,
@@ -978,7 +991,7 @@ class TssSignClass {
     newParticipant?: { partyId: number; copayerId: string };
   }): Promise<boolean> {
     const { session, message, storage, newParticipant } = params;
-    const { id } = session;
+    const { id, walletId } = session;
     const { round } = message;
 
     const currentRound = session.getCurrentRound();
@@ -996,12 +1009,12 @@ class TssSignClass {
     const messageBroker = WalletService.getMessageBroker();
 
     try {
-      const result = await storage.storeTssSigMessage({ id, message, __v: session.__v, newParticipant });
+      const result = await storage.storeTssSigMessage({ walletId, id, message, __v: session.__v, newParticipant });
       if (!result.result.ok) {
         logger.error('Failed to store TSS key generation message %o %o %o', id, result, message);
         throw Errors.TSS_GENERIC_ERROR.withMessage('Failed to store TSS key generation message');
       }
-      messageBroker.send({ type: TssSignClass.TSS_SIGGEN_MESSAGE_TYPE, id } as INotification);
+      messageBroker.send({ type: TssSignClass.TSS_SIGGEN_MESSAGE_TYPE, id, walletId } as INotification);
       return true;
     } catch (e) {
       if (e?.message?.startsWith('MONGO_DOC_OUTDATED')) {
@@ -1019,12 +1032,14 @@ class TssSignClass {
   async storeSignature(params: {
     /** Session ID */
     id: string;
+    /** Wallet of the sender, which the session must belong to */
+    walletId: string;
     /** Signature to store */
     signature: ITssSigMessageObject['signature'];
     /** Copayer ID of the sender */
     copayerId: string;
   }): Promise<void> {
-    const { id, signature, copayerId } = params;
+    const { id, walletId, signature, copayerId } = params;
     if (!signature) {
       throw Errors.TSS_NO_FINAL_SIGNATURE;
     }
@@ -1032,7 +1047,7 @@ class TssSignClass {
       throw Errors.TSS_INVALID_FINAL_SIGNATURE;
     }
     const storage = WalletService.getStorage();
-    const session = await storage.fetchTssSigSession({ id });
+    const session = await storage.fetchTssSigSession({ walletId, id });
 
     if (!session) {
       throw Errors.TSS_SESSION_NOT_FOUND;
@@ -1050,7 +1065,7 @@ class TssSignClass {
     };
 
     if (!session.signature) {
-      const result = await storage.storeTssSignature({ id, signature: {
+      const result = await storage.storeTssSignature({ walletId, id, signature: {
         r: signature.r,
         s: signature.s,
         v: signature.v,
@@ -1061,7 +1076,7 @@ class TssSignClass {
         throw Errors.TSS_GENERIC_ERROR.withMessage('Failed to store TSS signature');
       }
       if (result.modifiedCount === 0) {
-        const updatedSesh = await storage.fetchTssSigSession({ id });
+        const updatedSesh = await storage.fetchTssSigSession({ walletId, id });
         if (!updatedSesh.signature) {
           throw Errors.TSS_FINAL_SIGNATURE_MISMATCH.withMessage('Unable to fetch stored TSS signature');
         }

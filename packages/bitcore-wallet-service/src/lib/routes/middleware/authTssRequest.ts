@@ -4,7 +4,7 @@ import { Errors } from '../../errors/errordefinitions';
 import { WalletService, checkRequired } from '../../server';
 import { getCredentials, getMessage, returnAuthError } from './authRequest';
 import type { ITssKeyMessageObject, TssKeyGenModel } from '../../model/tsskeygen';
-import type { ITssSigMessageObject, TssSigGenModel } from '../../model/tsssign';
+import type { ITssSigMessageObject } from '../../model/tsssign';
 
 function verifyMessage(req: express.Request, signature: string, pubKey: string) {
   const message = getMessage(req);
@@ -161,7 +161,9 @@ export function authTssSignRequest(params: { joinable?: boolean } = {}): express
         throw Errors.NOT_AUTHORIZED.withMessage('Invalid public key');
       }
 
-      const session: TssSigGenModel = await storage.fetchTssSigSession({ id });
+      // The wallet comes from the authenticated copayer, never the request: a copayer only sees its own wallet's sessions
+      const { walletId } = copayer;
+      const session = await storage.fetchTssSigSession({ walletId, id });
       // If !session, it needs to be initiated
       if (session) {
         if (session.isExpired()) {
@@ -181,6 +183,7 @@ export function authTssSignRequest(params: { joinable?: boolean } = {}): express
       } else if (body?.message?.round !== 0) {
         throw Errors.TSS_SESSION_NOT_FOUND;
       }
+      req.walletId = walletId;
       
       return next();
     } catch (err) {

@@ -203,9 +203,18 @@ export class Storage {
     db.collection(collections.TSS_KEYGEN).createIndex({
       id: 1
     }, { unique: true });
+    // Session IDs are unique per wallet, not globally: wallets can share proposal IDs and messages to sign
     db.collection(collections.TSS_SIGN).createIndex({
+      walletId: 1,
       id: 1
     }, { unique: true });
+    // The former global unique index on the session ID alone would refuse a second wallet's session with the same ID
+    db.collection(collections.TSS_SIGN).dropIndex('id_1').catch(err => {
+      // IndexNotFound / NamespaceNotFound: already dropped, or no collection yet
+      if (![27, 26].includes(err?.code)) {
+        logger.warn('Failed to drop the former tss_sign id index: %o', err);
+      }
+    });
     db.collection(collections.ONRAMP_WEBHOOK_EVENTS).createIndex({
       partner: 1,
       env: 1,
@@ -2075,8 +2084,8 @@ export class Storage {
     { upsert: false });
   }
 
-  async fetchTssSigSession({ id }: { id: string }) {
-    const doc = await this.db.collection(collections.TSS_SIGN).findOne({ id });
+  async fetchTssSigSession({ walletId, id }: { walletId: string; id: string }) {
+    const doc = await this.db.collection(collections.TSS_SIGN).findOne({ walletId, id });
     if (!doc) {
       return null;
     }
@@ -2091,14 +2100,15 @@ export class Storage {
    * Store a round message, and with `newParticipant` add its sender to the session's participants in the same write.
    * Fails with MONGO_DOC_OUTDATED if the session is no longer at version `__v`.
    */
-  async storeTssSigMessage({ id, message, __v, newParticipant }: {
+  async storeTssSigMessage({ walletId, id, message, __v, newParticipant }: {
+    walletId: string;
     id: string;
     message: ITssSigMessageObject;
     __v: number;
     newParticipant?: { partyId: number; copayerId: string };
   }) {
     const result = await this.db.collection(collections.TSS_SIGN).updateOne(
-      { id, __v },
+      { walletId, id, __v },
       {
         $push: {
           [`rounds.${message.round}`]: {
@@ -2114,7 +2124,7 @@ export class Storage {
       { upsert: false }
     );
     if (!result.matchedCount) {
-      if ((await this.db.collection(collections.TSS_SIGN).countDocuments({ id })) === 0) {
+      if ((await this.db.collection(collections.TSS_SIGN).countDocuments({ walletId, id })) === 0) {
         throw new Error('MONGO_DOC_NOT_FOUND: No document found for id ' + id);
       }
       throw new Error('MONGO_DOC_OUTDATED: No document found for version ' + __v);
@@ -2122,9 +2132,9 @@ export class Storage {
     return result;
   }
 
-  async storeTssSignature({ id, signature }: { id: string; signature: ITssSigMessageObject['signature'] }) {
+  async storeTssSignature({ walletId, id, signature }: { walletId: string; id: string; signature: ITssSigMessageObject['signature'] }) {
     return this.db.collection(collections.TSS_SIGN).updateOne(
-      { id, $or: [{ signature: null }, { signature: { $exists: false } }] },
+      { walletId, id, $or: [{ signature: null }, { signature: { $exists: false } }] },
       {
         $set: {
           signature
@@ -2134,8 +2144,8 @@ export class Storage {
     );
   }
 
-  async removeTssSigSession({ id }: { id: string }) {
-    return this.db.collection(collections.TSS_SIGN).deleteOne({ id }, { w: 1 });
+  async removeTssSigSession({ walletId, id }: { walletId: string; id: string }) {
+    return this.db.collection(collections.TSS_SIGN).deleteOne({ walletId, id }, { w: 1 });
   }
 
   /**

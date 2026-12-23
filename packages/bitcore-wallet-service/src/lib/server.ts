@@ -3557,7 +3557,7 @@ export class WalletService implements IWalletService {
               const items = !txp.chain || ChainService.isUTXOChain(txp.chain) ? txp.inputPaths : txp.outputs;
               const sessionCount = Array.isArray(items) && items.length ? items.length : 1;
               await Promise.all(Array.from({ length: sessionCount }, (_, i) =>
-                this.storage.removeTssSigSession({ id: `${txp.id}:input${i}` })
+                this.storage.removeTssSigSession({ walletId: this.walletId, id: `${txp.id}:input${i}` })
               ));
             } catch (err) {
               logger.warn('Error removing tss sig session for wallet %s txp %s: %o', this.walletId, txp.id, err);
@@ -3710,7 +3710,7 @@ export class WalletService implements IWalletService {
               //  could contain a different set of copayers, depending on the client's implementation
               //  of TSS. While technically possible, it's unlikely and the impact is mostly aesthetic.
               const tssSigSeshId = `${txp.id}:input0`;
-              const tssSigSession = await storage.fetchTssSigSession({ id: tssSigSeshId });
+              const tssSigSession = await storage.fetchTssSigSession({ walletId: this.walletId, id: tssSigSeshId });
               if (!tssSigSession) {
                 throw new Error('TSS signature session not found: ' + tssSigSeshId);
               }
