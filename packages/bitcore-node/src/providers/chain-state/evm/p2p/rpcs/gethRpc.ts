@@ -73,11 +73,8 @@ export class GethRPC implements IRpc {
 
   private transactionFromGethTrace(tx: IGethTxTraceResponse) {
     const convertedTx = tx.result;
+    // The calls are decoded from their own inputs when they are flattened in reconcileTraces
     convertedTx.abiType = EVMTransactionStorage.abiDecode(tx.result.input);
-
-    for (const call of convertedTx.calls || []) {
-      call.abiType = EVMTransactionStorage.abiDecode(tx.result.input);
-    }
     return convertedTx;
   }
 

@@ -431,4 +431,118 @@ describe('Cache Model', function() {
     expect(got).to.eq(null);
     expect(gotOther).to.deep.eq(value);
   });
+
+  describe('expireBalanceCache across a block', function() {
+    const sandbox = sinon.createSandbox();
+    afterEach(() => sandbox.restore());
+    const chain = 'ETH';
+    const network = 'testnet';
+    const addr = (n: number) => '0x' + n.toString(16).padStart(40, '0');
+    const tokenA = '0x' + 'aA'.repeat(20);
+    const nativeKey = (a: string) => `getBalanceForAddress-${chain}-${network}-${a.toLowerCase()}`;
+    const tokenKey = (a: string, t: string) => `${nativeKey(a)}-${t.toLowerCase()}`;
+    const op = (to: string, from: string, effects: Array<any> = []) => ({
+      updateOne: { filter: { txid: to + from, chain, network }, update: { $set: { chain, network, to, from, effects } } }
+    });
+    const ops = [
+      op(addr(1), addr(2)),
+      op(addr(3), addr(2), [
+        { type: 'ERC20:transfer', to: addr(4), from: addr(2), amount: '1', contractAddress: tokenA, callStack: '0' },
+        { to: addr(5), from: addr(3), amount: '1', callStack: '1' }
+      ]),
+      op(addr(1), addr(6), [
+        { type: 'ERC20:transfer', to: addr(4), from: addr(6), amount: '2', contractAddress: tokenA, callStack: '0' }
+      ])
+    ];
+
+    it('should expire every touched native and token balance of every transaction', async () => {
+      const expired = [
+        nativeKey(addr(1)), nativeKey(addr(2)), nativeKey(addr(3)), nativeKey(addr(5)), nativeKey(addr(6)),
+        tokenKey(addr(4), tokenA), tokenKey(addr(2), tokenA), tokenKey(addr(6), tokenA)
+      ];
+      const kept = [nativeKey(addr(4)), tokenKey(addr(1), tokenA), nativeKey(addr(7))];
+      for (const k of [...expired, ...kept]) {
+        await CacheStorage.setGlobal(k, value, CacheStorage.Times.Hour);
+      }
+
+      await EVMTransactionStorage.expireBalanceCache(ops);
+
+      for (const k of expired) {
+        expect(await CacheStorage.getGlobal(k), k).to.eq(null);
+      }
+      for (const k of kept) {
+        expect(await CacheStorage.getGlobal(k), k).to.deep.eq(value);
+      }
+    });
+
+    it('should not expire wallet-scoped entries with the same key', async () => {
+      const k = nativeKey(addr(1));
+      await CacheStorage.setGlobal(k, value, CacheStorage.Times.Hour);
+      await CacheStorage.setForWallet(wallet, k, walletValue, CacheStorage.Times.Hour);
+      // With no global entry under the key, a filter without the wallet would match the wallet-scoped one
+      const walletOnly = nativeKey(addr(3));
+      await CacheStorage.setForWallet(wallet, walletOnly, walletValue, CacheStorage.Times.Hour);
+
+      await EVMTransactionStorage.expireBalanceCache(ops);
+
+      expect(await CacheStorage.getGlobal(k)).to.eq(null);
+      expect(await CacheStorage.getForWallet(wallet, k)).to.deep.eq(walletValue);
+      expect(await CacheStorage.getForWallet(wallet, walletOnly)).to.deep.eq(walletValue);
+    });
+
+    it('should expire every touched balance of the block in one retryable write', async () => {
+      const pinned = CacheStorage.collection;
+      sandbox.stub(CacheStorage, 'collection').get(() => pinned);
+      const updateOne = sandbox.spy(pinned, 'updateOne');
+      const updateMany = sandbox.spy(pinned, 'updateMany');
+      const bulkWrite = sandbox.spy(pinned, 'bulkWrite');
+      const many = Array.from({ length: 500 }, (_, i) => op(addr(1000 + i), addr(2000 + i)));
+
+      await EVMTransactionStorage.expireBalanceCache([...ops, ...many]);
+
+      expect(updateOne.callCount).to.eq(0);
+      // A multi-document update is never retried by the driver
+      expect(updateMany.callCount).to.eq(0);
+      expect(bulkWrite.callCount).to.eq(1);
+      const writes = bulkWrite.firstCall.args[0] as Array<any>;
+      expect(writes.every(w => Object.keys(w).join() === 'updateOne')).to.eq(true);
+      const keys = writes.map(w => w.updateOne.filter.key);
+      expect(keys.length).to.eq(new Set(keys).size);
+      expect(keys).to.include(nativeKey(addr(1))).and.include(tokenKey(addr(4), tokenA)).and.include(nativeKey(addr(1499)));
+    });
+
+    it('should not write when no balance was touched', async () => {
+      const pinned = CacheStorage.collection;
+      sandbox.stub(CacheStorage, 'collection').get(() => pinned);
+      const writes = ['updateOne', 'updateMany', 'bulkWrite'].map(m => sandbox.spy(pinned, m as any));
+
+      await EVMTransactionStorage.expireBalanceCache([]);
+
+      expect(writes.map(w => w.callCount)).to.deep.equal([0, 0, 0]);
+    });
+
+    it('should expire more balances than fit in one command', async function() {
+      // Expiring this many keys one update at a time takes tens of seconds
+      this.timeout(300000);
+      // 150,000 token balance keys, about 18 MB: one update with all of them is over MongoDB's 16 MB limit
+      const transfers = Array.from({ length: 75000 }, (_, i) => (
+        { type: 'ERC20:transfer', to: addr(10000 + i), from: addr(100000 + i), amount: '1', contractAddress: tokenA, callStack: String(i) }
+      ));
+      const first = tokenKey(addr(10000), tokenA);
+      const last = tokenKey(addr(100000 + 74999), tokenA);
+      for (const k of [first, last]) {
+        await CacheStorage.setGlobal(k, value, CacheStorage.Times.Hour);
+      }
+
+      await EVMTransactionStorage.expireBalanceCache([op(addr(1), addr(2), transfers)]);
+
+      expect(await CacheStorage.getGlobal(first)).to.eq(null);
+      expect(await CacheStorage.getGlobal(last)).to.eq(null);
+    });
+
+    it('should not create entries for balances that were not cached', async () => {
+      await EVMTransactionStorage.expireBalanceCache(ops);
+      expect(await CacheStorage.collection.countDocuments({})).to.eq(0);
+    });
+  });
 });

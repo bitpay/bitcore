@@ -364,6 +364,19 @@ describe('Transak integration', () => {
       should.exist(data);
     });
 
+    it('should URI-encode the query values', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      await server.externalServices.transak.transakGetQuote(req);
+      spy.args[0][0].should.equal('api1/api/v2/currencies/price?partnerApiKey=apiKey1&fiatCurrency=USD&cryptoCurrency=BTC' +
+        '&isBuyOrSell=BUY&network=mainnet&paymentMethod=credit_debit_card');
+
+      req.body.network = 'mainnet&a=1';
+      req.body.fiatAmount = '100#x';
+      await server.externalServices.transak.transakGetQuote(req);
+      spy.args[1][0].should.equal('api1/api/v2/currencies/price?partnerApiKey=apiKey1&fiatCurrency=USD&cryptoCurrency=BTC' +
+        '&isBuyOrSell=BUY&network=mainnet%26a%3D1&paymentMethod=credit_debit_card&fiatAmount=100%23x');
+    });
+
     it('should work properly if req is OK for web', async () => {
       req.body.context = 'web';
       const data = await server.externalServices.transak.transakGetQuote(req);
@@ -1105,6 +1118,27 @@ describe('Transak integration', () => {
         } catch (err) {
           err.message.should.equal('Failed to send the Transak verification code');
         }
+      });
+
+      it('should log the status, content-type and server of a non-JSON answer but not its body', async () => {
+        const loggerWarn = logger.warn as sinon.SinonStub;
+        response = {
+          statusCode: 403,
+          headers: { 'content-type': 'text/html; charset=UTF-8', server: 'cloudflare' },
+          body: '<!DOCTYPE html><title>Attention Required! | Cloudflare</title>'
+        };
+        await server.externalServices.transak.transakHeadlessSendOtp(req).catch(() => null);
+        const logged = loggerWarn.args.map(a => String(a[0])).join('\n');
+        logged.should.contain('status code 403: widgetApi1/api/v2/auth/login (non-JSON response, content-type: text/html; charset=UTF-8, server: cloudflare)');
+        logged.should.not.contain('Attention Required');
+      });
+
+      it('should log a successful status that does not answer with JSON', async () => {
+        const loggerWarn = logger.warn as sinon.SinonStub;
+        response = { statusCode: 200, headers: { 'content-type': 'text/plain' }, body: 'OK' };
+        const err = await server.externalServices.transak.transakHeadlessSendOtp(req).catch(e => e);
+        err.message.should.equal('Failed to send the Transak verification code');
+        loggerWarn.args.map(a => String(a[0])).join('\n').should.contain('status code 200: widgetApi1/api/v2/auth/login (non-JSON response, content-type: text/plain)');
       });
 
       it('should return error if transak is commented in config', async () => {

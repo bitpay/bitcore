@@ -450,6 +450,43 @@ describe('Banxa integration', () => {
       }
     });
 
+    it('should build the order path and query from valid inputs', async () => {
+      const get = sandbox.spy(fakeRequest, 'get');
+      req.body.order_id = '01a2354e90687528aef1f862e65b0a4c';
+      req.body.fx_currency = 'USD';
+      await server.externalServices.banxa.banxaGetOrder(req);
+      get.calledOnce.should.equal(true);
+      get.args[0][0].should.equal('api1/orders/01a2354e90687528aef1f862e65b0a4c?fx_currency=USD');
+    });
+
+    for (const orderId of ['', '?a=1&b=2', '?a=1', '.', '..', '../x', 'abc/def', 'abc%3Fa=1', 'abc#x', 'a'.repeat(65), 123, ['abc'], { a: 1 }, null]) {
+      it(`should reject invalid order_id ${JSON.stringify(orderId)} without calling Banxa`, async () => {
+        const get = sandbox.spy(fakeRequest, 'get');
+        req.body.order_id = orderId;
+        try {
+          await server.externalServices.banxa.banxaGetOrder(req);
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal('Banxa\'s \'order_id\' property is invalid');
+        }
+        get.called.should.equal(false);
+      });
+    }
+
+    for (const fxCurrency of ['USD&a=1', 'US', 'usd/', ['USD'], 840]) {
+      it(`should reject invalid fx_currency ${JSON.stringify(fxCurrency)} without calling Banxa`, async () => {
+        const get = sandbox.spy(fakeRequest, 'get');
+        req.body.fx_currency = fxCurrency;
+        try {
+          await server.externalServices.banxa.banxaGetOrder(req);
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal('Banxa\'s \'fx_currency\' property is invalid');
+        }
+        get.called.should.equal(false);
+      });
+    }
+
     it('should return error if banxa is commented in config', async () => {
       config.banxa = undefined;
 
@@ -581,6 +618,33 @@ describe('Banxa integration', () => {
       } catch (err) {
         err.message.should.equal('Banxa missing credentials');
       }
+    });
+  });
+
+  describe('URL injection (signed query values)', () => {
+    for (const [method, field] of [['banxaGetPaymentMethods', 'source'], ['banxaGetPaymentMethods', 'target'], ['banxaGetQuote', 'source'], ['banxaGetQuote', 'target'], ['banxaGetQuote', 'account_reference'], ['banxaGetQuote', 'blockchain'], ['banxaGetQuote', 'payment_method_id']]) {
+      for (const bad of ['usd&a=1', 'usd#x', 'usd?x', 'usd=x', 'usd%26x', 'u sd', ['usd'], { a: 1 }]) {
+        it(`${method} should reject ${field} ${JSON.stringify(bad)} without calling Banxa`, async () => {
+          const get = sandbox.spy(fakeRequest, 'get');
+          server.externalServices.banxa.request = fakeRequest;
+          req = { headers: {}, body: { env: 'sandbox', source: 'USD', target: 'BTC', [field]: bad } };
+          try {
+            await server.externalServices.banxa[method](req);
+            should.fail('should have thrown');
+          } catch (err) {
+            err.message.should.equal(`Banxa's '${field}' property is invalid`);
+          }
+          get.called.should.equal(false);
+        });
+      }
+    }
+
+    it('banxaGetQuote should send valid values unencoded, as signed', async () => {
+      const get = sandbox.spy(fakeRequest, 'get');
+      server.externalServices.banxa.request = fakeRequest;
+      req = { headers: {}, body: { env: 'sandbox', source: 'USD', target: 'BTC', source_amount: 100.5, account_reference: 'a+b@example.com' } };
+      await server.externalServices.banxa.banxaGetQuote(req);
+      get.args[0][0].should.equal('api1/prices?source=USD&target=BTC&source_amount=100.5&account_reference=a+b@example.com');
     });
   });
 });

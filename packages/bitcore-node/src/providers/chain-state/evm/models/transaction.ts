@@ -191,6 +191,7 @@ export class EVMTransactionModel extends BaseTransaction<IEVMTransaction> {
   }
 
   async expireBalanceCache(txOps: Array<any>) {
+    const cacheKeys = new Set<string>();
     for (const op of txOps) {
       const { chain, network } = op.updateOne.filter;
 
@@ -201,9 +202,11 @@ export class EVMTransactionModel extends BaseTransaction<IEVMTransaction> {
         const cacheKey = payload.tokenAddress
           ? `getBalanceForAddress-${chain}-${network}-${lowerAddress}-${payload.tokenAddress.toLowerCase()}`
           : `getBalanceForAddress-${chain}-${network}-${lowerAddress}`;
-        await CacheStorage.expire(cacheKey);
+        cacheKeys.add(cacheKey);
       }
     }
+    // One write for the whole batch: a block can touch thousands of balances
+    await CacheStorage.expireMany(Array.from(cacheKeys));
   }
 
   async addTransactions(params: {
@@ -398,6 +401,7 @@ export class EVMTransactionModel extends BaseTransaction<IEVMTransaction> {
     const effects = [] as Effect[];
     try {
       if (tx.calls?.length) { // Geth trace calls[]
+        let callsByDepth: Map<string, typeof tx.calls[number]> | undefined;
         for (const call of tx.calls) {
           if (call.value && BigInt(call.value) > 0) {
             // Handle native asset transfer
@@ -409,7 +413,16 @@ export class EVMTransactionModel extends BaseTransaction<IEVMTransaction> {
             let effect: Effect | undefined;
             if (call.type === 'DELEGATECALL') { // Delegate calls are proxy calls within a smart contract
               // find parent call that's one level up. E.g. if depth = '0_1_2', then find '0_1'
-              const parent = tx.calls.find(c => c.depth === call.depth.split('_').slice(0, -1).join('_')) || { to: tx.to, from: tx.from, input: null }; // Fallback to tx.to and tx.from if no parent found
+              if (!callsByDepth) {
+                // Index the calls once, keeping the first call at each depth, instead of scanning them for every DELEGATECALL
+                callsByDepth = new Map();
+                for (const c of tx.calls) {
+                  if (!callsByDepth.has(c.depth)) {
+                    callsByDepth.set(c.depth, c);
+                  }
+                }
+              }
+              const parent = callsByDepth.get(call.depth.split('_').slice(0, -1).join('_')) || { to: tx.to, from: tx.from, input: null }; // Fallback to tx.to and tx.from if no parent found
               if (parent?.to === call.from && parent?.input === call.input) {
                 // If parent is the same as the current call, then it's just a proxy call
                 continue;

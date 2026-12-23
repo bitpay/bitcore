@@ -332,6 +332,17 @@ describe('Simplex integration', () => {
       should.exist(data);
     });
 
+    it('should URI-encode the query values', async () => {
+      const spy = sandbox.spy(fakeRequest, 'get');
+      await server.externalServices.simplex.simplexGetSellQuote(req);
+      spy.args[0][0].should.equal('apiSell1/v3/quote?base_currency=BTC&base_amount=1000000&quote_currency=EUR&pp_payment_method=sepa');
+
+      req.body.quote_currency = 'EUR&a=1';
+      req.body.pp_payment_method = 'sepa#x';
+      await server.externalServices.simplex.simplexGetSellQuote(req);
+      spy.args[1][0].should.equal('apiSell1/v3/quote?base_currency=BTC&base_amount=1000000&quote_currency=EUR%26a%3D1&pp_payment_method=sepa%23x');
+    });
+
     it('should return error if get returns error', async () => {
       const fakeRequest2 = {
         get: (_url, _opts, _cb) => { return _cb(new Error('Error'), null); },
@@ -478,6 +489,64 @@ describe('Simplex integration', () => {
       req.headers['x-forwarded-for'] = '198.51.100.7';
       await server.externalServices.simplex.simplexPaymentRequest(req);
       capturedBody.account_details.signup_login.ip.should.equal('198.51.100.7');
+    });
+
+    it('should forward the client account_details fields Simplex needs', async () => {
+      let capturedBody;
+      server.externalServices.simplex.request = {
+        post: (_url, opts, cb) => {
+          capturedBody = opts.body;
+          return cb(null, { body: {} });
+        },
+      };
+      req.body.account_details = {
+        app_version_id: '14.50.0',
+        app_end_user_id: 'aBcD1234eFgH5678iJkL90',
+        app_install_date: '2025-01-02T03:04:05.000Z',
+        email: 'user@example.com',
+        phone: '+15555550100',
+        signup_login: { user_agent: 'UA', timestamp: '2026-12-18T00:00:00.000Z' }
+      };
+      await server.externalServices.simplex.simplexPaymentRequest(req);
+      const accountDetails = capturedBody.account_details;
+      accountDetails.app_provider_id.should.equal('appProviderId2');
+      accountDetails.app_version_id.should.equal('14.50.0');
+      accountDetails.app_end_user_id.should.equal('aBcD1234eFgH5678iJkL90');
+      accountDetails.app_install_date.should.equal('2025-01-02T03:04:05.000Z');
+      accountDetails.email.should.equal('user@example.com');
+      accountDetails.phone.should.equal('+15555550100');
+      accountDetails.signup_login.user_agent.should.equal('UA');
+      accountDetails.signup_login.timestamp.should.equal('2026-12-18T00:00:00.000Z');
+    });
+
+    it('should accept a walletId as app_end_user_id', async () => {
+      let capturedBody;
+      server.externalServices.simplex.request = {
+        post: (_url, opts, cb) => {
+          capturedBody = opts.body;
+          return cb(null, { body: {} });
+        },
+      };
+      req.body.account_details = { app_version_id: '14.0.0', app_end_user_id: '5c1d7b9e-2f3a-4b6c-8d0e-1f2a3b4c5d6e' };
+      await server.externalServices.simplex.simplexPaymentRequest(req);
+      capturedBody.account_details.app_end_user_id.should.equal('5c1d7b9e-2f3a-4b6c-8d0e-1f2a3b4c5d6e');
+    });
+
+    it('should not forward unexpected account_details or top-level fields', async () => {
+      let capturedBody;
+      server.externalServices.simplex.request = {
+        post: (_url, opts, cb) => {
+          capturedBody = opts.body;
+          return cb(null, { body: {} });
+        },
+      };
+      req.body.account_details = { app_version_id: '14.50.0', app_end_user_id: 'eid1', app_provider_id: 'other', extra: 'x' };
+      req.body.extra = 'x';
+      await server.externalServices.simplex.simplexPaymentRequest(req);
+      capturedBody.account_details.app_provider_id.should.equal('appProviderId2');
+      should.not.exist(capturedBody.account_details.extra);
+      should.not.exist(capturedBody.extra);
+      should.not.exist(capturedBody.env);
     });
 
     it('should remove a duplicated protocol from original_http_ref_url', async () => {

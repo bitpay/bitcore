@@ -7,6 +7,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { isSafeId, isSafePathSegment, queryParam } from './utils/urlsafety';
 
 export class MoonpayService {
   request: any = request;
@@ -88,18 +89,22 @@ export class MoonpayService {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
 
+      if (!isSafeId(req.body.currencyAbbreviation, 64)) {
+        return reject(new ClientError("Moonpay's 'currencyAbbreviation' property is invalid"));
+      }
+
       const headers = {
         'Content-Type': 'application/json'
       };
 
       const qs: string[] = [];
       qs.push('apiKey=' + API_KEY);
-      qs.push('baseCurrencyAmount=' + req.body.baseCurrencyAmount);
-      qs.push('baseCurrencyCode=' + req.body.baseCurrencyCode);
+      qs.push(queryParam('baseCurrencyAmount', req.body.baseCurrencyAmount));
+      qs.push(queryParam('baseCurrencyCode', req.body.baseCurrencyCode));
 
-      if (req.body.extraFeePercentage) qs.push('extraFeePercentage=' + req.body.extraFeePercentage);
-      if (req.body.paymentMethod) qs.push('paymentMethod=' + req.body.paymentMethod);
-      if (req.body.areFeesIncluded) qs.push('areFeesIncluded=' + req.body.areFeesIncluded);
+      if (req.body.extraFeePercentage) qs.push(queryParam('extraFeePercentage', req.body.extraFeePercentage));
+      if (req.body.paymentMethod) qs.push(queryParam('paymentMethod', req.body.paymentMethod));
+      if (req.body.areFeesIncluded) qs.push(queryParam('areFeesIncluded', req.body.areFeesIncluded));
 
       const URL: string = API + `/v3/currencies/${req.body.currencyAbbreviation}/buy_quote/?${qs.join('&')}`;
 
@@ -138,17 +143,21 @@ export class MoonpayService {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
 
+      if (!isSafeId(req.body.currencyAbbreviation, 64)) {
+        return reject(new ClientError("Moonpay's 'currencyAbbreviation' property is invalid"));
+      }
+
       const headers = {
         'Content-Type': 'application/json'
       };
 
       const qs: string[] = [];
       qs.push('apiKey=' + API_KEY);
-      qs.push('quoteCurrencyCode=' + req.body.quoteCurrencyCode);
-      qs.push('baseCurrencyAmount=' + req.body.baseCurrencyAmount);
+      qs.push(queryParam('quoteCurrencyCode', req.body.quoteCurrencyCode));
+      qs.push(queryParam('baseCurrencyAmount', req.body.baseCurrencyAmount));
 
-      if (req.body.extraFeePercentage) qs.push('extraFeePercentage=' + req.body.extraFeePercentage);
-      if (req.body.payoutMethod) qs.push('payoutMethod=' + req.body.payoutMethod);
+      if (req.body.extraFeePercentage) qs.push(queryParam('extraFeePercentage', req.body.extraFeePercentage));
+      if (req.body.payoutMethod) qs.push(queryParam('payoutMethod', req.body.payoutMethod));
 
       const URL: string = API + `/v3/currencies/${req.body.currencyAbbreviation}/sell_quote?${qs.join('&')}`;
 
@@ -187,15 +196,19 @@ export class MoonpayService {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
 
+      if (!isSafeId(req.body.currencyAbbreviation, 64)) {
+        return reject(new ClientError("Moonpay's 'currencyAbbreviation' property is invalid"));
+      }
+
       const headers = {
         'Content-Type': 'application/json'
       };
 
       const qs: string[] = [];
       qs.push('apiKey=' + API_KEY);
-      qs.push('baseCurrencyCode=' + encodeURIComponent(req.body.baseCurrencyCode));
-      if (req.body.areFeesIncluded) qs.push('areFeesIncluded=' + encodeURIComponent(req.body.areFeesIncluded));
-      if (req.body.paymentMethod) qs.push('paymentMethod=' + encodeURIComponent(req.body.paymentMethod));
+      qs.push(queryParam('baseCurrencyCode', req.body.baseCurrencyCode));
+      if (req.body.areFeesIncluded) qs.push(queryParam('areFeesIncluded', req.body.areFeesIncluded));
+      if (req.body.paymentMethod) qs.push(queryParam('paymentMethod', req.body.paymentMethod));
 
       const URL = API + `/v3/currencies/${req.body.currencyAbbreviation}/limits/?${qs.join('&')}`;
 
@@ -247,38 +260,38 @@ export class MoonpayService {
 
     const qs: string[] = [];
     qs.push('apiKey=' + API_KEY);
-    qs.push('currencyCode=' + encodeURIComponent(req.body.currencyCode));
-    qs.push('walletAddress=' + encodeURIComponent(req.body.walletAddress));
-    qs.push('baseCurrencyCode=' + encodeURIComponent(req.body.baseCurrencyCode));
-    qs.push('baseCurrencyAmount=' + encodeURIComponent(req.body.baseCurrencyAmount));
-    qs.push('externalTransactionId=' + encodeURIComponent(req.body.externalTransactionId));
-    qs.push('redirectURL=' + encodeURIComponent(req.body.redirectURL));
-    if (req.body.defaultCurrencyCode) qs.push('defaultCurrencyCode=' + encodeURIComponent(req.body.defaultCurrencyCode));
-    if (req.body.walletAddressTag) qs.push('walletAddressTag=' + encodeURIComponent(req.body.walletAddressTag));
-    if (req.body.walletAddresses) qs.push('walletAddresses=' + encodeURIComponent(req.body.walletAddresses));
-    if (req.body.walletAddressTags) qs.push('walletAddressTags=' + encodeURIComponent(req.body.walletAddressTags));
-    if (req.body.lockAmount) qs.push('lockAmount=' + encodeURIComponent(req.body.lockAmount));
-    if (req.body.colorCode) qs.push('colorCode=' + encodeURIComponent(req.body.colorCode));
-    if (req.body.theme) qs.push('theme=' + encodeURIComponent(req.body.theme));
-    if (req.body.themeId) qs.push('themeId=' + encodeURIComponent(req.body.themeId));
-    if (req.body.language) qs.push('language=' + encodeURIComponent(req.body.language));
-    if (req.body.quoteCurrencyAmount) qs.push('quoteCurrencyAmount=' + encodeURIComponent(req.body.quoteCurrencyAmount));
-    if (req.body.email) qs.push('email=' + encodeURIComponent(req.body.email));
-    if (req.body.externalCustomerId) qs.push('externalCustomerId=' + encodeURIComponent(req.body.externalCustomerId));
+    qs.push(queryParam('currencyCode', req.body.currencyCode));
+    qs.push(queryParam('walletAddress', req.body.walletAddress));
+    qs.push(queryParam('baseCurrencyCode', req.body.baseCurrencyCode));
+    qs.push(queryParam('baseCurrencyAmount', req.body.baseCurrencyAmount));
+    qs.push(queryParam('externalTransactionId', req.body.externalTransactionId));
+    qs.push(queryParam('redirectURL', req.body.redirectURL));
+    if (req.body.defaultCurrencyCode) qs.push(queryParam('defaultCurrencyCode', req.body.defaultCurrencyCode));
+    if (req.body.walletAddressTag) qs.push(queryParam('walletAddressTag', req.body.walletAddressTag));
+    if (req.body.walletAddresses) qs.push(queryParam('walletAddresses', req.body.walletAddresses));
+    if (req.body.walletAddressTags) qs.push(queryParam('walletAddressTags', req.body.walletAddressTags));
+    if (req.body.lockAmount) qs.push(queryParam('lockAmount', req.body.lockAmount));
+    if (req.body.colorCode) qs.push(queryParam('colorCode', req.body.colorCode));
+    if (req.body.theme) qs.push(queryParam('theme', req.body.theme));
+    if (req.body.themeId) qs.push(queryParam('themeId', req.body.themeId));
+    if (req.body.language) qs.push(queryParam('language', req.body.language));
+    if (req.body.quoteCurrencyAmount) qs.push(queryParam('quoteCurrencyAmount', req.body.quoteCurrencyAmount));
+    if (req.body.email) qs.push(queryParam('email', req.body.email));
+    if (req.body.externalCustomerId) qs.push(queryParam('externalCustomerId', req.body.externalCustomerId));
     if (req.body.showWalletAddressForm)
-      qs.push('showWalletAddressForm=' + encodeURIComponent(req.body.showWalletAddressForm));
-    if (req.body.paymentMethod) qs.push('paymentMethod=' + encodeURIComponent(req.body.paymentMethod));
-    if (req.body.areFeesIncluded) qs.push('areFeesIncluded=' + encodeURIComponent(req.body.areFeesIncluded));
-    if (req.body.showAllCurrencies) qs.push('showAllCurrencies=' + encodeURIComponent(req.body.showAllCurrencies));
-    if (req.body.showOnlyCurrencies) qs.push('showOnlyCurrencies=' + encodeURIComponent(req.body.showOnlyCurrencies));
+      qs.push(queryParam('showWalletAddressForm', req.body.showWalletAddressForm));
+    if (req.body.paymentMethod) qs.push(queryParam('paymentMethod', req.body.paymentMethod));
+    if (req.body.areFeesIncluded) qs.push(queryParam('areFeesIncluded', req.body.areFeesIncluded));
+    if (req.body.showAllCurrencies) qs.push(queryParam('showAllCurrencies', req.body.showAllCurrencies));
+    if (req.body.showOnlyCurrencies) qs.push(queryParam('showOnlyCurrencies', req.body.showOnlyCurrencies));
     if (req.body.unsupportedRegionRedirectUrl)
-      qs.push('unsupportedRegionRedirectUrl=' + encodeURIComponent(req.body.unsupportedRegionRedirectUrl));
+      qs.push(queryParam('unsupportedRegionRedirectUrl', req.body.unsupportedRegionRedirectUrl));
     if (req.body.skipUnsupportedRegionScreen)
-      qs.push('skipUnsupportedRegionScreen=' + encodeURIComponent(req.body.skipUnsupportedRegionScreen));
+      qs.push(queryParam('skipUnsupportedRegionScreen', req.body.skipUnsupportedRegionScreen));
 
     // Only supported for DeFi Buy integrations
-    if (req.body.contractAddress) qs.push('contractAddress=' + encodeURIComponent(req.body.contractAddress));
-    if (req.body.networkCode) qs.push('networkCode=' + encodeURIComponent(req.body.networkCode));
+    if (req.body.contractAddress) qs.push(queryParam('contractAddress', req.body.contractAddress));
+    if (req.body.networkCode) qs.push(queryParam('networkCode', req.body.networkCode));
 
     // Web requests are proxied through the bitpay backend, so the IP on this
     // request belongs to that server, not the customer. The proxy captures the
@@ -300,7 +313,7 @@ export class MoonpayService {
         Buffer.from(deviceIp),
         Buffer.from(SECRET_KEY)
       ).toString('base64');
-      qs.push('allowedIpAddress=' + encodeURIComponent(allowedIpAddress));
+      qs.push(queryParam('allowedIpAddress', allowedIpAddress));
     }
 
     const URL_SEARCH: string = `?${qs.join('&')}`;
@@ -310,7 +323,7 @@ export class MoonpayService {
       Buffer.from(SECRET_KEY)
     ).toString('base64');
 
-    const urlWithSignature = `${WIDGET_API}${URL_SEARCH}&signature=${encodeURIComponent(URLSignatureHash)}`;
+    const urlWithSignature = `${WIDGET_API}${URL_SEARCH}&${queryParam('signature', URLSignatureHash)}`;
 
     return { urlWithSignature };
   }
@@ -334,29 +347,29 @@ export class MoonpayService {
 
     const qs: string[] = [];
     qs.push('apiKey=' + API_KEY);
-    qs.push('baseCurrencyCode=' + encodeURIComponent(req.body.baseCurrencyCode));
-    qs.push('baseCurrencyAmount=' + encodeURIComponent(req.body.baseCurrencyAmount));
-    qs.push('externalTransactionId=' + encodeURIComponent(req.body.externalTransactionId));
-    qs.push('redirectURL=' + encodeURIComponent(req.body.redirectURL));
+    qs.push(queryParam('baseCurrencyCode', req.body.baseCurrencyCode));
+    qs.push(queryParam('baseCurrencyAmount', req.body.baseCurrencyAmount));
+    qs.push(queryParam('externalTransactionId', req.body.externalTransactionId));
+    qs.push(queryParam('redirectURL', req.body.redirectURL));
 
-    if (req.body.defaultBaseCurrencyCode) qs.push('defaultBaseCurrencyCode=' + encodeURIComponent(req.body.defaultBaseCurrencyCode));
-    if (req.body.quoteCurrencyCode) qs.push('quoteCurrencyCode=' + encodeURIComponent(req.body.quoteCurrencyCode));
-    if (req.body.quoteCurrencyAmount) qs.push('quoteCurrencyAmount=' + encodeURIComponent(req.body.quoteCurrencyAmount));
-    if (req.body.paymentMethod) qs.push('paymentMethod=' + encodeURIComponent(req.body.paymentMethod));
-    if (req.body.externalCustomerId) qs.push('externalCustomerId=' + encodeURIComponent(req.body.externalCustomerId));
-    if (req.body.refundWalletAddress) qs.push('refundWalletAddress=' + encodeURIComponent(req.body.refundWalletAddress));
-    if (req.body.refundWalletAddresses) qs.push('refundWalletAddresses=' + encodeURIComponent(req.body.refundWalletAddresses));
-    if (req.body.lockAmount) qs.push('lockAmount=' + encodeURIComponent(req.body.lockAmount));
-    if (req.body.colorCode) qs.push('colorCode=' + encodeURIComponent(req.body.colorCode));
-    if (req.body.theme) qs.push('theme=' + encodeURIComponent(req.body.theme));
-    if (req.body.themeId) qs.push('themeId=' + encodeURIComponent(req.body.themeId));
-    if (req.body.language) qs.push('language=' + encodeURIComponent(req.body.language));
-    if (req.body.email) qs.push('email=' + encodeURIComponent(req.body.email));
-    if (req.body.showAllCurrencies) qs.push('showAllCurrencies=' + encodeURIComponent(req.body.showAllCurrencies));
+    if (req.body.defaultBaseCurrencyCode) qs.push(queryParam('defaultBaseCurrencyCode', req.body.defaultBaseCurrencyCode));
+    if (req.body.quoteCurrencyCode) qs.push(queryParam('quoteCurrencyCode', req.body.quoteCurrencyCode));
+    if (req.body.quoteCurrencyAmount) qs.push(queryParam('quoteCurrencyAmount', req.body.quoteCurrencyAmount));
+    if (req.body.paymentMethod) qs.push(queryParam('paymentMethod', req.body.paymentMethod));
+    if (req.body.externalCustomerId) qs.push(queryParam('externalCustomerId', req.body.externalCustomerId));
+    if (req.body.refundWalletAddress) qs.push(queryParam('refundWalletAddress', req.body.refundWalletAddress));
+    if (req.body.refundWalletAddresses) qs.push(queryParam('refundWalletAddresses', req.body.refundWalletAddresses));
+    if (req.body.lockAmount) qs.push(queryParam('lockAmount', req.body.lockAmount));
+    if (req.body.colorCode) qs.push(queryParam('colorCode', req.body.colorCode));
+    if (req.body.theme) qs.push(queryParam('theme', req.body.theme));
+    if (req.body.themeId) qs.push(queryParam('themeId', req.body.themeId));
+    if (req.body.language) qs.push(queryParam('language', req.body.language));
+    if (req.body.email) qs.push(queryParam('email', req.body.email));
+    if (req.body.showAllCurrencies) qs.push(queryParam('showAllCurrencies', req.body.showAllCurrencies));
     if (req.body.showWalletAddressForm)
-      qs.push('showWalletAddressForm=' + encodeURIComponent(req.body.showWalletAddressForm));
-    if (req.body.unsupportedRegionRedirectUrl) qs.push('unsupportedRegionRedirectUrl=' + encodeURIComponent(req.body.unsupportedRegionRedirectUrl));
-    if (req.body.skipUnsupportedRegionScreen) qs.push('skipUnsupportedRegionScreen=' + encodeURIComponent(req.body.skipUnsupportedRegionScreen));
+      qs.push(queryParam('showWalletAddressForm', req.body.showWalletAddressForm));
+    if (req.body.unsupportedRegionRedirectUrl) qs.push(queryParam('unsupportedRegionRedirectUrl', req.body.unsupportedRegionRedirectUrl));
+    if (req.body.skipUnsupportedRegionScreen) qs.push(queryParam('skipUnsupportedRegionScreen', req.body.skipUnsupportedRegionScreen));
 
     const URL_SEARCH: string = `?${qs.join('&')}`;
 
@@ -365,7 +378,7 @@ export class MoonpayService {
       Buffer.from(SECRET_KEY)
     ).toString('base64');
 
-    const urlWithSignature = `${SELL_WIDGET_API}${URL_SEARCH}&signature=${encodeURIComponent(URLSignatureHash)}`;
+    const urlWithSignature = `${SELL_WIDGET_API}${URL_SEARCH}&${queryParam('signature', URLSignatureHash)}`;
 
     return { urlWithSignature };
   }
@@ -379,6 +392,11 @@ export class MoonpayService {
       if (!checkRequired(req.body, ['transactionId']) && !checkRequired(req.body, ['externalId'])) {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
+      // transactionId is a Moonpay UUID; externalId is free-form (chosen by the client), so it is
+      // only checked for values that could reroute the path, and encoded below
+      if (req.body.transactionId ? !isSafeId(req.body.transactionId) : !isSafePathSegment(req.body.externalId)) {
+        return reject(new ClientError(`Moonpay's '${req.body.transactionId ? 'transactionId' : 'externalId'}' property is invalid`));
+      }
 
       const headers = {
         'Content-Type': 'application/json'
@@ -390,7 +408,7 @@ export class MoonpayService {
       if (req.body.transactionId) {
         URL = API + `/v1/transactions/${req.body.transactionId}?${qs.join('&')}`;
       } else if (req.body.externalId) {
-        URL = API + `/v1/transactions/ext/${req.body.externalId}?${qs.join('&')}`;
+        URL = API + `/v1/transactions/ext/${encodeURIComponent(req.body.externalId)}?${qs.join('&')}`;
       }
 
       this.request.get(
@@ -427,6 +445,11 @@ export class MoonpayService {
       if (!checkRequired(req.body, ['transactionId']) && !checkRequired(req.body, ['externalId'])) {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
+      // transactionId is a Moonpay UUID; externalId is free-form (chosen by the client), so it is
+      // only checked for values that could reroute the path, and encoded below
+      if (req.body.transactionId ? !isSafeId(req.body.transactionId) : !isSafePathSegment(req.body.externalId)) {
+        return reject(new ClientError(`Moonpay's '${req.body.transactionId ? 'transactionId' : 'externalId'}' property is invalid`));
+      }
 
       const headers = {
         'Content-Type': 'application/json'
@@ -438,7 +461,7 @@ export class MoonpayService {
       if (req.body.transactionId) {
         URL = API + `/v3/sell_transactions/${req.body.transactionId}?${qs.join('&')}`;
       } else if (req.body.externalId) {
-        URL = API + `/v3/sell_transactions/ext/${req.body.externalId}?${qs.join('&')}`;
+        URL = API + `/v3/sell_transactions/ext/${encodeURIComponent(req.body.externalId)}?${qs.join('&')}`;
       }
 
       this.request.get(
@@ -475,6 +498,11 @@ export class MoonpayService {
       if (!checkRequired(req.body, ['transactionId']) && !checkRequired(req.body, ['externalId'])) {
         return reject(new ClientError("Moonpay's request missing arguments"));
       }
+      // transactionId is a Moonpay UUID; externalId is free-form (chosen by the client), so it is
+      // only checked for values that could reroute the path, and encoded below
+      if (req.body.transactionId ? !isSafeId(req.body.transactionId) : !isSafePathSegment(req.body.externalId)) {
+        return reject(new ClientError(`Moonpay's '${req.body.transactionId ? 'transactionId' : 'externalId'}' property is invalid`));
+      }
 
       const headers = {
         Authorization: 'Api-Key ' + SECRET_KEY,
@@ -485,7 +513,7 @@ export class MoonpayService {
       if (req.body.transactionId) {
         URL = API + `/v3/sell_transactions/${req.body.transactionId}`;
       } else if (req.body.externalId) {
-        URL = API + `/v3/sell_transactions/ext/${req.body.externalId}`;
+        URL = API + `/v3/sell_transactions/ext/${encodeURIComponent(req.body.externalId)}`;
       }
 
       this.request.delete(
@@ -616,7 +644,7 @@ export class MoonpayService {
         'X-Api-Key': SECRET_KEY
       };
 
-      const URL = API + '/platform/v1/sessions?externalCustomerId=' + encodeURIComponent(req.body.externalCustomerId);
+      const URL = API + '/platform/v1/sessions?' + queryParam('externalCustomerId', req.body.externalCustomerId);
 
       this.request.delete(
         URL,

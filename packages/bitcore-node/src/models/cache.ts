@@ -37,6 +37,17 @@ export class CacheModel extends BaseModel<ICache<any>> {
     await this.collection.updateOne({ key, wallet }, { $set: { expireTime: 0 } });
   }
 
+  async expireMany(keys: Array<string>, wallet?: ObjectId) {
+    if (!keys.length) {
+      return;
+    }
+    // updateOne operations keep the write retryable, unlike updateMany. The driver splits the batch to fit MongoDB's limits
+    await this.collection.bulkWrite(
+      keys.map(key => ({ updateOne: { filter: { key, wallet }, update: { $set: { expireTime: 0 } } } })),
+      { ordered: false }
+    );
+  }
+
   async setGlobal<T = any>(key: string, value: T, cacheTime: number, created = Date.now()) {
     await this.collection.updateOne(
       { key },

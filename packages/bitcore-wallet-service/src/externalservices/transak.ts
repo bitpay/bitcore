@@ -9,6 +9,7 @@ import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
 import { Storage } from '../lib/storage';
+import { isSafeId, queryParam } from './utils/urlsafety';
 import type { ExternalServicesConfig } from '../types/externalservices';
 
 interface TransakKeys {
@@ -86,13 +87,18 @@ const WIDGET_PARAMS = [
   'defaultPaymentMethod',
 ];
 
-const ORDER_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
-
 const HEADLESS_PAYMENT_CATEGORIES = ['credit_debit_card', 'apple_pay', 'google_pay'];
 
-// Transak's error message, if any, for logs. Never the whole body.
+// Transak's error message, if any, for logs. Never the whole body. A body that
+// is not JSON (e.g. a Cloudflare block page) is described by its headers.
 function transakErrorDetail(data): string {
-  const message = data?.body?.error?.message ?? data?.body?.message;
+  if (data?.body == null || typeof data.body !== 'object') {
+    const contentType = data?.headers?.['content-type'];
+    const server = data?.headers?.server;
+    if (!contentType && !server) return '';
+    return ` (non-JSON response${contentType ? `, content-type: ${contentType}` : ''}${server ? `, server: ${server}` : ''})`;
+  }
+  const message = data.body.error?.message ?? data.body.message;
   if (message == null) return '';
   const text = typeof message === 'string' ? message : JSON.stringify(message);
   return ` (${text.slice(0, 200)})`;
@@ -550,14 +556,14 @@ export class TransakService {
 
       const qs: string[] = [];
       qs.push('partnerApiKey=' + API_KEY);
-      qs.push('fiatCurrency=' + req.body.fiatCurrency);
-      qs.push('cryptoCurrency=' + req.body.cryptoCurrency);
+      qs.push(queryParam('fiatCurrency', req.body.fiatCurrency));
+      qs.push(queryParam('cryptoCurrency', req.body.cryptoCurrency));
       qs.push('isBuyOrSell=BUY');
-      qs.push('network=' + req.body.network);
-      qs.push('paymentMethod=' + req.body.paymentMethod);
+      qs.push(queryParam('network', req.body.network));
+      qs.push(queryParam('paymentMethod', req.body.paymentMethod));
 
-      if (req.body.fiatAmount) qs.push('fiatAmount=' + req.body.fiatAmount);
-      if (req.body.cryptoAmount) qs.push('cryptoAmount=' + req.body.cryptoAmount);
+      if (req.body.fiatAmount) qs.push(queryParam('fiatAmount', req.body.fiatAmount));
+      if (req.body.cryptoAmount) qs.push(queryParam('cryptoAmount', req.body.cryptoAmount));
 
       const URL: string = API + `/api/v2/currencies/price?${qs.join('&')}`;
 
@@ -679,7 +685,7 @@ export class TransakService {
       // orderId goes into the URL path of a request made with the partner token;
       // reject anything that could change the path (e.g. "../orders").
       const orderId = String(req.body.orderId);
-      if (!ORDER_ID_PATTERN.test(orderId)) {
+      if (!isSafeId(orderId, 64)) {
         return reject(new ClientError('Invalid Transak orderId'));
       }
 
@@ -774,10 +780,11 @@ export class TransakService {
       opts.errorMessage
     );
     const success = data.statusCode >= 200 && data.statusCode < 300;
-    if (!success) {
+    const isJsonBody = !!data.body && typeof data.body === 'object';
+    if (!success || !isJsonBody) {
       logger.warn(`Transak request failed with status code ${data.statusCode}: ${WIDGET_API + opts.path}${transakErrorDetail(data)}`);
     }
-    if (!data.body || typeof data.body !== 'object') {
+    if (!isJsonBody) {
       throw new ClientError(opts.errorMessage);
     }
     return data.body;
@@ -785,7 +792,7 @@ export class TransakService {
 
   private checkHeadlessOrderId(req): void {
     const orderId = req.body?.orderId;
-    if (orderId != null && !ORDER_ID_PATTERN.test(String(orderId))) {
+    if (orderId != null && !isSafeId(String(orderId), 64)) {
       throw new ClientError('Invalid Transak orderId');
     }
   }

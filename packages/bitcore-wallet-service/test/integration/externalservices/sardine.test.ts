@@ -539,4 +539,37 @@ describe('Sardine integration', () => {
       }
     });
   });
+
+  describe('URL injection', () => {
+    for (const bad of ['', '.', '..', '../../x', 'a/b', '?a=1', 'a?b', 'a#b', 'a%2Fb', 'a'.repeat(129), 123, ['abc'], { a: 1 }, null].filter(v => v)) {
+      it(`sardineGetOrdersDetails should reject orderId ${JSON.stringify(bad)} without calling Sardine`, async () => {
+        const get = sandbox.spy(fakeRequest, 'get');
+        server.externalServices.sardine.request = fakeRequest;
+        req = { headers: {}, body: { env: 'sandbox', orderId: bad } };
+        try {
+          await server.externalServices.sardine.sardineGetOrdersDetails(req);
+          should.fail('should have thrown');
+        } catch (err) {
+          err.message.should.equal('Sardine\'s \'orderId\' property is invalid');
+        }
+        get.called.should.equal(false);
+      });
+    }
+
+    it('should encode orders query values', async () => {
+      const get = sandbox.spy(fakeRequest, 'get');
+      server.externalServices.sardine.request = fakeRequest;
+      req = { headers: {}, body: { env: 'sandbox', externalUserId: 'user1&a=1', limit: 5 } };
+      await server.externalServices.sardine.sardineGetOrdersDetails(req);
+      get.args[0][0].should.match(/\/v1\/orders\?externalUserId=user1%26a%3D1&limit=5$/);
+    });
+
+    it('should encode quote query values', async () => {
+      const get = sandbox.spy(fakeRequest, 'get');
+      server.externalServices.sardine.request = fakeRequest;
+      req = { headers: {}, body: { env: 'sandbox', asset_type: 'btc', network: 'bitcoin', total: '100&x=1' } };
+      await server.externalServices.sardine.sardineGetQuote(req);
+      get.args[0][0].should.contain('total=100%26x%3D1');
+    });
+  });
 });
