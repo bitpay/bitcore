@@ -120,7 +120,8 @@ describe('Block Model', function() {
       expect(ownBlock.nonce).to.equal(2);
       expect(ownBlock.previousBlockHash).to.equal('3420349f63d96f257d56dd970f6b9079af9cf2784c267a13b1ac339d47031fe9');
       expect(ownBlock.reward).to.equal(0.09765625);
-      expect(ownBlock.size).to.equal(264);
+      // an 80-byte header, a 1-byte tx count and TEST_TX, a tx with no inputs or outputs
+      expect(ownBlock.size).to.equal(91);
       expect(ownBlock.version).to.equal(536870912);
       // TODO: assertion for block times
       expect(ownBlock.transactionCount).to.equal(1);
@@ -143,7 +144,8 @@ describe('Block Model', function() {
       expect(transaction[0].blockHeight).to.equal(9);
       expect(transaction[0].coinbase).to.equal(true);
       expect(transaction[0].locktime).to.equal(0);
-      expect(transaction[0].size).to.equal(0);
+      // version, input count, output count and locktime of a tx with no inputs or outputs
+      expect(transaction[0].size).to.equal(10);
       // TODO: assertion for block times
       expect(transaction[0].wallets.length).to.equal(0);
 
