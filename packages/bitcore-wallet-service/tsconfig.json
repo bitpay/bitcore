@@ -9,6 +9,8 @@
       "dom"
     ],
     "noImplicitAny": false,
+    "strictNullChecks": true,
+    "skipLibCheck": true,
     "removeComments": true,
     "declaration": true,
     "declarationMap": true,
@@ -28,7 +30,10 @@
       ]
     },
     "outDir": "ts_build",
-    "sourceMap": true
+    "sourceMap": true,
+    "plugins": [
+      { "transform": "typia/lib/transform" }
+    ]
   },
   "include": [
     "./scripts/**/*.ts",

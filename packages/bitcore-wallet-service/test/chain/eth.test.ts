@@ -32,58 +32,58 @@ describe('Chain ETH', function() {
     const multisigEffect = type => ({ type, to: recipient, from: sender, amount: '3000', contractAddress: multisig, callStack: '' });
 
     it('notifies the tx recipient and value for a tx without effects', function() {
-      ChainService.onTx('eth', tx({ to: recipient, value: 5000 })).should.deep.equal({
+      ChainService.onTx('eth', tx({ to: recipient, value: 5000 }))!.should.deep.equal({
         txid: '0x01',
         out: { address: recipient, amount: 5000, tokenAddress: undefined, multisigContractAddress: undefined }
       });
-      ChainService.onTx('eth', tx({ to: recipient, value: 5000, effects: [] })).out.should.deep.equal({
+      ChainService.onTx('eth', tx({ to: recipient, value: 5000, effects: [] }))!.out.should.deep.equal({
         address: recipient, amount: 5000, tokenAddress: undefined, multisigContractAddress: undefined
       });
     });
 
     it('notifies the recipient of an internal value transfer', function() {
-      ChainService.onTx('eth', tx({ effects: [internal] })).out.should.deep.equal({
+      ChainService.onTx('eth', tx({ effects: [internal] }))!.out.should.deep.equal({
         address: recipient, amount: '2000', tokenAddress: undefined, multisigContractAddress: undefined
       });
     });
 
     for (const type of ['MULTISIG:confirmTransaction', 'MULTISIG:submitTransaction']) {
       it(`notifies the recipient of a ${type} with its multisig contract`, function() {
-        ChainService.onTx('eth', tx({ effects: [internal, multisigEffect(type)] })).out.should.deep.equal({
+        ChainService.onTx('eth', tx({ effects: [internal, multisigEffect(type)] }))!.out.should.deep.equal({
           address: recipient, amount: '3000', tokenAddress: undefined, multisigContractAddress: multisig
         });
       });
     }
 
     it('prefers a multisig effect to an ERC20 transfer', function() {
-      ChainService.onTx('eth', tx({ effects: [erc20, multisigEffect('MULTISIG:submitTransaction')] })).out.should.deep.equal({
+      ChainService.onTx('eth', tx({ effects: [erc20, multisigEffect('MULTISIG:submitTransaction')] }))!.out.should.deep.equal({
         address: recipient, amount: '3000', tokenAddress: undefined, multisigContractAddress: multisig
       });
     });
 
     it('falls back to the tx recipient for effects it does not know', function() {
       const other = { type: 'OTHER:call', to: recipient, from: sender, amount: '1', contractAddress: token, callStack: '' };
-      ChainService.onTx('eth', tx({ effects: [other] })).out.should.deep.equal({
+      ChainService.onTx('eth', tx({ effects: [other] }))!.out.should.deep.equal({
         address: token, amount: 0, tokenAddress: undefined, multisigContractAddress: undefined
       });
     });
 
     it('handles MATIC txs the same way', function() {
-      ChainService.onTx('matic', tx({ chain: 'MATIC', to: recipient, value: 5000 })).out.should.deep.equal({
+      ChainService.onTx('matic', tx({ chain: 'MATIC', to: recipient, value: 5000 }))!.out.should.deep.equal({
         address: recipient, amount: 5000, tokenAddress: undefined, multisigContractAddress: undefined
       });
     });
 
     it('notifies the token recipient, amount and token of an ERC20 transfer', function() {
-      ChainService.onTx('eth', tx({ effects: [erc20] })).should.deep.equal({
+      ChainService.onTx('eth', tx({ effects: [erc20] }))!.should.deep.equal({
         txid: '0x01',
         out: { address: recipient, amount: '1000000', tokenAddress: token, multisigContractAddress: undefined }
       });
-      ChainService.onTx('matic', tx({ chain: 'MATIC', effects: [erc20] })).out.tokenAddress.should.equal(token);
+      ChainService.onTx('matic', tx({ chain: 'MATIC', effects: [erc20] }))!.out.tokenAddress.should.equal(token);
     });
 
     it('prefers an ERC20 transfer to an internal value transfer', function() {
-      ChainService.onTx('eth', tx({ effects: [internal, erc20] })).out.should.deep.equal({
+      ChainService.onTx('eth', tx({ effects: [internal, erc20] }))!.out.should.deep.equal({
         address: recipient, amount: '1000000', tokenAddress: token, multisigContractAddress: undefined
       });
     });

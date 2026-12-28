@@ -56,7 +56,7 @@ export interface IChain {
   addressToStorageTransform(network: string, address: object): void;
   addressFromStorageTransform(network: string, address: object): void;
   validateAddress(wallet: IWallet, inaddr: string, opts: { noCashAddr: boolean } & any);
-  onCoin(coin: any): INotificationData | null;
+  onCoin(coin: any): INotificationData | null | undefined;
   onTx(tx: any): INotificationData | null;
   getReserve(server: WalletService, wallet: IWallet, cb: (err?, reserve?: number) => void);
   refreshTxData(server: WalletService, txp: TxProposal, opts: any, cb);

@@ -46,7 +46,9 @@ export class OnrampWebhookEvent implements IOnrampWebhookEvent {
   env: string;
   isEmbedded?: boolean;
 
-  static create(opts: Partial<IOnrampWebhookEvent>): OnrampWebhookEvent {
+  static create(
+    opts: Pick<IOnrampWebhookEvent, 'partner' | 'externalId' | 'status'> & Partial<IOnrampWebhookEvent>
+  ): OnrampWebhookEvent {
     const x = new OnrampWebhookEvent();
     x.partner = opts.partner;
     x.externalId = opts.externalId;

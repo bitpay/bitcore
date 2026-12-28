@@ -456,7 +456,7 @@ export class PushNotificationsService {
                   });
                 },
                 (err, res) => {
-                  return next(err, _.fromPairs(res.filter(Boolean) as any[]));
+                  return next(err, _.fromPairs(res!.filter(Boolean) as any[]));
                 }
               );
             },
@@ -470,7 +470,7 @@ export class PushNotificationsService {
         );
       },
       (err, res) => {
-        return cb(err, _.fromPairs(res.filter(Boolean) as any[]));
+        return cb(err, _.fromPairs(res!.filter(Boolean) as any[]));
       }
     );
   }
@@ -580,7 +580,7 @@ export class PushNotificationsService {
 
       if (notification.type == 'TxProposalFinallyRejected' && data.rejectedBy) {
         const rejectors = _.map(data.rejectedBy, copayerId => {
-          return wallet.copayers.find(c => c.id === copayerId).name;
+          return wallet.copayers.find(c => c.id === copayerId)!.name;
         });
         data.rejectorsNames = rejectors.join(', ');
       }

@@ -25,11 +25,11 @@ declare global {
   }
 }
 
-export interface ApiCredentials { copayerId: string; signature: string; session: string }
+export interface ApiCredentials { copayerId: string; signature?: string; session?: string }
 export interface ServerOpts { allowSession?: boolean; silentFailure?: boolean; onlySupportStaff?: boolean; onlyMarketingStaff?: boolean }
 export interface AuthRequestOpts { allowSession?: boolean; silentFailure?: boolean; onlySupportStaff?: boolean; onlyMarketingStaff?: boolean }
 
-export type ReturnErrorFn = (err: any, res: express.Response, req: express.Request) => void;
+export type ReturnErrorFn = (err: any, res: express.Response, req: express.Request | null) => void;
 export type LogDeprecatedFn = (req: express.Request) => void;
 export type GetCredentialsFn = (req: express.Request) => undefined | ApiCredentials;
 export type GetServerFn = (req: express.Request, res: express.Response) => WalletService;

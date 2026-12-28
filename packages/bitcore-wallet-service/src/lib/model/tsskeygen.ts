@@ -143,7 +143,7 @@ export class TssKeyGenModel implements ITssKeyGenModel {
   }): TssKeyGenModel {
     const { id, message, n, copayerId, passwordHash, version } = params;
     const { partyId } = message;
-    const timeLimit = parseFloat(params.timeLimit?.toString());
+    const timeLimit = parseFloat(String(params.timeLimit));
     $.checkArgument(partyId === 0, 'Key generation session must be started by partyId 0');
     $.checkArgument(!timeLimit || (Number.isFinite(timeLimit) && timeLimit > 0), 'Time limit must be a positive number');
 

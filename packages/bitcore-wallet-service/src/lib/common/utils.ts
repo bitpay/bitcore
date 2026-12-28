@@ -323,9 +323,9 @@ export const Utils = {
   parseVersion(version) {
     const v: {
       agent?: string;
-      major?: number;
-      minor?: number;
-      patch?: number;
+      major?: number | null;
+      minor?: number | null;
+      patch?: number | null;
     } = {};
 
     if (!version) return null;
@@ -347,9 +347,9 @@ export const Utils = {
   parseAppVersion(agent) {
     const v: {
       app?: string;
-      major?: number;
-      minor?: number;
-      patch?: number;
+      major?: number | null;
+      minor?: number | null;
+      patch?: number | null;
     } = {};
     if (!agent) return null;
     agent = agent.toLowerCase();
@@ -425,7 +425,7 @@ export const Utils = {
 
   translateAddress(address, coin) {
     const origCoin = Utils.getAddressCoin(address);
-    const origAddress = new Bitcore_[origCoin].Address(address);
+    const origAddress = new Bitcore_[origCoin!].Address(address);
     const origObj = origAddress.toObject();
 
     const result = Bitcore_[coin].Address.fromObject(origObj);

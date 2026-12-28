@@ -38,9 +38,9 @@ describe('History', function() {
   beforeEach(async function() {
     log.level = 'error';
     const res = await helpers.beforeEach();
-    storage = res.storage;
-    blockchainExplorer = res.blockchainExplorer;
-    request = res.request;
+    storage = res!.storage;
+    blockchainExplorer = res!.blockchainExplorer;
+    request = res!.request;
   });
 
   after(async function() {
@@ -505,7 +505,7 @@ describe('History', function() {
         (Defaults.CONFIRMATIONS_TO_START_CACHING as any) = 10;
         helpers.stubHistory(100, 10000);
         const limit = 20;
-        let allTxs = [];
+        let allTxs: any[] = [];
 
         // this call is to fill the cache
         const [txs, fromCache, useStream] = await new Promise<any>((resolve, reject) => {
@@ -562,7 +562,7 @@ describe('History', function() {
         (Defaults.CONFIRMATIONS_TO_START_CACHING as any) = 10;
         helpers.stubHistory(1000, 10000); // (0->49)
         const limit = 20;
-        let allTxs = [];
+        let allTxs: any[] = [];
 
         // this call is to fill the cache
         const [txs, fromCache] = await new Promise<any>((resolve, reject) => {
@@ -613,7 +613,7 @@ describe('History', function() {
         (Defaults.CONFIRMATIONS_TO_START_CACHING as any) = 10;
         helpers.stubHistory(997, 10000); // (0->49)
         const limit = 17;
-        let allTxs = [];
+        let allTxs: any[] = [];
 
         // this call is to fill the cache
         const [txs, fromCache] = await new Promise<any>((resolve, reject) => {
@@ -665,7 +665,7 @@ describe('History', function() {
         (Defaults.CONFIRMATIONS_TO_START_CACHING as any) = 100;
         helpers.stubHistory(997, 10000); // (0->49)
         const limit = 17;
-        let allTxs = [];
+        let allTxs: any[] = [];
 
         // this call is to fill the cache
         const [txs, fromCache] = await new Promise<any>((resolve, reject) => {

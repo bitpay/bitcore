@@ -138,17 +138,17 @@ const aTXP = function() {
     coin: 'xrp',
     chain: 'xrp',
     network: 'testnet',
-    message: null,
-    payProUrl: null,
+    message: null!,
+    payProUrl: null!,
     from: 'rPsaG3gUYCPdoN2X1EgynYfYbwKeSbdTCN',
-    changeAddress: null,
-    escrowAddress: null,
+    changeAddress: null!,
+    escrowAddress: null!,
     inputs: [],
     outputs: [{
       amount: 1000000,
       address: 'rLR1cRppAh6PcovPQwZTQd4eT4RApUSYGZ',
       toAddress: 'rLR1cRppAh6PcovPQwZTQd4eT4RApUSYGZ',
-      message: null,
+      message: null!,
       satoshis: 1000000
     }],
     outputOrder: [1, 0],
@@ -169,12 +169,12 @@ const aTXP = function() {
     broadcastedOn: 1763669150,
     inputPaths: [],
     proposalSignature: '30440220169536417739cad6db9ef4350e6c0ef38a89cdfe7ad86e856d66e25c85eb156902207aef6136fd53886565b797bf3c1bce8f870c751c71ef74b98d40c462cda2d237',
-    proposalSignaturePubKey: null,
-    proposalSignaturePubKeySig: null,
+    proposalSignaturePubKey: null!,
+    proposalSignaturePubKeySig: null!,
     signingMethod: 'ecdsa',
     nonce: 12525724,
-    destinationTag: null,
-    multiTx: null
+    destinationTag: null!,
+    multiTx: null!
   };
 
   return txp;
@@ -238,6 +238,6 @@ const signedTxp: ITxProposal = {
     '12000022800000002400BF209C6140000000000F424068400000000000000A7321024DDE2306BEACF6D450495F40E69400824C99235FECEB742952FBA550C91F9C597446304402206188D1A90328D034F7D01E0ECEB6629AAEF47AF09EF33C4BF91871076AE60C81022056EE1DB7B90B7A701087FA8135E434616C5824F1CCC3FC87F741771E22BE9A138114F1B7FDA196A474A7A5CE0588E03B1BE41F8605978314D51E9EDD6905A6D2FDB4ADD86744C56323439285'
   ],
   nonce: 12525724,
-  destinationTag: null,
+  destinationTag: null!,
   invoiceID: ''
 };

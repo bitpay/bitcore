@@ -56,7 +56,7 @@ export class V8 {
   network: string;
   v8network: string;
   // v8 is always cashaddr
-  addressFormat: string;
+  addressFormat: string | null;
   apiPrefix: string;
   chainNetwork: string;
   host: string;
@@ -127,7 +127,7 @@ export class V8 {
       opts.reprocess = c.sign({ method: 'reprocess', url: 'http://thisdontmatter.com/addAddresses' + wallet.beAuthPublicKey2, payload });
     }
 
-    const k = 'addAddresses' + !!opts.reprocess + addresses.length;
+    const k = 'addAddresses' + !!opts!.reprocess + addresses.length;
     const perfKey = getPerformanceKey(k);
     console.time(perfKey);
     client
@@ -355,7 +355,7 @@ export class V8 {
       includeMempool: true,
       pubKey: wallet.beAuthPublicKey2,
       payload: {},
-      startBlock: undefined,
+      startBlock: undefined as number | undefined,
       tokenAddress: wallet.tokenAddress,
       multisigContractAddress: wallet.multisigContractAddress
     };
@@ -372,8 +372,8 @@ export class V8 {
         return;
       }
 
-      const txs = [],
-        unconf = [];
+      const txs: any[] = [],
+        unconf: any[] = [];
       for (const rawTx of acum.split(/\r?\n/)) {
         if (!rawTx) continue;
 

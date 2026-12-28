@@ -69,7 +69,7 @@ describe('Wallet', function() {
     it('create BE keys based on xPubkeys', function() {
       const w = Wallet.fromObj(testWallet);
       const a = w.updateBEKeys();
-      w.beAuthPrivateKey2.should.be.equal('7272c172cf48c6306153aa9d7eaa5397bbf71b076a41deaf43e4a194fc76212c');
+      w.beAuthPrivateKey2!.should.be.equal('7272c172cf48c6306153aa9d7eaa5397bbf71b076a41deaf43e4a194fc76212c');
     });
 
     it('key should change depending on the network', function() {
@@ -77,7 +77,7 @@ describe('Wallet', function() {
       t.network = 'testnet';
       const w = Wallet.fromObj(t);
       const a = w.updateBEKeys();
-      w.beAuthPrivateKey2.should.be.equal('de469a81d1df982765044c65ab3cedae0edebaca6a17e29e9addbe71b0cec6e5');
+      w.beAuthPrivateKey2!.should.be.equal('de469a81d1df982765044c65ab3cedae0edebaca6a17e29e9addbe71b0cec6e5');
     });
 
     it('key should depend on xpubs', function() {
@@ -85,7 +85,7 @@ describe('Wallet', function() {
       t.copayers[0].xPubKey = 'xpub661MyMwAqRbcF3Q3BRNic47PusMzQbG3TDmxKJJT2k7vGLg7STrmdfYporfSgmCefUkLDnaQrMrVZf9knKBR9bYkwQxCaEpK611mZV8VNkN';
       const w = Wallet.fromObj(t);
       const a = w.updateBEKeys();
-      w.beAuthPrivateKey2.should.be.equal('16c34ae1b6b6176fb7972204d7aed37494a65878d58928ea8a1331b9995aa7a3');
+      w.beAuthPrivateKey2!.should.be.equal('16c34ae1b6b6176fb7972204d7aed37494a65878d58928ea8a1331b9995aa7a3');
     });
   });
 });

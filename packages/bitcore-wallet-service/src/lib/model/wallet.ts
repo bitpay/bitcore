@@ -52,11 +52,11 @@ export interface IWallet<isSharedT = boolean | (() => boolean)> {
   derivationStrategy: string;
   addressType: string;
   addressManager: IAddressManager;
-  scanStatus?: 'error' | 'success' | 'running';
+  scanStatus?: 'error' | 'success' | 'running' | null;
   beRegistered: boolean; // Block explorer registered
-  beAuthPrivateKey2?: string;
-  beAuthPublicKey2?: string;
-  nativeCashAddr?: boolean;
+  beAuthPrivateKey2?: string | null;
+  beAuthPublicKey2?: string | null;
+  nativeCashAddr?: boolean | null;
   isTestnet?: boolean;
   usePurpose48?: boolean;
   isShared?: isSharedT;
@@ -85,16 +85,16 @@ export class Wallet implements IWallet<() => boolean> {
   derivationStrategy: string;
   addressType: string;
   addressManager: AddressManager;
-  scanStatus?: 'error' | 'success' | 'running';
+  scanStatus?: 'error' | 'success' | 'running' | null;
   beRegistered: boolean; // Block explorer registered
-  beAuthPrivateKey2?: string;
-  beAuthPublicKey2?: string;
-  nativeCashAddr?: boolean;
+  beAuthPrivateKey2?: string | null;
+  beAuthPublicKey2?: string | null;
+  nativeCashAddr?: boolean | null;
   isTestnet?: boolean;
   usePurpose48?: boolean;
   scanning: boolean;
-  tssVersion: number;
-  tssKeyId: string;
+  tssVersion?: number;
+  tssKeyId?: string;
 
   static COPAYER_PAIR_LIMITS = {};
 
@@ -300,7 +300,7 @@ export class Wallet implements IWallet<() => boolean> {
     });
   }
 
-  getCopayer(copayerId): Copayer {
+  getCopayer(copayerId): Copayer | undefined {
     return this.copayers.find(c => c.id == copayerId);
   }
 

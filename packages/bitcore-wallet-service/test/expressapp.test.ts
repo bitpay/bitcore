@@ -183,7 +183,7 @@ describe('ExpressApp', function() {
             should.not.exist(err);
             should.exist(res.headers['x-service-version']);
             // eslint-disable-next-line @typescript-eslint/no-require-imports
-            res.headers['x-service-version'].should.equal('bws-' + require('../package').version);
+            res.headers['x-service-version']!.should.equal('bws-' + require('../package').version);
             res.statusCode.should.equal(200);
             body.should.equal('{}');
             done();
@@ -975,7 +975,7 @@ describe('ExpressApp', function() {
           sandbox.stub(WalletService, 'initialize').callsArg(1);
           sandbox.stub(WalletService, 'getInstance').returns({ externalServices: { moonpaySwap: service } } as any);
           sandbox.stub(WalletService, 'getInstanceWithAuth').callsFake((_opts, cb2) => {
-            cb2(null, { walletId: 'wallet-1', externalServices: { moonpaySwap: service } } as any);
+            cb2(null!, { walletId: 'wallet-1', externalServices: { moonpaySwap: service } } as any);
           });
           start(ExpressApp, function() {
             request({ url: base() + route, method: 'post', json, headers }, function(err, res, body) {
@@ -1209,7 +1209,7 @@ describe('ExpressApp', function() {
           sandbox.stub(WalletService, 'initialize').callsArg(1);
           sandbox.stub(WalletService, 'getStorage').returns(storage);
           start(ExpressApp, function() {
-            const results = [];
+            const results: any[] = [];
             (function next() {
               if (results.length === bodies.length) {
                 return cb(null, results);

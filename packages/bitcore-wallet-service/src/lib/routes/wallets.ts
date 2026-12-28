@@ -146,7 +146,7 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
         silentFailure,
         includeServerMessages,
         numberFormat,
-        tokenAddresses: getParam('tokenAddress', true) as string[] | null,
+        tokenAddresses: getParam('tokenAddress', true) as (string | null)[] | null,
         multisigContractAddress: getParam('multisigContractAddress') as string | null,
         network: getParam('network') as string | null
       };
