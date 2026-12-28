@@ -16,8 +16,9 @@
  *   7. git push --follow-tags <remote> <branch>
  *
  * --skip-bump skips steps 1-5 and goes straight to publishing (and pushing).
- * --continue resumes a publish that failed partway: like --skip-bump, but it only publishes the
- * workspaces whose current version isn't on the registry yet.
+ * --continue resumes a release that failed after step 4: it publishes only the workspaces whose
+ * current version isn't on the registry yet, then pushes. HEAD must be the release commit. It reruns
+ * npm ci only if nothing was published yet or a missing package isn't built.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -38,8 +39,10 @@ const HELP = `Usage: ./publish [options]
   --otp <code>    npm one-time password. If you leave it out, you are asked for it
                   right before publishing, after npm ci finishes.
   --skip-bump     Don't bump, commit, or tag. Go straight to npm publish (then push).
-  --continue      Resume a publish that failed partway. Like --skip-bump, but only publishes
-                  packages whose current version isn't on the registry yet (then push).
+  --continue      Resume a release that failed after the version was committed and tagged.
+                  Publishes only the packages whose current version isn't on the registry
+                  yet, then pushes. Must be run from the tagged commit. Reruns npm ci only
+                  if nothing was published yet or a missing package isn't built.
                   Unless --tag is given, reuses the dist-tag of the packages already published.
   --git-remote <name>
                   Remote to push to after publishing. Defaults to the current
@@ -125,19 +128,32 @@ function git(...args) {
   return spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' }).stdout.trimEnd();
 }
 
+function npmConfig(key) {
+  const { stdout, status } = spawnSync('npm', ['config', 'get', key], { cwd: ROOT, encoding: 'utf8' });
+  if (status !== 0) {
+    throw new Error(`Could not read "${key}" from the npm config`);
+  }
+  const value = stdout.trim();
+  return value === 'undefined' ? null : value;
+}
+
+/** The registry npm publishes a scope's packages to: the scope's own if one is configured, otherwise the default. */
+function getRegistry(scope) {
+  return (npmConfig(`${scope}:registry`) || npmConfig('registry')).replace(/\/*$/, '/');
+}
+
 /** Split the public workspaces by whether their current version is already on the registry. */
 async function getPublishState(workspaces) {
-  const { stdout, status } = spawnSync('npm', ['config', 'get', 'registry'], { cwd: ROOT, encoding: 'utf8' });
-  if (status !== 0) {
-    throw new Error('Could not read the npm registry URL from the npm config');
-  }
-  const registry = stdout.trim().replace(/\/*$/, '/');
-
   const packages = workspaces
     .map(ws => ({ ws, ...JSON.parse(fs.readFileSync(path.join(ROOT, ws, 'package.json'), 'utf8')) }))
     .filter(pkg => !pkg.private);
 
-  const results = await Promise.all(packages.map(async ({ ws, name, version }) => {
+  // Every workspace is scoped (@bitpay-labs/*).
+  const scopes = new Set(packages.map(pkg => pkg.name.split('/')[0]));
+  const registries = new Map([...scopes].map(scope => [scope, getRegistry(scope)]));
+
+  const results = await Promise.all(packages.map(async ({ ws, name, version, main = 'index.js' }) => {
+    const registry = registries.get(name.split('/')[0]);
     const res = await fetch(registry + name.replace('/', '%2f'), {
       headers: { 'accept': 'application/vnd.npm.install-v1+json', 'cache-control': 'no-cache' }
     });
@@ -150,6 +166,7 @@ async function getPublishState(workspaces) {
       ws,
       id: `${name}@${version}`,
       published: Object.hasOwn(versions, version),
+      built: fs.existsSync(path.join(ROOT, ws, main)),
       tags: Object.keys(distTags).filter(t => distTags[t] === version)
     };
   }));
@@ -220,9 +237,14 @@ async function main() {
   }
 
   let missing = null;
+  let needsInstall = !skipBump;
   if (resume) {
     if (!git('tag', '--list', `v${version}`)) {
       console.error(`Error: tag v${version} does not exist, so there is no release to continue in this checkout.`);
+      process.exit(1);
+    }
+    if (git('rev-parse', 'HEAD') !== git('rev-parse', `refs/tags/v${version}^{commit}`)) {
+      console.error(`Error: HEAD is not the commit tagged v${version}. Check out the release commit first.`);
       process.exit(1);
     }
 
@@ -234,6 +256,21 @@ async function main() {
     }
     for (const { id } of missing) {
       console.log(`  missing    ${id}`);
+    }
+
+    if (missing.length) {
+      const dirty = git('status', '--porcelain', '--untracked-files=all', '--', '.npmrc', 'package.json', 'package-lock.json', ...workspaces);
+      if (dirty) {
+        console.warn(`\nWarning: these changes aren't part of v${version} and could end up in the published packages:\n${dirty}\n`);
+        if (!dryRun && !/^y(es)?$/i.test(await ask('Continue anyway? (y/N) '))) {
+          console.log('Aborted.');
+          process.exit(1);
+        }
+      }
+
+      // Publishing only starts once npm ci (which also builds) has succeeded, so if anything was published, that
+      // step is done. The build check covers resuming from a different or since-cleaned checkout.
+      needsInstall = !state.published.length || missing.some(p => !p.built);
     }
 
     if (!tag && missing.length) {
@@ -269,7 +306,9 @@ async function main() {
       run('git', ['add', '--', ...versionFiles], dryRun, ['add', '--', 'package.json', 'package-lock.json', 'packages/*/package.json']);
       run('git', ['commit', '-m', `v${version}`], dryRun);
       run('git', ['tag', sign ? '-s' : '-a', `v${version}`, '-m', `v${version}`], dryRun);
+    }
 
+    if (needsInstall) {
       run('npm', ['ci'], dryRun);
     }
 
