@@ -130,6 +130,8 @@ describe('VerificationPeer', function() {
     const worker = new BitcoinP2PWorker({ chain, network, chainConfig });
     worker.isSyncingNode = true;
     worker.isSyncing = true;
+    // relayed txs are only imported once the initial sync is complete
+    (worker as any).initialSyncComplete = true;
     await worker.connect();
     const sawTx = new Promise(r => {
       worker.events.on('transaction', r);
