@@ -445,11 +445,22 @@ export class Storage {
       });
   }
 
-  fetchEthPendingTxs(multisigTxpsInfo) {
+  private multisigTxQuery(walletId: string, multisigContractAddress: string) {
+    // Older proposals may store the same EVM address with different casing.
+    return { walletId, multisigContractAddress: new RegExp('^' + _.escapeRegExp(multisigContractAddress) + '$', 'i') };
+  }
+
+  async hasMultisigTx(walletId: string, multisigContractAddress: string) {
+    const query = this.multisigTxQuery(walletId, multisigContractAddress);
+    return !!(await this.db.collection(collections.TXS).findOne(query, { projection: { _id: 1 } }));
+  }
+
+  fetchEthPendingTxs(walletId: string, multisigContractAddress: string, multisigTxpsInfo) {
     return new Promise<TxProposal[]>((resolve, reject) => {
       this.db
         .collection(collections.TXS)
         .find({
+          ...this.multisigTxQuery(walletId, multisigContractAddress),
           txid: { $in: multisigTxpsInfo.map(txpInfo => txpInfo.transactionHash) }
         })
         .sort({
@@ -462,9 +473,6 @@ export class Storage {
           const actionsById = {};
           const txs = _.compact(
             _.map(result, tx => {
-              if (!tx.multisigContractAddress) {
-                return undefined;
-              }
               tx.status = 'pending';
               tx.multisigTxId = multisigTxpsInfoByTransactionHash[tx.txid][0].transactionId;
               for (const action of tx.actions) {

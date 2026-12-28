@@ -2,6 +2,7 @@
 
 import * as chai from 'chai';
 import 'chai/register-should';
+import { rejects } from 'assert';
 import util from 'util';
 import sinon from 'sinon';
 import { WalletService } from '../../src/lib/server';
@@ -301,6 +302,97 @@ describe('Wallet reads', function() {
         should.exist(status.wallet);
         should.not.exist(status.balance);
       });
+    });
+  });
+
+  describe('EVM multisig proposals', function() {
+    const contract = '0xeC20607aa654D823DD01BEB8780a44863c57Ed07';
+    const opts = { multisigContractAddress: contract.toLowerCase() };
+    const txs = () => storage.db.collection(Storage.collections.TXS);
+
+    beforeEach(function() {
+      blockchainExplorer.getMultisigTxpsInfo = sinon.stub().callsArgWith(1, null, []);
+    });
+
+    it('isolates proposals, confirmations and locked amounts by wallet and contract', async function() {
+      const { server } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth' });
+      const { server: other } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth', offset: 1 });
+      const proposal = (owner: WalletService, amount: number, address = contract) => ({
+        version: 3, walletId: owner.walletId, id: helpers.randomTXID(), txid: helpers.randomTXID(),
+        chain: 'eth', network: 'livenet', multisigContractAddress: address, status: 'broadcasted',
+        amount, fee: 1, outputs: [], actions: [{ type: 'accept', copayerId: owner.copayerId }]
+      });
+      const own = proposal(server, 100);
+      const confirmation = proposal(server, 0);
+      const records = [own, confirmation, proposal(other, 200), proposal(other, 0), proposal(server, 300, TOKEN_ADDRESS)];
+      await txs().insertMany(records);
+      blockchainExplorer.getMultisigTxpsInfo.callsArgWith(1, null, records.map(tx => ({
+        transactionHash: tx.txid, transactionId: '7', event: 'Confirmation'
+      })));
+
+      // A prior proposal links this wallet even without saved preferences.
+      const status = await call(server, 'getStatus', opts);
+      status.pendingTxps.map(tx => tx.id).should.deep.equal([own.id]);
+      status.pendingTxps[0].actions.map(a => a.copayerId).should.deep.equal([server.copayerId, server.copayerId]);
+      status.balance.lockedAmount.should.equal(101);
+      (await call(server, 'getBalance', opts)).lockedAmount.should.equal(101);
+      const stored = await txs().findOne({ id: own.id });
+      stored.status.should.equal('broadcasted');
+      stored.actions.should.have.length(1);
+    });
+
+    it('uses the linked wallet chain and network even before its first proposal', async function() {
+      const { server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'matic' });
+      await call(server, 'savePreferences', { multisigMaticInfo: [{ multisigContractAddress: contract }] });
+
+      const status = await call(server, 'getStatus', { ...opts, network: 'testnet' });
+      status.pendingTxps.should.deep.equal([]);
+      status.balance.lockedAmount.should.equal(0);
+      blockchainExplorer.getMultisigTxpsInfo.firstCall.args[0].should.include({ chain: wallet.chain, network: wallet.network });
+    });
+
+    for (const coin of ['btc', 'eth']) {
+      it(`rejects an unlinked contract for a ${coin} wallet before wallet sync or explorer reads`, async function() {
+        const { server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin });
+        // Neither a matching record in another wallet nor a contract on a non-EVM wallet is a valid link.
+        await txs().insertOne({ walletId: coin === 'btc' ? wallet.id : 'other-wallet', ...opts });
+        for (const method of ['getStatus', 'getBalance']) {
+          await rejects(call(server, method, opts), { code: 'BADREQUEST' });
+        }
+        blockchainExplorer.getMultisigTxpsInfo.called.should.equal(false);
+        blockchainExplorer.register.called.should.equal(false);
+        (await storedWallet(wallet.id)).beRegistered.should.equal(false);
+      });
+    }
+
+    it('can create a first multisig proposal without linking the contract on a dry run', async function() {
+      const { server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth' });
+      await call(server, 'createAddress');
+      await helpers.stubUtxos(server, wallet, [1]);
+      const tx = {
+        ...opts, nonce: 1, gasPrice: 3000000000,
+        outputs: [{ toAddress: TOKEN_ADDRESS, amount: 1000000, gasLimit: 100000, data: '0x' }]
+      };
+      await call(server, 'createTx', { ...tx, dryRun: true });
+      await rejects(call(server, 'getStatus', opts), { code: 'BADREQUEST' });
+      (await txs().countDocuments({ walletId: wallet.id })).should.equal(0);
+
+      const proposal = await call(server, 'createTx', tx);
+      proposal.status.should.equal('temporary');
+      (await call(server, 'getStatus', opts)).pendingTxps.should.deep.equal([]);
+    });
+
+    it('recovers from an explorer error without changing the saved contract or wallet', async function() {
+      const { server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth' });
+      await call(server, 'savePreferences', { multisigEthInfo: [{ multisigContractAddress: contract }] });
+      const failure = new Error('multisig lookup failed');
+      blockchainExplorer.getMultisigTxpsInfo.onFirstCall().callsArgWith(1, failure);
+
+      const err = await call(server, 'getBalance', opts).catch(e => e);
+      err.should.equal(failure);
+      (await storedWallet(wallet.id)).beRegistered.should.equal(false);
+      (await call(server, 'getBalance', opts)).lockedAmount.should.equal(0);
+      (await storedWallet(wallet.id)).should.not.have.property('multisigContractAddress');
     });
   });
 
