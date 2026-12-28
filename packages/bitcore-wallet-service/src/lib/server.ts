@@ -4389,6 +4389,13 @@ export class WalletService implements IWalletService {
 
       this.storage.walletCheck({ walletId: wallet.id }).then((localCheck: { sum: number }) => {
         bc.getCheckData(wallet, (err, serverCheck) => {
+          // bitcore-node lost the wallet's registration, so it needs a resync. The body is checked too because a server
+          // that does not support walletCheck also returns a 404.
+          if (err?.statusCode === 404 && err.error === 'Wallet not found') {
+            this.logw('Wallet not found at bitcore WalletCheck');
+            return cb(null, false);
+          }
+
           // The check couldn't be done (e.g. server does not support walletCheck). syncWallet ignores this error;
           // without it, it would take the missing result for a mismatch and resync the wallet.
           if (err) {
