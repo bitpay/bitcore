@@ -17,8 +17,8 @@
  *
  * --skip-bump skips steps 1-5 and goes straight to publishing (and pushing).
  * --continue resumes a release that failed after step 4: it publishes only the workspaces whose
- * current version isn't on the registry yet, then pushes. HEAD must be the release commit. It reruns
- * npm ci only if nothing was published yet or a missing package isn't built.
+ * current version isn't on the registry yet, then pushes. HEAD must be the release commit. It skips
+ * npm ci if this script already completed it in this checkout for that commit.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -30,6 +30,8 @@ import { parseArgs } from 'node:util';
 
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+// Holds the commit that npm ci last completed for. It lives in node_modules so that it goes away with the install.
+const INSTALL_MARKER = path.join(ROOT, 'node_modules', '.publish-installed-commit');
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 const HELP = `Usage: ./publish [options]
@@ -41,8 +43,8 @@ const HELP = `Usage: ./publish [options]
   --skip-bump     Don't bump, commit, or tag. Go straight to npm publish (then push).
   --continue      Resume a release that failed after the version was committed and tagged.
                   Publishes only the packages whose current version isn't on the registry
-                  yet, then pushes. Must be run from the tagged commit. Reruns npm ci only
-                  if nothing was published yet or a missing package isn't built.
+                  yet, then pushes. Must be run from the tagged commit. Skips npm ci if
+                  this script already completed it in this checkout for that commit.
                   Unless --tag is given, reuses the dist-tag of the packages already published.
   --git-remote <name>
                   Remote to push to after publishing. Defaults to the current
@@ -142,6 +144,21 @@ function getRegistry(scope) {
   return (npmConfig(`${scope}:registry`) || npmConfig('registry')).replace(/\/*$/, '/');
 }
 
+/** npm ci also builds the packages (postinstall). Record the commit once it succeeds, so --continue can skip it. */
+function installAndBuild(dryRun) {
+  if (!dryRun) {
+    fs.rmSync(INSTALL_MARKER, { force: true });
+  }
+  run('npm', ['ci'], dryRun);
+  if (!dryRun) {
+    fs.writeFileSync(INSTALL_MARKER, git('rev-parse', 'HEAD'));
+  }
+}
+
+function isInstalledAndBuilt() {
+  return fs.existsSync(INSTALL_MARKER) && fs.readFileSync(INSTALL_MARKER, 'utf8') === git('rev-parse', 'HEAD');
+}
+
 /** Split the public workspaces by whether their current version is already on the registry. */
 async function getPublishState(workspaces) {
   const packages = workspaces
@@ -166,7 +183,7 @@ async function getPublishState(workspaces) {
       ws,
       id: `${name}@${version}`,
       published: Object.hasOwn(versions, version),
-      built: fs.existsSync(path.join(ROOT, ws, main)),
+      hasMain: fs.existsSync(path.join(ROOT, ws, main)),
       tags: Object.keys(distTags).filter(t => distTags[t] === version)
     };
   }));
@@ -268,9 +285,8 @@ async function main() {
         }
       }
 
-      // Publishing only starts once npm ci (which also builds) has succeeded, so if anything was published, that
-      // step is done. The build check covers resuming from a different or since-cleaned checkout.
-      needsInstall = !state.published.length || missing.some(p => !p.built);
+      // The main file check also catches build output that was cleaned after npm ci completed.
+      needsInstall = !isInstalledAndBuilt() || missing.some(p => !p.hasMain);
     }
 
     if (!tag && missing.length) {
@@ -309,7 +325,7 @@ async function main() {
     }
 
     if (needsInstall) {
-      run('npm', ['ci'], dryRun);
+      installAndBuild(dryRun);
     }
 
     if (!nothingToPublish) {
