@@ -75,11 +75,11 @@ describe('client API', function() {
     helpers.newDb('', (err, database, connection) => {
       dbConnection = connection;
       db = database;
+      if (err) return done(err);
       storage = new Storage({
         db: db
       });
-      Storage.createIndexes(db);
-      return done(err);
+      Storage.createIndexes(db).then(() => done(), done);
     });
   });
 

@@ -85,136 +85,151 @@ export class Storage {
   static BCHEIGHT_KEY = 'bcheight';
   static collections = collections;
   db: Db;
-  client: any;
+  client?: mongodb.MongoClient;
 
   constructor(opts: { db?: Db } = {}) {
     opts = opts || {};
     this.db = opts.db;
   }
 
-  static createIndexes(db) {
+  /**
+   * Resolves once every index exists. Rejects if any could not be created,
+   * but only after all of them have settled, so no index work is still running
+   * against the db when the caller reacts (e.g. by closing the connection).
+   * Independent indexes are built concurrently; an operation that depends on
+   * another belongs in the same entry, chained with .then(). Entries are
+   * thunks so that one throwing synchronously is reported like any other
+   * failure instead of abandoning the operations already started.
+   */
+  static async createIndexes(db: Db) {
     logger.info('Creating DB indexes');
-    if (!db.collection) {
-      logger.error('DB not ready: [storage.ts] no db.collection');
-      return;
+    if (typeof db?.collection !== 'function') {
+      throw new Error('DB not ready: [storage.ts] no db.collection');
     }
-    db.collection(collections.WALLETS).createIndex({
-      id: 1
-    });
-    db.collection(collections.COPAYERS_LOOKUP).createIndex({
-      copayerId: 1
-    });
-    db.collection(collections.COPAYERS_LOOKUP).createIndex({
-      walletId: 1
-    });
-    db.collection(collections.TXS).createIndex({
-      walletId: 1,
-      id: 1
-    });
-    db.collection(collections.TXS).createIndex({
-      walletId: 1,
-      isPending: 1,
-      txid: 1
-    });
-    db.collection(collections.TXS).createIndex({
-      walletId: 1,
-      createdOn: -1
-    });
-    db.collection(collections.TXS).createIndex({
-      txid: 1
-    });
-    db.collection(collections.NOTIFICATIONS).createIndex({
-      walletId: 1,
-      id: 1
-    });
-    db.collection(collections.ADVERTISEMENTS).createIndex(
-      {
-        advertisementId: 1,
-        title: 1
-      },
-      { unique: true }
-    );
-    db.collection(collections.ADDRESSES).createIndex({
-      walletId: 1,
-      createdOn: 1
-    });
-    db.collection(collections.ADDRESSES).createIndex(
-      {
-        address: 1,
-        coin: 1
-      },
-      { unique: true }
-    );
-    db.collection(collections.ADDRESSES).createIndex({
-      address: 1,
-      beRegistered: 1
-    });
-    db.collection(collections.ADDRESSES).createIndex({
-      walletId: 1,
-      address: 1
-    });
-    db.collection(collections.EMAIL_QUEUE).createIndex({
-      id: 1
-    });
-    db.collection(collections.EMAIL_QUEUE).createIndex({
-      notificationId: 1
-    });
-    db.collection(collections.CACHE).createIndex({
-      walletId: 1,
-      type: 1,
-      key: 1
-    });
-    db.collection(collections.TX_NOTES).createIndex({
-      walletId: 1,
-      txid: 1
-    });
-    db.collection(collections.PREFERENCES).createIndex({
-      walletId: 1
-    });
-    db.collection(collections.FIAT_RATES2).createIndex({
-      coin: 1,
-      code: 1,
-      ts: 1
-    });
-    db.collection(collections.PUSH_NOTIFICATION_SUBS).createIndex({
-      copayerId: 1
-    });
-    db.collection(collections.TX_CONFIRMATION_SUBS).createIndex({
-      copayerId: 1,
-      txid: 1
-    });
-    db.collection(collections.TX_CONFIRMATION_SUBS).createIndex({
-      isActive: 1,
-      txid: 1,
-      copayerId: 1
-    });
-    db.collection(collections.TX_CONFIRMATION_SUBS).createIndex(
-      {
-        isActive: 1,
-        chain: 1,
-        network: 1,
+    const results = await Promise.allSettled([
+      () => db.collection(collections.WALLETS).createIndex({
+        id: 1
+      }),
+      () => db.collection(collections.COPAYERS_LOOKUP).createIndex({
+        copayerId: 1
+      }),
+      () => db.collection(collections.COPAYERS_LOOKUP).createIndex({
+        walletId: 1
+      }),
+      () => db.collection(collections.TXS).createIndex({
+        walletId: 1,
+        id: 1
+      }),
+      () => db.collection(collections.TXS).createIndex({
+        walletId: 1,
+        isPending: 1,
+        txid: 1
+      }),
+      () => db.collection(collections.TXS).createIndex({
+        walletId: 1,
+        createdOn: -1
+      }),
+      () => db.collection(collections.TXS).createIndex({
+        txid: 1
+      }),
+      () => db.collection(collections.NOTIFICATIONS).createIndex({
+        walletId: 1,
+        id: 1
+      }),
+      () => db.collection(collections.ADVERTISEMENTS).createIndex(
+        {
+          advertisementId: 1,
+          title: 1
+        },
+        { unique: true }
+      ),
+      () => db.collection(collections.ADDRESSES).createIndex({
+        walletId: 1,
         createdOn: 1
-      },
-      { partialFilterExpression: { chain: { $exists: true } } }
-    );
-    db.collection(collections.SESSIONS).createIndex({
-      copayerId: 1
-    });
-    db.collection(collections.TSS_KEYGEN).createIndex({
-      id: 1
-    }, { unique: true });
-    db.collection(collections.TSS_SIGN).createIndex({
-      id: 1
-    }, { unique: true });
-    db.collection(collections.ONRAMP_WEBHOOK_EVENTS).createIndex({
-      partner: 1,
-      env: 1,
-      externalId: 1,
-      updatedAt: -1
-    });
-    db.collection(collections.ONRAMP_WEBHOOK_EVENTS).createIndex({
-      expiresAt: 1
-    }, { expireAfterSeconds: 0 });
+      }),
+      () => db.collection(collections.ADDRESSES).createIndex(
+        {
+          address: 1,
+          coin: 1
+        },
+        { unique: true }
+      ),
+      () => db.collection(collections.ADDRESSES).createIndex({
+        address: 1,
+        beRegistered: 1
+      }),
+      () => db.collection(collections.ADDRESSES).createIndex({
+        walletId: 1,
+        address: 1
+      }),
+      () => db.collection(collections.EMAIL_QUEUE).createIndex({
+        id: 1
+      }),
+      () => db.collection(collections.EMAIL_QUEUE).createIndex({
+        notificationId: 1
+      }),
+      () => db.collection(collections.CACHE).createIndex({
+        walletId: 1,
+        type: 1,
+        key: 1
+      }),
+      () => db.collection(collections.TX_NOTES).createIndex({
+        walletId: 1,
+        txid: 1
+      }),
+      () => db.collection(collections.PREFERENCES).createIndex({
+        walletId: 1
+      }),
+      () => db.collection(collections.FIAT_RATES2).createIndex({
+        coin: 1,
+        code: 1,
+        ts: 1
+      }),
+      () => db.collection(collections.PUSH_NOTIFICATION_SUBS).createIndex({
+        copayerId: 1
+      }),
+      () => db.collection(collections.TX_CONFIRMATION_SUBS).createIndex({
+        copayerId: 1,
+        txid: 1
+      }),
+      () => db.collection(collections.TX_CONFIRMATION_SUBS).createIndex({
+        isActive: 1,
+        txid: 1,
+        copayerId: 1
+      }),
+      () => db.collection(collections.TX_CONFIRMATION_SUBS).createIndex(
+        {
+          isActive: 1,
+          chain: 1,
+          network: 1,
+          createdOn: 1
+        },
+        { partialFilterExpression: { chain: { $exists: true } } }
+      ),
+      () => db.collection(collections.SESSIONS).createIndex({
+        copayerId: 1
+      }),
+      () => db.collection(collections.TSS_KEYGEN).createIndex({
+        id: 1
+      }, { unique: true }),
+      () => db.collection(collections.TSS_SIGN).createIndex({
+        id: 1
+      }, { unique: true }),
+      () => db.collection(collections.ONRAMP_WEBHOOK_EVENTS).createIndex({
+        partner: 1,
+        env: 1,
+        externalId: 1,
+        updatedAt: -1
+      }),
+      () => db.collection(collections.ONRAMP_WEBHOOK_EVENTS).createIndex({
+        expiresAt: 1
+      }, { expireAfterSeconds: 0 })
+    ].map(async createIndex => createIndex()));
+
+    const failures = results.filter(r => r.status === 'rejected').map(r => r.reason);
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, `Unable to create ${failures.length} DB indexes`);
+    logger.info('DB indexes ready');
   }
 
   connect(opts, cb) {
@@ -242,13 +257,29 @@ export class Storage {
         logger.error('Unable to connect to the mongoDB. Check the credentials.');
         return cb(err);
       }
-      this.db = client.db(config.dbname);
-      this.client = client;
+      const db = client.db(config.dbname);
 
       logger.info(`Connection established to db: ${config.uri}`);
 
-      Storage.createIndexes(this.db);
-      return cb();
+      // cb runs on its own tick, outside the promise chain and the driver's
+      // callbacks: an exception thrown by the caller (WalletService.initialize
+      // rethrows init errors) must reach the process as an uncaught exception,
+      // not be mistaken for an index failure that calls cb a second time.
+      Storage.createIndexes(db).then(
+        () => process.nextTick(() => {
+          // Only now may the `if (this.db)` guard treat this storage as connected.
+          this.db = db;
+          this.client = client;
+          return cb();
+        }),
+        indexErr => process.nextTick(() => {
+          logger.error('Unable to create DB indexes: %o', indexErr);
+          client.close(closeErr => {
+            if (closeErr) logger.error('Unable to close the mongoDB connection: %o', closeErr);
+            process.nextTick(cb, indexErr || new Error('Unable to create DB indexes'));
+          });
+        })
+      );
     });
   }
 
@@ -257,7 +288,7 @@ export class Storage {
       this.client.close(err => {
         if (err) return cb(err);
         this.db = null;
-        this.client = null;
+        this.client = undefined;
         return cb();
       });
     } else {

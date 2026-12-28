@@ -45,6 +45,47 @@ describe('BWS process lifecycle', function() {
     expect(result.stderr).not.to.include('BWS fatal error');
   });
 
+  function runBwsWithPendingIndexes(settle: string) {
+    // Real initialization against a fake MongoDB whose index builds stay
+    // pending until `settle` runs; listen() only reports that it was reached.
+    return spawnSync(process.execPath, ['-e', `
+      const http = require('http');
+      const mongodb = require(${JSON.stringify(require.resolve('mongodb'))});
+      const config = require(${JSON.stringify(require.resolve('../src/config'))}).default;
+      config.cluster = false;
+      config.messageBrokerOpts = {};
+      const pending = [];
+      const db = { collection: () => ({ createIndex: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) }) };
+      mongodb.MongoClient.connect = (uri, opts, cb) => cb(null, { db: () => db, close: cb => cb() });
+      http.Server.prototype.listen = function() { console.log('LISTENING'); process.exit(0); };
+      require(${JSON.stringify(require.resolve('../src/bws'))});
+      setTimeout(() => {
+        console.log('SETTLING ' + pending.length);
+        ${settle}
+      }, 1000);
+      setTimeout(() => {}, 5000);
+    `], {
+      encoding: 'utf8',
+      timeout: 10000,
+      env: { ...process.env, BITCORE_CONFIG_PATH: '/nonexistent', BWS_CONFIG_PATH: '/nonexistent', BWS_PORT: '0' }
+    });
+  }
+
+  it('should not listen until the database indexes are ready', function() {
+    const result = runBwsWithPendingIndexes('pending.forEach(p => p.resolve());');
+    expect(result.error).to.equal(undefined);
+    expect(result.status, result.stderr).to.equal(0);
+    expect(result.stdout).to.match(/SETTLING [1-9]\d*\n(.*\n)*LISTENING/);
+  });
+
+  it('should exit without listening when a database index cannot be created', function() {
+    const result = runBwsWithPendingIndexes('pending.forEach((p, i) => i ? p.resolve() : p.reject(new Error("index conflict")));');
+    expect(result.error).to.equal(undefined);
+    expect(result.status).to.equal(1);
+    expect(result.stdout).to.include('SETTLING').and.not.include('LISTENING');
+    expect(result.stderr).to.include('BWS fatal error').and.include('index conflict');
+  });
+
   for (const exitCode of [0, 23]) {
     it(`should let the Docker launcher exit with BWS status ${exitCode}`, async function() {
       const dir = mkdtempSync(path.join(tmpdir(), 'bws-launcher-'));

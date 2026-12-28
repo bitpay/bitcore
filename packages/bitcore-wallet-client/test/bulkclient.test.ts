@@ -32,10 +32,7 @@ describe('Bulk Client', function() {
       db = database;
       connection = conn;
       storage = new Storage({ db });
-      Storage.createIndexes(db);
-      helpers.finishIndexCreation(db)
-        .then(() => done())
-        .catch(done);
+      Storage.createIndexes(db).then(() => done(), done);
     });
   });
 

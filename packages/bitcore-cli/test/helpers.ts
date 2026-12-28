@@ -68,7 +68,7 @@ export async function startBws() {
   if (!storage) {
     storage = new Storage({ db });
   }
-  Storage.createIndexes(db);
+  await Storage.createIndexes(db);
   expressApp = new ExpressApp();
   return new Promise<{ storage: InstanceType<typeof Storage> }>(resolve => {
     expressApp.start(

@@ -54,30 +54,31 @@ describe('TSS', function() {
   before(function(done) {
     helpers.newDb(null, (err, database, connection) => {
       dbConnection = connection;
+      if (err) return done(err);
       db = database;
       storage = new BWS.Storage({ db });
-      BWS.Storage.createIndexes(db);
+      BWS.Storage.createIndexes(db).then(() => {
+        const expressApp = new BWS.ExpressApp();
+        expressApp.start(
+          {
+            ignoreRateLimiter: true,
+            storage: storage,
+            blockchainExplorer: blockchainExplorerMock,
+            disableLogs: true,
+            doNotCheckV8: true
+          },
+          () => {
+            app = expressApp.app;
 
-      const expressApp = new BWS.ExpressApp();
-      expressApp.start(
-        {
-          ignoreRateLimiter: true,
-          storage: storage,
-          blockchainExplorer: blockchainExplorerMock,
-          disableLogs: true,
-          doNotCheckV8: true
-        },
-        () => {
-          app = expressApp.app;
-
-          if (!process.env.BWC_SHOW_LOGS) {
-            sandbox.stub(log, 'warn');
-            sandbox.stub(log, 'info');
-            sandbox.stub(log, 'error');
+            if (!process.env.BWC_SHOW_LOGS) {
+              sandbox.stub(log, 'warn');
+              sandbox.stub(log, 'info');
+              sandbox.stub(log, 'error');
+            }
+            done();
           }
-          done();
-        }
-      );
+        );
+      }, done);
     });
   });
 
