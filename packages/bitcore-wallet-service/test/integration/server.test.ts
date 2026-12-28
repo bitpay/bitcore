@@ -12544,6 +12544,67 @@ describe('Wallet service', function() {
       });
     });
 
+    it('should not check the whole wallet when creating an address', async function() {
+      delete server.checkWalletSync; // use the real one, not the helper's stub
+      blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
+      const walletCheck = sinon.spy(server.storage, 'walletCheck');
+      try {
+        blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+        await util.promisify(server.createAddress).call(server, {});
+        walletCheck.called.should.equal(false);
+        blockchainExplorer.getCheckData.called.should.equal(false);
+        blockchainExplorer.addAddresses.calledOnce.should.equal(true);
+
+        // the check still runs, and resyncs, on getBalance
+        await util.promisify(server.getBalance).call(server, {});
+        walletCheck.called.should.equal(true);
+        blockchainExplorer.register.calledTwice.should.equal(true);
+      } finally {
+        walletCheck.restore();
+      }
+    });
+
+    it('should not resync the wallet if the check request fails', async function() {
+      delete server.checkWalletSync; // use the real one, not the helper's stub
+      blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
+      await util.promisify(server.createAddress).call(server, {});
+      blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, new Error('timeout'));
+      await util.promisify(server.getBalance).call(server, {});
+      blockchainExplorer.getCheckData.calledOnce.should.equal(true);
+      blockchainExplorer.register.calledOnce.should.equal(true);
+      blockchainExplorer.addAddresses.calledOnce.should.equal(true);
+    });
+
+    it('should resync the wallet if the check request says the wallet is not found', async function() {
+      delete server.checkWalletSync; // use the real one, not the helper's stub
+      blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
+      const address1 = await util.promisify(server.createAddress).call(server, {});
+      const address2 = await util.promisify(server.createAddress).call(server, {});
+      await helpers.stubCheckData(blockchainExplorer, server, false);
+      // same shape as the request library's StatusCodeError
+      const notFound = Object.assign(new Error('404 - "Wallet not found"'), { statusCode: 404, error: 'Wallet not found' });
+      blockchainExplorer.getCheckData.onFirstCall().callsArgWith(1, notFound);
+      blockchainExplorer.addAddresses.resetHistory();
+
+      await util.promisify(server.getBalance).call(server, {});
+      blockchainExplorer.getCheckData.calledTwice.should.equal(true);
+      blockchainExplorer.register.calledTwice.should.equal(true);
+      blockchainExplorer.addAddresses.calledOnce.should.equal(true);
+      blockchainExplorer.addAddresses.getCall(0).args[1].should.have.members([address1.address, address2.address]);
+    });
+
+    it('should not resync the wallet if the server does not support the check', async function() {
+      delete server.checkWalletSync; // use the real one, not the helper's stub
+      blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
+      await util.promisify(server.createAddress).call(server, {});
+      const unsupported = Object.assign(new Error('404 - "Not Found"'), { statusCode: 404, error: 'Not Found' });
+      blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, unsupported);
+      await util.promisify(server.getBalance).call(server, {});
+      blockchainExplorer.getCheckData.calledOnce.should.equal(true);
+      blockchainExplorer.register.calledOnce.should.equal(true);
+      blockchainExplorer.addAddresses.calledOnce.should.equal(true);
+    });
+
     it.skip('TODO:  should sync address in batch', function(done) { });
   });
 
