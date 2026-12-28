@@ -1755,8 +1755,8 @@ export class WalletService implements IWalletService {
               return cb(null, address);
             }
           );
-        },
-        true
+        }
+        // No sync check here: it reads every address of the wallet. getBalance does it.
       );
     };
 
@@ -4389,10 +4389,11 @@ export class WalletService implements IWalletService {
 
       this.storage.walletCheck({ walletId: wallet.id }).then((localCheck: { sum: number }) => {
         bc.getCheckData(wallet, (err, serverCheck) => {
-          // If there is an error, just ignore it (server does not support walletCheck)
+          // The check couldn't be done (e.g. server does not support walletCheck). syncWallet ignores this error;
+          // without it, it would take the missing result for a mismatch and resync the wallet.
           if (err) {
             this.logw('Error at bitcore WalletCheck, ignoring:', err);
-            return cb();
+            return cb(err);
           }
 
           const isOK = serverCheck.sum == localCheck.sum;
@@ -4467,7 +4468,7 @@ export class WalletService implements IWalletService {
             if (skipCheck || doNotCheckV8) return cb();
 
             this.checkWalletSync(bc, wallet, false, (err, isOK) => {
-              // ignore err
+              // couldn't check, so there's no known mismatch to resync for
               if (err) return cb();
 
               if (isOK) return cb();

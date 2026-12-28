@@ -12544,6 +12544,37 @@ describe('Wallet service', function() {
       });
     });
 
+    it('should not check the whole wallet when creating an address', async function() {
+      delete server.checkWalletSync; // use the real one, not the helper's stub
+      blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
+      const walletCheck = sinon.spy(server.storage, 'walletCheck');
+      try {
+        blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+        await util.promisify(server.createAddress).call(server, {});
+        walletCheck.called.should.equal(false);
+        blockchainExplorer.getCheckData.called.should.equal(false);
+        blockchainExplorer.addAddresses.calledOnce.should.equal(true);
+
+        // the check still runs, and resyncs, on getBalance
+        await util.promisify(server.getBalance).call(server, {});
+        walletCheck.called.should.equal(true);
+        blockchainExplorer.register.calledTwice.should.equal(true);
+      } finally {
+        walletCheck.restore();
+      }
+    });
+
+    it('should not resync the wallet if the check request fails', async function() {
+      delete server.checkWalletSync; // use the real one, not the helper's stub
+      blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
+      await util.promisify(server.createAddress).call(server, {});
+      blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, new Error('timeout'));
+      await util.promisify(server.getBalance).call(server, {});
+      blockchainExplorer.getCheckData.calledOnce.should.equal(true);
+      blockchainExplorer.register.calledOnce.should.equal(true);
+      blockchainExplorer.addAddresses.calledOnce.should.equal(true);
+    });
+
     it.skip('TODO:  should sync address in batch', function(done) { });
   });
 

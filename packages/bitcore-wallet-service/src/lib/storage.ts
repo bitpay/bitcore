@@ -153,6 +153,13 @@ export class Storage {
       walletId: 1,
       address: 1
     });
+    db.collection(collections.ADDRESSES).createIndex(
+      {
+        walletId: 1,
+        beRegistered: 1
+      },
+      { background: true } // only matters before MongoDB 4.2, where a foreground build locks the database
+    );
     db.collection(collections.EMAIL_QUEUE).createIndex({
       id: 1
     });
