@@ -17,6 +17,10 @@ router.post('/', async function(req: Request, res: Response) {
   try {
     const { chain, network } = req.params;
     const { name, pubKey, path, singleAddress } = req.body;
+    // pubKey goes straight into a query; an object here would be read as query operators
+    if (typeof pubKey !== 'string') {
+      return res.status(400).send('Invalid pubKey');
+    }
 
     const existingWallet = await ChainStateProvider.getWallet({
       chain,

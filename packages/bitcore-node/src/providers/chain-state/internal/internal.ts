@@ -340,8 +340,26 @@ export class InternalStateProvider implements IChainStateService {
     const { chain, network, pubKey, res } = params;
     const wallet = await WalletStorage.collection.findOne({ pubKey });
     const walletId = wallet!._id!;
-    const query = { chain, network, wallets: walletId, spentHeight: { $gte: SpentHeightIndicators.minimum } };
+    // 'wallets.0' matches the wallets index's partial filter; without it the planner can't use that index
+    const query = {
+      chain,
+      network,
+      wallets: walletId,
+      'wallets.0': { $exists: true },
+      spentHeight: { $gte: SpentHeightIndicators.minimum }
+    };
     const cursor = CoinStorage.collection.find(query).addCursorFlag('noCursorTimeout', true);
+    // close() resolves a promise; disposeOnce keeps it observed and single-shot
+    const closeCursor = disposeOnce(
+      async () => { await cursor.close(); },
+      err => logger.warn(`Failed to close ${this.chain} missing wallet addresses cursor: %o`, err)
+    );
+    // stop the server-side scan if the client goes away before it finishes
+    res.on('close', closeCursor);
+    // close already fired if the client left while the wallet was being looked up
+    if (res.destroyed) {
+      closeCursor();
+    }
     const seen = {};
     const stringifyWallets = (wallets: Array<ObjectId>) => wallets.map(w => w.toHexString());
     const allMissingAddresses = new Array<string>();
