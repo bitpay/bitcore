@@ -12545,7 +12545,7 @@ describe('Wallet service', function() {
     });
 
     it('should not check the whole wallet when creating an address', async function() {
-      delete server.checkWalletSync; // use the real one, not the helper's stub
+      delete (server as Partial<WalletService>).checkWalletSync; // use the real one, not the helper's stub
       blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
       const walletCheck = sinon.spy(server.storage, 'walletCheck');
       try {
@@ -12565,7 +12565,7 @@ describe('Wallet service', function() {
     });
 
     it('should not resync the wallet if the check request fails', async function() {
-      delete server.checkWalletSync; // use the real one, not the helper's stub
+      delete (server as Partial<WalletService>).checkWalletSync; // use the real one, not the helper's stub
       blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
       await util.promisify(server.createAddress).call(server, {});
       blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, new Error('timeout'));
@@ -12576,7 +12576,7 @@ describe('Wallet service', function() {
     });
 
     it('should resync the wallet if the check request says the wallet is not found', async function() {
-      delete server.checkWalletSync; // use the real one, not the helper's stub
+      delete (server as Partial<WalletService>).checkWalletSync; // use the real one, not the helper's stub
       blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
       const address1 = await util.promisify(server.createAddress).call(server, {});
       const address2 = await util.promisify(server.createAddress).call(server, {});
@@ -12594,7 +12594,7 @@ describe('Wallet service', function() {
     });
 
     it('should not resync the wallet if the server does not support the check', async function() {
-      delete server.checkWalletSync; // use the real one, not the helper's stub
+      delete (server as Partial<WalletService>).checkWalletSync; // use the real one, not the helper's stub
       blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
       await util.promisify(server.createAddress).call(server, {});
       const unsupported = Object.assign(new Error('404 - "Not Found"'), { statusCode: 404, error: 'Not Found' });
