@@ -35,7 +35,7 @@ export interface ITssSigMessageObject {
 
 export interface ITssSigGenModel {
   /**
-   * The ID of the TSS signature generation session. Unique only within the owning wallet.
+   * The ID of the TSS signature generation session. Unique within the owning wallet.
    */
   id: string;
   /**
