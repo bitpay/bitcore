@@ -4,13 +4,82 @@ import * as chai from 'chai';
 import 'chai/register-should';
 import mongodb from 'mongodb';
 import sinon from 'sinon';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import util from 'util';
+import logger from '../src/lib/logger';
 import { Storage } from '../src/lib/storage';
 import * as Model from '../src/lib/model';
 import config from './test-config';
 import helpers from './integration/helpers';
 
 const should = chai.should();
+
+describe('Storage.createIndexes for tss_sign', function() {
+  const sandbox = sinon.createSandbox();
+  let createIndex: sinon.SinonStub;
+  let dropIndex: sinon.SinonStub;
+  let warn: sinon.SinonStub;
+  let error: sinon.SinonStub;
+
+  beforeEach(function() {
+    createIndex = sandbox.stub().resolves();
+    dropIndex = sandbox.stub().resolves();
+    warn = sandbox.stub(logger, 'warn');
+    error = sandbox.stub(logger, 'error');
+  });
+
+  afterEach(function() {
+    sandbox.restore();
+  });
+
+  function startIndexCreation() {
+    const db = {
+      collection: name => name === Storage.collections.TSS_SIGN
+        ? { createIndex, dropIndex }
+        : { createIndex: async () => {} }
+    };
+    should.not.exist(Storage.createIndexes(db));
+    return nextTurn();
+  }
+
+  it('should return immediately and keep id_1 until the unique wallet index is ready', async function() {
+    let finishBuild: () => void;
+    createIndex.returns(new Promise<void>(resolve => { finishBuild = resolve; }));
+    await startIndexCreation();
+    sinon.assert.calledOnceWithExactly(createIndex, { walletId: 1, id: 1 }, { unique: true });
+    sinon.assert.notCalled(dropIndex);
+
+    finishBuild();
+    await nextTurn();
+    sinon.assert.calledOnceWithExactly(dropIndex, 'id_1');
+  });
+
+  it('should report a failed build and leave id_1 in place', async function() {
+    const err = new Error('index build failed');
+    createIndex.rejects(err);
+    await startIndexCreation();
+    sinon.assert.notCalled(dropIndex);
+    sinon.assert.calledWith(error, sinon.match.string, err);
+  });
+
+  for (const code of [26, 27]) {
+    it(`should ignore a missing collection or index when dropping id_1 (code ${code})`, async function() {
+      dropIndex.rejects({ code });
+      await startIndexCreation();
+      sinon.assert.calledOnce(dropIndex);
+      sinon.assert.notCalled(warn);
+      sinon.assert.notCalled(error);
+    });
+  }
+
+  it('should warn if dropping id_1 fails unexpectedly', async function() {
+    const err = new Error('drop failed');
+    dropIndex.rejects(err);
+    await startIndexCreation();
+    sinon.assert.calledWith(warn, sinon.match.string, err);
+    sinon.assert.notCalled(error);
+  });
+});
 
 describe('Storage', function() {
   let client: mongodb.MongoClient;

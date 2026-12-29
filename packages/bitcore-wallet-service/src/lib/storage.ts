@@ -92,7 +92,7 @@ export class Storage {
     this.db = opts.db;
   }
 
-  static createIndexes(db) {
+  static createIndexes(db: Db) {
     logger.info('Creating DB indexes');
     if (!db.collection) {
       logger.error('DB not ready: [storage.ts] no db.collection');
@@ -203,18 +203,21 @@ export class Storage {
     db.collection(collections.TSS_KEYGEN).createIndex({
       id: 1
     }, { unique: true });
-    // Session IDs are unique per wallet, not globally: wallets can share proposal IDs and messages to sign
-    db.collection(collections.TSS_SIGN).createIndex({
-      walletId: 1,
-      id: 1
-    }, { unique: true });
-    // The former global unique index on the session ID alone would refuse a second wallet's session with the same ID
-    db.collection(collections.TSS_SIGN).dropIndex('id_1').catch(err => {
-      // IndexNotFound / NamespaceNotFound: already dropped, or no collection yet
-      if (![27, 26].includes(err?.code)) {
-        logger.warn('Failed to drop the former tss_sign id index: %o', err);
-      }
-    });
+    const tssSign = db.collection(collections.TSS_SIGN);
+    tssSign.createIndex({ walletId: 1, id: 1 }, { unique: true })
+      .then(
+        // onfulfilled - new index successfully created, remove old index
+        () => tssSign.dropIndex('id_1').catch(err => {
+          // IndexNotFound / NamespaceNotFound
+          if (![27, 26].includes(err?.code)) {
+            logger.warn('Failed to drop the former tss_sign id index: %o', err);
+          }
+        }),
+        // onrejected - new index creation failed
+        err => {
+          logger.error('Failed to create the tss_sign walletId/id index: %o', err);
+        }
+      );
     db.collection(collections.ONRAMP_WEBHOOK_EVENTS).createIndex({
       partner: 1,
       env: 1,
