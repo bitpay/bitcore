@@ -9,6 +9,7 @@ import BWS from '../../src/index';
 import helpers from './helpers';
 import * as TestData from '../testdata';
 import { TssKeyGen } from '../../src/lib/tss';
+import { WalletService } from '../../src/lib/server';
 import { TssSigGenModel } from '../../src/lib/model/tsssign';
 import { TssKeyGenModel } from '../../src/lib/model/tsskeygen';
 import { Common } from '../../src/lib/common/index';
@@ -1202,26 +1203,38 @@ describe('TSS', function() {
 
   describe('Signing', function() {
     // party 0 & 1 are signing; party 2 is a wallet copayer who is not part of the signing session
-    const sigMessage = (partyId: number) => ({
+    const sigMessage = (partyId: number, auth = partyAuth(partyId)) => ({
       round: 0,
       partyId,
-      publicKey: authPubKey(partyId),
+      publicKey: auth.privKey.publicKey.toString(),
       broadcastMessages: [],
       p2pMessages: []
     });
 
-    const createSigSession = async (opts: { timeLimit?: number } = {}) => {
+    /** A round message with a broadcast signed by the party's auth key, as round 0 always has */
+    const broadcastMessage = (partyId: number, round = 0, auth = partyAuth(partyId)) => ({
+      ...sigMessage(partyId, auth),
+      round,
+      broadcastMessages: [{
+        from: partyId,
+        payload: tssUtils.detachSignData(Buffer.from(`round ${round} from party ${partyId}`), auth.privKey)
+      }]
+    });
+
+    /** Store a session of parties 0 and 1 directly in the db, by default in the wallet of `partyAuth`'s copayers */
+    const createSigSession = async (opts: { timeLimit?: number; walletId?: string; auth?: (partyId: number) => Auth } = {}) => {
+      const { walletId = 'test', auth = partyAuth } = opts;
       const doc = TssSigGenModel.create({
         id: SESSION_ID,
-        walletId: 'test',
-        message: sigMessage(0) as any,
+        walletId,
+        message: sigMessage(0, auth(0)) as any,
         m: 2,
-        copayerId: copayerIds[0],
+        copayerId: auth(0).copayerId,
         version: 1.1,
         timeLimit: opts.timeLimit
       });
-      doc.participants.push({ partyId: 1, copayerId: copayerIds[1] });
-      doc.rounds[0].push({ fromPartyId: 1, messages: sigMessage(1) as any });
+      doc.participants.push({ partyId: 1, copayerId: auth(1).copayerId });
+      doc.rounds[0].push({ fromPartyId: 1, messages: sigMessage(1, auth(1)) as any });
       await storage.storeTssSigSession({ doc });
     };
 
@@ -1237,16 +1250,6 @@ describe('TSS', function() {
 
     describe('POST /v1/tss/sign/:id', function() {
       const path = `/v1/tss/sign/${SESSION_ID}`;
-
-      /** A round message with a broadcast signed by the party's auth key, as round 0 always has */
-      const broadcastMessage = (partyId: number, round = 0) => ({
-        ...sigMessage(partyId),
-        round,
-        broadcastMessages: [{
-          from: partyId,
-          payload: tssUtils.detachSignData(Buffer.from(`round ${round} from party ${partyId}`), parties[partyId].authKey)
-        }]
-      });
 
       it('should error if session is expired', async function() {
         await createSigSession({ timeLimit: 1 });
@@ -1607,6 +1610,95 @@ describe('TSS', function() {
       it('should error if the request signature is invalid', async function() {
         const res = await post(path, { signature }, { copayerId: copayerIds[0], privKey: randomKey() });
         expectError(res, 401, 'NOT_AUTHORIZED', 'Invalid signature');
+      });
+    });
+
+    describe('another wallet using the same session ID', function() {
+      // Clients choose session IDs, from a proposal ID or a message, so independent wallets can choose the same one
+      const OTHER_WALLET_ID = 'other';
+      const path = `/v1/tss/sign/${SESSION_ID}`;
+      const otherKeys = [randomKey(), randomKey()];
+      /** Copayers of another wallet. Party IDs are per wallet, so it has parties 0 and 1 too. */
+      const otherAuth = (partyId: number): Auth => ({ copayerId: `otherCopayer${partyId}`, privKey: otherKeys[partyId] });
+      const fetchSession = (walletId: string) => storage.fetchTssSigSession({ walletId, id: SESSION_ID });
+
+      beforeEach(async function() {
+        await storage.db.collection(BWS.Storage.collections.COPAYERS_LOOKUP).insertMany([0, 1].map(partyId => ({
+          copayerId: otherAuth(partyId).copayerId,
+          walletId: OTHER_WALLET_ID,
+          requestPubKey: otherAuth(partyId).privKey.publicKey.toString(),
+        })));
+      });
+
+      const startInThisWallet = () => post(path, { message: broadcastMessage(0), m: 2, version: 1.1 }, partyAuth(0));
+      // Party 1 is the slot this wallet's second signer has yet to fill
+      const startInOtherWallet = () => post(path, { message: broadcastMessage(1, 0, otherAuth(1)), m: 2, version: 1.1 }, otherAuth(1));
+
+      for (const [first, starts] of [
+        ['this wallet', [startInThisWallet, startInOtherWallet]],
+        ['the other wallet', [startInOtherWallet, startInThisWallet]]
+      ] as const) {
+        it(`should give each wallet its own session when ${first} starts first`, async function() {
+          for (const start of starts) {
+            const res = await start();
+            res.status.should.equal(200, res.text);
+          }
+          const res = await post(path, { message: broadcastMessage(1), version: 1.1 }, partyAuth(1));
+          res.status.should.equal(200, res.text);
+
+          (await fetchSession('test')).participants.should.deep.equal([
+            { partyId: 0, copayerId: copayerIds[0] },
+            { partyId: 1, copayerId: copayerIds[1] }
+          ]);
+          (await fetchSession(OTHER_WALLET_ID)).participants.should.deep.equal([
+            { partyId: 1, copayerId: otherAuth(1).copayerId }
+          ]);
+        });
+      }
+
+      it('should answer the other wallet\'s copayers as if the session did not exist', async function() {
+        await createSigSession();
+        const session = await fetchSession('test');
+        const auth = otherAuth(1);
+
+        expectError(await get(`${path}/0?maxWaitTime=0`, auth), 400, 'TSS_SESSION_NOT_FOUND');
+        expectError(await post(path, { message: broadcastMessage(1, 1, auth), version: 1.1 }, auth), 400, 'TSS_SESSION_NOT_FOUND');
+        expectError(await post(`${path}/store`, { signature: { r: '0x01', s: '0x02', v: 0, pubKey: 'other' } }, auth), 400, 'TSS_SESSION_NOT_FOUND');
+
+        (await fetchSession('test')).should.deep.equal(session);
+        ((await fetchSession(OTHER_WALLET_ID)) == null).should.equal(true);
+      });
+
+      it('should keep rounds, notifications and signatures within each wallet\'s session', async function() {
+        await createSigSession();
+        await createSigSession({ walletId: OTHER_WALLET_ID, auth: otherAuth });
+        const wallets = [
+          { walletId: 'test', auth: partyAuth, signature: { r: '0x01', s: '0x02', v: 0, pubKey: 'this' } },
+          { walletId: OTHER_WALLET_ID, auth: otherAuth, signature: { r: '0x03', s: '0x04', v: 1, pubKey: 'other' } }
+        ];
+        // Pollers subscribe to a session's updates by wallet, so each notification must name the session's wallet
+        const send = sandbox.spy(WalletService.getMessageBroker(), 'send');
+
+        for (const { walletId, auth } of wallets) {
+          const res = await post(path, { message: broadcastMessage(0, 1, auth(0)), version: 1.1 }, auth(0));
+          res.status.should.equal(200, res.text);
+          send.lastCall.args[0].should.deep.equal({ type: 'TssSigMessage', id: SESSION_ID, walletId });
+        }
+        for (const { walletId, auth } of wallets) {
+          (await fetchSession(walletId)).rounds[1].map(r => r.messages.publicKey).should.deep.equal([auth(0).privKey.publicKey.toString()]);
+          const res = await get(`${path}/0?maxWaitTime=0`, auth(0));
+          res.status.should.equal(200, res.text);
+          JSON.parse(res.text).participants.should.deep.equal([auth(1).copayerId]);
+        }
+
+        const [thisWallet, otherWallet] = wallets;
+        (await post(`${path}/store`, { signature: thisWallet.signature }, partyAuth(0))).status.should.equal(200);
+        ((await fetchSession(OTHER_WALLET_ID)).signature == null).should.equal(true);
+        // A mismatch error here would mean the signature was checked against the other wallet's session
+        (await post(`${path}/store`, { signature: otherWallet.signature }, otherAuth(0))).status.should.equal(200);
+        for (const { walletId, signature } of wallets) {
+          (await fetchSession(walletId)).signature.should.deep.equal(signature);
+        }
       });
     });
   });

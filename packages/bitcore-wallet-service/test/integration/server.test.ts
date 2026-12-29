@@ -17,6 +17,7 @@ import { Common } from '../../src/lib/common';
 import logger from '../../src/lib/logger';
 import * as Model from '../../src/lib/model';
 import { TssKeyGenModel } from '../../src/lib/model/tsskeygen';
+import { TssSigGenModel } from '../../src/lib/model/tsssign';
 import { BCHAddressTranslator } from '../../src/lib/bchaddresstranslator';
 import * as TestData from '../testdata';
 import helpers from './helpers';
@@ -10787,6 +10788,23 @@ describe('Wallet service', function() {
       });
 
     });
+    it('should get its own wallet\'s proposal when another wallet has one with the same ID', async function() {
+      const { server: otherServer, wallet: otherWallet } = await helpers.createAndJoinWallet(1, 1, { offset: 3 });
+      await helpers.stubUtxos(otherServer, otherWallet, 1);
+      const otherTxp = await helpers.createAndPublishTx(otherServer, {
+        txProposalId: txpid,
+        outputs: [{ toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7', amount: 0.3e8 }],
+        feePerKb: 100e2
+      }, TestData.copayers[3].privKey_1H_0);
+      otherTxp.id.should.equal(txpid);
+
+      for (const [walletServer, walletId, amount] of [[server, wallet.id, 0.5e8], [otherServer, otherWallet.id, 0.3e8]] as const) {
+        const txp = await util.promisify(walletServer.getTx).call(walletServer, { txProposalId: txpid });
+        txp.walletId.should.equal(walletId);
+        txp.outputs.map(output => output.amount).should.deep.equal([amount]);
+      }
+    });
+
     it('should fail to get non-existent transaction proposal', function(done) {
       server.getTx({
         txProposalId: 'dummy'
@@ -11424,6 +11442,31 @@ describe('Wallet service', function() {
           done();
         });
       });
+    });
+
+    it('should remove only its own wallet\'s signing sessions when another wallet has a proposal with the same ID', async function() {
+      const { server: otherServer, wallet: otherWallet } = await helpers.createAndJoinWallet(1, 1, { offset: 3 });
+      await helpers.stubUtxos(otherServer, otherWallet, 1);
+      await helpers.createAndPublishTx(otherServer, {
+        txProposalId: txp.id,
+        outputs: [{ toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7', amount: 0.3e8 }],
+        feePerKb: 100e2
+      }, TestData.copayers[3].privKey_1H_0);
+
+      // Signing sessions are named after their proposal, so both wallets have one with this ID.
+      // The other wallet's is stored first, so a removal by ID alone would find it first.
+      const id = `${txp.id}:input0`;
+      for (const walletId of [otherWallet.id, wallet.id]) {
+        const message = { round: 0, partyId: 0, publicKey: 'key', broadcastMessages: [], p2pMessages: [] };
+        const doc = TssSigGenModel.create({ id, walletId, message, m: 2, copayerId: 'copayer', version: 1.1 });
+        await server.storage.storeTssSigSession({ doc });
+      }
+
+      await util.promisify(server.removePendingTx).call(server, { txProposalId: txp.id });
+
+      should.not.exist(await server.storage.fetchTssSigSession({ walletId: wallet.id, id }));
+      should.exist(await server.storage.fetchTssSigSession({ walletId: otherWallet.id, id }));
+      (await util.promisify(otherServer.getTx).call(otherServer, { txProposalId: txp.id })).walletId.should.equal(otherWallet.id);
     });
 
     it('should allow creator to remove a signed TX by himself', function(done) {

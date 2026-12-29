@@ -44,7 +44,10 @@ describe('WalletService#removePendingTx', function() {
 
     await remove();
 
-    assert.deepStrictEqual(removeSession.args.map(([arg]) => arg.id), [`${txp.id}:input0`, `${txp.id}:input1`]);
+    assert.deepStrictEqual(removeSession.args.map(([arg]) => arg), [
+      { walletId: 'wallet', id: `${txp.id}:input0` },
+      { walletId: 'wallet', id: `${txp.id}:input1` }
+    ]);
     sinon.assert.calledOnceWithExactly(notify, 'TxProposalRemoved', txp, sinon.match.func);
   });
 
@@ -57,7 +60,10 @@ describe('WalletService#removePendingTx', function() {
 
     await remove();
 
-    assert.deepStrictEqual(removeSession.args.map(([arg]) => arg.id), [`${txp.id}:input0`, `${txp.id}:input1`]);
+    assert.deepStrictEqual(removeSession.args.map(([arg]) => arg), [
+      { walletId: 'wallet', id: `${txp.id}:input0` },
+      { walletId: 'wallet', id: `${txp.id}:input1` }
+    ]);
   });
 
   it('does not remove sessions or notify copayers when removing the proposal fails', async function() {

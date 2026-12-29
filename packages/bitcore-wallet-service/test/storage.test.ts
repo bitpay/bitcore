@@ -9,6 +9,7 @@ import util from 'util';
 import logger from '../src/lib/logger';
 import { Storage } from '../src/lib/storage';
 import * as Model from '../src/lib/model';
+import { TssSigGenModel } from '../src/lib/model/tsssign';
 import config from './test-config';
 import helpers from './integration/helpers';
 
@@ -590,6 +591,38 @@ describe('Storage', function() {
     });
 
 
+  });
+
+  describe('TSS signing sessions', function() {
+    const id = 'session';
+    const message = (round: number) => ({ round, partyId: 0, publicKey: 'key', broadcastMessages: [], p2pMessages: [] });
+
+    it('should read and write only the given wallet\'s session when wallets share a session ID', async function() {
+      for (const walletId of ['walletA', 'walletB']) {
+        const doc = TssSigGenModel.create({ id, walletId, message: message(0), m: 1, copayerId: walletId, version: 1.1 });
+        await storage.storeTssSigSession({ doc });
+      }
+      const sessionB = await storage.fetchTssSigSession({ walletId: 'walletB', id });
+      sessionB!.walletId.should.equal('walletB');
+
+      await storage.storeTssSigMessage({ walletId: 'walletA', id, message: message(1), __v: 0 });
+      await storage.storeTssSignature({ walletId: 'walletA', id, signature: { r: 'r', s: 's', v: 0, pubKey: 'pubKey' } });
+      (await storage.fetchTssSigSession({ walletId: 'walletA', id }))!.rounds.length.should.equal(2);
+      (await storage.fetchTssSigSession({ walletId: 'walletB', id }))!.should.deep.equal(sessionB);
+
+      await storage.removeTssSigSession({ walletId: 'walletA', id });
+      should.not.exist(await storage.fetchTssSigSession({ walletId: 'walletA', id }));
+      (await storage.fetchTssSigSession({ walletId: 'walletB', id }))!.should.deep.equal(sessionB);
+
+      const err = await storage.storeTssSigMessage({ walletId: 'walletC', id, message: message(1), __v: 0 }).catch(e => e);
+      err.message.should.match(/^MONGO_DOC_NOT_FOUND/);
+      // Wallet B's session is the only one with this ID now, and it is unsigned, so a write by ID alone would sign it
+      const result = await storage.storeTssSignature({ walletId: 'walletC', id, signature: { r: 'r', s: 's', v: 0, pubKey: 'pubKey' } });
+      result.matchedCount.should.equal(0);
+      result.modifiedCount.should.equal(0);
+      (await storage.fetchTssSigSession({ walletId: 'walletB', id }))!.should.deep.equal(sessionB);
+      should.not.exist(await storage.fetchTssSigSession({ walletId: 'walletC', id }));
+    });
   });
 
   describe('Onramp webhook events', function() {
