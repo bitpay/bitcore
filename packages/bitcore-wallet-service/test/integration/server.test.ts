@@ -9178,6 +9178,42 @@ describe('Wallet service', function() {
       });
     });
 
+    it('should credit a TSS signature only to its own wallet\'s session participants when another wallet shares the session ID', async function() {
+      // The third copayer is left out of the session, so crediting every copayer of the wallet would also fail
+      const { server, wallet } = await helpers.createAndJoinWallet(1, 3);
+      await helpers.stubUtxos(server, wallet, 1);
+      const { id: txid } = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7', amount: 0.5e8 }],
+        feePerKb: 100e2
+      }, TestData.copayers[0].privKey_1H_0);
+      // A TSS wallet signs with its client-derived key. Using the copayer's own key for it keeps these signatures valid.
+      const tssWallet = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+      tssWallet.tssKeyId = 'tss-key';
+      tssWallet.clientDerivedPublicKey = wallet.copayers[0].xPubKey;
+      await util.promisify(server.storage.storeWallet).call(server.storage, tssWallet);
+
+      // Signing sessions are named after their proposal, so another wallet can have one with this ID.
+      // The other wallet's is stored first, so a lookup by ID alone would find it first.
+      const { wallet: otherWallet } = await helpers.createAndJoinWallet(1, 2, { offset: 3 });
+      const id = `${txid}:input0`;
+      const message = { round: 0, partyId: 0, publicKey: 'key', broadcastMessages: [], p2pMessages: [] };
+      for (const { id: walletId, copayers } of [otherWallet, wallet]) {
+        const doc = TssSigGenModel.create({ id, walletId, message, m: 2, copayerId: copayers[0].id, version: 1.1 });
+        doc.participants.push({ partyId: 1, copayerId: copayers[1].id });
+        await server.storage.storeTssSigSession({ doc });
+      }
+
+      const [tx] = await server.getPendingTxsPromise({});
+      const signatures = helpers.clientSign(tx, TestData.copayers[0].xPrivKey_44H_0H_0H);
+      const txp = await util.promisify(server.signTx).call(server, { txProposalId: txid, signatures });
+
+      // A failed participant lookup is only logged, so signing succeeds either way: the actions show whether it worked
+      const expected = [[wallet.copayers[0].id, 'accept'], [wallet.copayers[1].id, 'accept']];
+      txp.actions.map(a => [a.copayerId, a.type]).should.deep.equal(expected);
+      const stored = await util.promisify(server.getTx).call(server, { txProposalId: txid });
+      stored.actions.map(a => [a.copayerId, a.type]).should.deep.equal(expected);
+    });
+
     describe('1-of-1 (BIP44 ETH)', function() {
       let server: WalletService;
       let wallet: Model.Wallet;
