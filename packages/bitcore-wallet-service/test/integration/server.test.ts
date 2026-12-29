@@ -12605,6 +12605,76 @@ describe('Wallet service', function() {
       blockchainExplorer.addAddresses.calledOnce.should.equal(true);
     });
 
+    describe('Address check', function() {
+      // Same formula as storage.walletCheck and bitcore-node's walletCheck
+      const checkSum = (addresses: Iterable<string>) => {
+        let sum = 0;
+        for (const address of addresses) {
+          for (const byte of Buffer.from(address)) sum += byte;
+        }
+        return sum;
+      };
+
+      // Stands in for bitcore-node: it knows the addresses sent to addAddresses and answers the check with their sum
+      let nodeAddresses: Set<string>;
+      const fakeNode = () => {
+        nodeAddresses = new Set();
+        blockchainExplorer.addAddresses = sinon.spy((wallet, addresses, cb) => {
+          for (const address of addresses) nodeAddresses.add(address);
+          cb(null, null);
+        });
+        blockchainExplorer.getCheckData = sinon.spy((wallet, cb) => cb(null, { sum: checkSum(nodeAddresses) }));
+      };
+
+      const createAddress = () => util.promisify(server.createAddress).call(server, {});
+      const getBalance = () => util.promisify(server.getBalance).call(server, {});
+
+      beforeEach(function() {
+        delete (server as Partial<WalletService>).checkWalletSync; // use the real one, not the helper's stub
+        blockchainExplorer.getUtxos = sinon.stub().callsArgWith(2, null, []);
+        fakeNode();
+      });
+
+      it('should not check the whole wallet again while its address count is unchanged', async function() {
+        const walletCheck = sinon.spy(server.storage, 'walletCheck');
+        try {
+          await createAddress();
+          await getBalance();
+          walletCheck.calledOnce.should.equal(true);
+          await getBalance();
+          walletCheck.calledOnce.should.equal(true);
+          blockchainExplorer.register.calledOnce.should.equal(true);
+        } finally {
+          walletCheck.restore();
+        }
+      });
+
+      it('should resync once, then give up, when the sums keep differing', async function() {
+        const address1 = await createAddress();
+        const address2 = await createAddress();
+        blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+        blockchainExplorer.addAddresses.resetHistory();
+
+        await getBalance();
+        blockchainExplorer.getCheckData.calledTwice.should.equal(true);
+        blockchainExplorer.register.calledTwice.should.equal(true);
+        blockchainExplorer.addAddresses.calledOnce.should.equal(true);
+        blockchainExplorer.addAddresses.getCall(0).args[1].should.have.members([address1.address, address2.address]);
+      });
+
+      it('should clear the wallet cache when it resyncs', async function() {
+        await createAddress();
+        await util.promisify(server.storage.storeTxHistoryCacheV8).call(server.storage, wallet.id, 0, [{ txid: 'aa', blockheight: 1 }], 10);
+        const cacheStatus = () => util.promisify(server.storage.getTxHistoryCacheStatusV8).call(server.storage, wallet.id);
+        (await cacheStatus()).tipIndex.should.equal(1);
+        blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+
+        await getBalance();
+        blockchainExplorer.register.calledTwice.should.equal(true);
+        should.not.exist((await cacheStatus()).tipIndex);
+      });
+    });
+
     it.skip('TODO:  should sync address in batch', function(done) { });
   });
 
