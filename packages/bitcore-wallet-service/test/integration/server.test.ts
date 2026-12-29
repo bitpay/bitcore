@@ -13,6 +13,7 @@ import { ChainService } from '../../src/lib/chain/index';
 import config from '../../src/config';
 import { WalletService, UPGRADES } from '../../src/lib/server';
 import { Storage } from '../../src/lib/storage';
+import { Lock } from '../../src/lib/lock';
 import { Common } from '../../src/lib/common';
 import logger from '../../src/lib/logger';
 import * as Model from '../../src/lib/model';
@@ -12672,6 +12673,191 @@ describe('Wallet service', function() {
         await getBalance();
         blockchainExplorer.register.calledTwice.should.equal(true);
         should.not.exist((await cacheStatus()).tipIndex);
+      });
+
+      // Stores the wallet's next address here without sending it to bitcore-node, like createAddress before its sync
+      const storeUnsyncedAddress = async (updateWallet = true) => {
+        const fresh = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+        const address = fresh.createAddress(false);
+        if (updateWallet) {
+          await util.promisify(server.storage.storeAddressAndWallet).call(server.storage, fresh, address);
+        } else {
+          await server.storage.db.collection('addresses').insertOne(address);
+        }
+        return address;
+      };
+
+      describe('addresses created while the wallet is checked', function() {
+        it('should not resync when an address is created and sent between the two sums', async function() {
+          await createAddress();
+          await createAddress();
+          const nodeCheck = blockchainExplorer.getCheckData;
+          blockchainExplorer.getCheckData = sinon.spy((w, cb) => {
+            // another request creates an address after this one read its own sum
+            server.createAddress({}, err => (err ? cb(err) : nodeCheck(w, cb)));
+          });
+          blockchainExplorer.register.resetHistory();
+          blockchainExplorer.addAddresses.resetHistory();
+
+          await getBalance();
+          blockchainExplorer.register.called.should.equal(false);
+          blockchainExplorer.addAddresses.calledOnce.should.equal(true);
+          blockchainExplorer.addAddresses.getCall(0).args[1].length.should.equal(1);
+        });
+
+        it('should not resync when an address was stored but not yet sent when the check started', async function() {
+          await createAddress();
+          const fetchUnsync = server.storage.fetchUnsyncAddresses;
+          let pending;
+          sinon.stub(server.storage, 'fetchUnsyncAddresses').callsFake(function(walletId, cb) {
+            fetchUnsync.call(server.storage, walletId, (err, addresses) => {
+              if (err || pending) return cb(err, addresses);
+              // another request stores an address now and sends it after this request read bitcore-node's sum
+              storeUnsyncedAddress().then(a => { pending = a; cb(null, addresses); }, cb);
+            });
+          });
+          const nodeCheck = blockchainExplorer.getCheckData;
+          blockchainExplorer.getCheckData = sinon.spy((w, cb) => {
+            nodeCheck(w, (err, check) => {
+              // ...and its sync finishes before this request reads its addresses again
+              nodeAddresses.add(pending.address);
+              server.storage.db.collection('addresses').updateOne({ walletId: wallet.id, address: pending.address }, { $set: { beRegistered: true } })
+                .then(() => cb(err, check), cb);
+            });
+          });
+          blockchainExplorer.register.resetHistory();
+
+          try {
+            await getBalance();
+          } finally {
+            (server.storage.fetchUnsyncAddresses as sinon.SinonStub).restore();
+          }
+          blockchainExplorer.register.called.should.equal(false);
+        });
+
+        it('should not resync when an address is stored but not yet sent when the check ends', async function() {
+          await createAddress();
+          const walletCheck = server.storage.walletCheck;
+          // the address document is in, but the wallet's index is not updated yet (storeAddressAndWallet's two writes)
+          let stored = false;
+          sinon.stub(server.storage, 'walletCheck').callsFake(async params => {
+            if (!stored) {
+              stored = true;
+              await storeUnsyncedAddress(false);
+            }
+            return walletCheck.call(server.storage, params);
+          });
+          blockchainExplorer.register.resetHistory();
+
+          try {
+            await getBalance();
+          } finally {
+            (server.storage.walletCheck as sinon.SinonStub).restore();
+          }
+          blockchainExplorer.register.called.should.equal(false);
+        });
+      });
+
+      describe('how often the whole wallet is checked', function() {
+        const setNextCheck = nextCheckOn =>
+          server.storage.db.collection('cache').updateOne({ walletId: wallet.id, type: 'addressChecked', key: null }, { $set: { nextCheckOn } });
+
+        it('should not check the whole wallet again soon after a check passed', async function() {
+          const walletCheck = sinon.spy(server.storage, 'walletCheck');
+          try {
+            await createAddress();
+            await getBalance();
+            walletCheck.calledOnce.should.equal(true);
+
+            await createAddress();
+            await getBalance();
+            walletCheck.calledOnce.should.equal(true);
+
+            await setNextCheck(0);
+            await getBalance();
+            walletCheck.calledTwice.should.equal(true);
+          } finally {
+            walletCheck.restore();
+          }
+        });
+
+        it('should not try to resync again soon after a resync failed', async function() {
+          await createAddress();
+          blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+          await getBalance();
+          blockchainExplorer.register.calledTwice.should.equal(true);
+          blockchainExplorer.getCheckData.calledTwice.should.equal(true);
+
+          await createAddress();
+          await getBalance();
+          blockchainExplorer.register.calledTwice.should.equal(true);
+          blockchainExplorer.getCheckData.calledTwice.should.equal(true);
+
+          await setNextCheck(0);
+          await getBalance();
+          blockchainExplorer.register.callCount.should.equal(3);
+        });
+      });
+
+      describe('resync', function() {
+        const lock = () => (server as unknown as { lock: Lock }).lock;
+        const acquire = (token: string) => new Promise<(cb?: () => void) => void>((resolve, reject) =>
+          lock().acquire(token, { waitTime: 0, lockTime: 60 * 1000 }, (err, release) => (err ? reject(err) : resolve(release!))));
+
+        it('should not resync a wallet that another request is resyncing', async function() {
+          await createAddress();
+          blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+          const release = await acquire('resync-' + wallet.id);
+          await getBalance();
+          blockchainExplorer.register.calledOnce.should.equal(true);
+
+          // once the other resync is done, the next request resyncs
+          await new Promise<void>(resolve => release(resolve));
+          await getBalance();
+          blockchainExplorer.register.calledTwice.should.equal(true);
+
+          // and lets go of the lock when it is done
+          const releaseAgain = await acquire('resync-' + wallet.id);
+          await new Promise<void>(resolve => releaseAgain(resolve));
+        });
+
+        it('should leave the addresses registered while it resyncs the wallet', async function() {
+          await createAddress();
+          await createAddress();
+          blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+          const unsyncedAtRegister: number[] = [];
+          blockchainExplorer.register = sinon.spy((w, cb) => {
+            server.storage.fetchUnsyncAddresses(wallet.id, (err, addresses) => {
+              unsyncedAtRegister.push(addresses.length);
+              cb(err, null);
+            });
+          });
+
+          await getBalance();
+          unsyncedAtRegister.should.deep.equal([0]);
+        });
+      });
+
+      it('should not resync when the local addresses cannot be read', async function() {
+        await createAddress();
+        sinon.stub(server.storage, 'walletCheck').callsFake(() => Promise.reject(new Error('cursor killed')));
+        blockchainExplorer.register.resetHistory();
+        try {
+          await getBalance();
+        } finally {
+          (server.storage.walletCheck as sinon.SinonStub).restore();
+        }
+        blockchainExplorer.register.called.should.equal(false);
+        blockchainExplorer.getCheckData.called.should.equal(false);
+      });
+
+      it('should treat a wallet without an address manager as checked', function(done) {
+        const noManager = Object.assign(Object.create(Object.getPrototypeOf(wallet)), wallet, { addressManager: undefined });
+        server.checkWalletSync(blockchainExplorer, noManager, false, (err, isOK) => {
+          should.not.exist(err);
+          isOK.should.equal(true);
+          done();
+        });
       });
     });
 

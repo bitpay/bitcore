@@ -5,6 +5,7 @@ import 'chai/register-should';
 import mongodb from 'mongodb';
 import sinon from 'sinon';
 import util from 'util';
+import { EventEmitter } from 'events';
 import { Storage } from '../src/lib/storage';
 import * as Model from '../src/lib/model';
 import config from './test-config';
@@ -517,6 +518,35 @@ describe('Storage', function() {
     });
 
 
+  });
+
+  describe('Wallet address check', function() {
+    it('should reject when the address cursor fails', async function() {
+      // a cursor stand-in: find() and project() return it, and it emits like the driver's cursor
+      const cursor = Object.assign(new EventEmitter(), { project: () => cursor });
+      const collection = sinon.stub(storage.db, 'collection').returns({ find: () => cursor } as any);
+      try {
+        const check = storage.walletCheck({ walletId: 'w1' });
+        cursor.emit('error', new Error('cursor killed'));
+        let error;
+        await check.catch(e => { error = e; });
+        should.exist(error);
+        error.message.should.equal('cursor killed');
+      } finally {
+        collection.restore();
+      }
+    });
+
+    it('should mark only the given wallet\'s addresses as registered', async function() {
+      const addresses = storage.db.collection('addresses');
+      await addresses.insertMany([
+        { walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: null },
+        { walletId: 'w2', address: 'a1', coin: 'bch', beRegistered: null }
+      ]);
+      await util.promisify((storage as any).markSyncedAddresses).call(storage, 'w1', ['a1']);
+      (await addresses.findOne({ walletId: 'w1' }))!.beRegistered.should.equal(true);
+      should.not.exist((await addresses.findOne({ walletId: 'w2' }))!.beRegistered);
+    });
   });
 
   describe('Onramp webhook events', function() {
