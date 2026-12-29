@@ -397,6 +397,26 @@ describe('Wallet Routes', function() {
       });
   });
 
+  it('should reject a wallet whose pubKey is not a string', async () => {
+    const getSpy = sandbox.spy(ChainStateProvider, 'getWallet');
+    const createSpy = sandbox.spy(ChainStateProvider, 'createWallet');
+    const { pubKey: _omitted, ...withoutPubKey } = wallet;
+    const bodies = [
+      { ...wallet, pubKey: { $regex: '^' } },
+      { ...wallet, pubKey: [wallet.pubKey] },
+      { ...wallet, pubKey: 123 },
+      withoutPubKey
+    ];
+    for (const body of bodies) {
+      const res = await request.post(`/api/${wallet.chain}/${wallet.network}/wallet`)
+        .send(body)
+        .expect(400);
+      expect(res.text).to.equal('Invalid pubKey');
+    }
+    expect(getSpy.notCalled).to.be.true;
+    expect(createSpy.notCalled).to.be.true;
+  });
+
   it('should get wallet initial balance and it should be empty', done => {
     const url = `/api/${wallet.chain}/${wallet.network}/wallet/${pubKey}/balance`;
     request.get(url)
@@ -687,5 +707,28 @@ describe('Wallet Routes', function() {
         expect(totalMissingValue).to.equal(missingValue1);
         done();
       });
+  });
+
+  it('should only examine the wallet coins when finding missing addresses', async () => {
+    // relies on the wallet and coins set up by the earlier tests in this file
+    const coins = CoinStorage.collection;
+    sandbox.stub(CoinStorage, 'collection').get(() => coins);
+    const findSpy = sandbox.spy(coins, 'find');
+    const url = `/api/${wallet.chain}/${wallet.network}/wallet/${pubKey}/addresses/missing`;
+    await request.get(url)
+      .set('x-signature', getSignature(privKey, 'GET', url))
+      .expect(200);
+
+    const spentCoinsQuery = findSpy.firstCall.args[0];
+    expect(spentCoinsQuery).to.have.property('wallets');
+    const explain: any = await coins.find(spentCoinsQuery).explain();
+    let stage = explain.queryPlanner.winningPlan;
+    while (stage && !stage.indexName) {
+      stage = stage.inputStage;
+    }
+    // any of the partial wallets indexes serves this query; the planner picks among them
+    expect(stage.indexName).to.match(/^wallets_1_/);
+    expect(explain.executionStats.nReturned).to.be.greaterThan(0);
+    expect(explain.executionStats.totalDocsExamined).to.equal(explain.executionStats.nReturned);
   });
 });

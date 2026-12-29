@@ -1,8 +1,11 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { Readable } from 'stream';
+import { ObjectId } from 'mongodb';
+import { PassThrough, Readable } from 'stream';
 import { InternalStateProvider } from '../../../../src/providers/chain-state/internal/internal';
+import { CoinStorage } from '../../../../src/models/coin';
 import { TransactionStorage } from '../../../../src/models/transaction';
+import { WalletStorage } from '../../../../src/models/wallet';
 import logger from '../../../../src/logger';
 import { unitAfterHelper, unitBeforeHelper } from '../../../helpers/unit';
 
@@ -88,5 +91,80 @@ describe('InternalStateProvider: streamWalletTransactions cursor teardown', func
     expect(await observedError).to.equal(boom);
     expect(cursorClose.callCount).to.equal(1);
     expect(stream.destroyed).to.equal(true);
+  });
+});
+
+describe('InternalStateProvider: streamMissingWalletAddresses cursor teardown', function() {
+  before(unitBeforeHelper);
+  after(unitAfterHelper);
+
+  let coinCollectionStub: sinon.SinonStub;
+  let walletCollectionStub: sinon.SinonStub;
+  let warnStub: sinon.SinonStub;
+  let cursor: any;
+  let cursorClose: sinon.SinonStub;
+  let provider: InternalStateProvider;
+
+  beforeEach(function() {
+    provider = new InternalStateProvider('BTC');
+    // push-driven stand-in for the Mongo cursor; close() is the only cursor API under test
+    cursor = new Readable({ objectMode: true, read() {} });
+    cursorClose = sinon.stub().resolves();
+    cursor.close = cursorClose;
+    coinCollectionStub = sinon
+      .stub(CoinStorage, 'collection')
+      .get(() => ({ find: () => ({ addCursorFlag: () => cursor }) }) as any);
+    walletCollectionStub = sinon
+      .stub(WalletStorage, 'collection')
+      .get(() => ({ findOne: sinon.stub().resolves({ _id: new ObjectId() }) }) as any);
+    warnStub = sinon.stub(logger, 'warn');
+  });
+
+  afterEach(function() {
+    coinCollectionStub.restore();
+    walletCollectionStub.restore();
+    warnStub.restore();
+  });
+
+  const stream = async (res: PassThrough) => {
+    await provider.streamMissingWalletAddresses({ chain: 'BTC', network: 'regtest', pubKey: 'pubkey', res } as any);
+  };
+
+  it('closes the cursor when the client disconnects before the scan finishes', async function() {
+    const res = new PassThrough();
+    await stream(res);
+    res.destroy();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(cursorClose.callCount).to.equal(1);
+  });
+
+  it('closes the cursor once even if the response emits close more than once', async function() {
+    const res = new PassThrough();
+    await stream(res);
+    res.emit('close');
+    res.emit('close');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(cursorClose.callCount).to.equal(1);
+  });
+
+  it('closes the cursor when the client disconnected before the cursor was opened', async function() {
+    const res = new PassThrough();
+    res.destroy();
+    // let close fire before the provider attaches its listener
+    await new Promise(resolve => setImmediate(resolve));
+    await stream(res);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(cursorClose.callCount).to.equal(1);
+  });
+
+  it('logs a warning when cursor close() rejects instead of leaving the rejection unhandled', async function() {
+    cursorClose.rejects(new Error('cursor close failed'));
+    const res = new PassThrough();
+    await stream(res);
+    res.destroy();
+    // dispose is async; let the rejected close() settle before asserting
+    await new Promise(resolve => setImmediate(resolve));
+    expect(warnStub.callCount).to.equal(1);
+    expect(warnStub.firstCall.args[0]).to.contain('Failed to close BTC missing wallet addresses cursor');
   });
 });
