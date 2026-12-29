@@ -368,6 +368,10 @@ export class InternalStateProvider implements IChainStateService {
       new Transform({
         objectMode: true,
         async transform(spentCoin: MongoBound<ICoin>, _, next) {
+          // coins buffered before the cursor closed would still each start a lookup
+          if (res.destroyed) {
+            return next();
+          }
           if (!seen[spentCoin.spentTxid]) {
             seen[spentCoin.spentTxid] = true;
             // find coins that were spent with my coins
