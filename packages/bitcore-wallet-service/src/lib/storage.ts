@@ -81,6 +81,11 @@ const isDuplicateKeyError = (err: any) => err && err.code === 11000;
 const objectIdDate = function(date) {
   return Math.floor(date / 1000).toString(16) + '0000000000000000';
 };
+
+type IndexDatabase = {
+  collection(name: string): Pick<mongodb.Collection, 'createIndex' | 'dropIndex'>;
+};
+
 export class Storage {
   static BCHEIGHT_KEY = 'bcheight';
   static collections = collections;
@@ -92,7 +97,7 @@ export class Storage {
     this.db = opts.db;
   }
 
-  static createIndexes(db: Db) {
+  static createIndexes(db: IndexDatabase) {
     logger.info('Creating DB indexes');
     if (!db.collection) {
       logger.error('DB not ready: [storage.ts] no db.collection');

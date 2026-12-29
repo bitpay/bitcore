@@ -33,10 +33,14 @@ describe('Storage.createIndexes for tss_sign', function() {
   });
 
   function startIndexCreation() {
+    const otherCollection = {
+      createIndex: sandbox.stub().resolves(),
+      dropIndex: sandbox.stub().resolves()
+    };
     const db = {
-      collection: name => name === Storage.collections.TSS_SIGN
+      collection: (name: string) => name === Storage.collections.TSS_SIGN
         ? { createIndex, dropIndex }
-        : { createIndex: async () => {} }
+        : otherCollection
     };
     should.not.exist(Storage.createIndexes(db));
     return nextTurn();
