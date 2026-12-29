@@ -7,6 +7,7 @@ import { CoinStorage } from '../../../../src/models/coin';
 import { TransactionStorage } from '../../../../src/models/transaction';
 import { WalletStorage } from '../../../../src/models/wallet';
 import logger from '../../../../src/logger';
+import { StringifyJsonStream } from '../../../../src/utils/jsonStream';
 import { unitAfterHelper, unitBeforeHelper } from '../../../helpers/unit';
 
 describe('InternalStateProvider: streamWalletTransactions cursor teardown', function() {
@@ -103,6 +104,7 @@ describe('InternalStateProvider: streamMissingWalletAddresses cursor teardown', 
   let warnStub: sinon.SinonStub;
   let cursor: any;
   let cursorClose: sinon.SinonStub;
+  let lookup: sinon.SinonStub;
   let provider: InternalStateProvider;
 
   beforeEach(function() {
@@ -111,9 +113,12 @@ describe('InternalStateProvider: streamMissingWalletAddresses cursor teardown', 
     cursor = new Readable({ objectMode: true, read() {} });
     cursorClose = sinon.stub().resolves();
     cursor.close = cursorClose;
-    coinCollectionStub = sinon
-      .stub(CoinStorage, 'collection')
-      .get(() => ({ find: () => ({ addCursorFlag: () => cursor }) }) as any);
+    // the first find is the wallet coin scan; later ones are the per-spentTxid lookups
+    lookup = sinon.stub().resolves([]);
+    const find = sinon.stub();
+    find.onFirstCall().returns({ addCursorFlag: () => cursor });
+    find.returns({ addCursorFlag: () => ({ toArray: lookup }) });
+    coinCollectionStub = sinon.stub(CoinStorage, 'collection').get(() => ({ find }) as any);
     walletCollectionStub = sinon
       .stub(WalletStorage, 'collection')
       .get(() => ({ findOne: sinon.stub().resolves({ _id: new ObjectId() }) }) as any);
@@ -166,5 +171,33 @@ describe('InternalStateProvider: streamMissingWalletAddresses cursor teardown', 
     await new Promise(resolve => setImmediate(resolve));
     expect(warnStub.callCount).to.equal(1);
     expect(warnStub.firstCall.args[0]).to.contain('Failed to close BTC missing wallet addresses cursor');
+  });
+
+  it('starts no new spentTxid lookups for coins still buffered when the client disconnects', async function() {
+    const stringified = sinon.spy(StringifyJsonStream.prototype, '_transform');
+    try {
+      let finishFirstLookup!: () => void;
+      lookup.onFirstCall().returns(new Promise(resolve => (finishFirstLookup = () => resolve([]))));
+      const res = new PassThrough();
+      await stream(res);
+      const wallets = [new ObjectId()];
+      for (const spentTxid of ['tx1', 'tx2', 'tx3']) {
+        cursor.push({ spentTxid, wallets });
+      }
+      // the first coin's lookup is in flight; the other two wait behind it
+      await new Promise(resolve => setImmediate(resolve));
+      expect(lookup.callCount).to.equal(1);
+
+      res.destroy();
+      finishFirstLookup();
+      cursor.push(null);
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      expect(lookup.callCount).to.equal(1);
+      // the skipped coins still pass through, so the transform finishes instead of stalling
+      expect(stringified.lastCall?.args[0]).to.deep.equal({ allMissingAddresses: [], totalMissingValue: 0 });
+    } finally {
+      stringified.restore();
+    }
   });
 });
