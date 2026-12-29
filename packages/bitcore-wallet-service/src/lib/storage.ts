@@ -872,9 +872,10 @@ export class Storage {
     );
   }
 
-  markSyncedAddresses(addresses, cb) {
+  markSyncedAddresses(walletId, addresses, cb) {
     this.db.collection(collections.ADDRESSES).updateMany(
       {
+        walletId,
         address: { $in: addresses }
       },
       { $set: { beRegistered: true } },
@@ -904,6 +905,40 @@ export class Storage {
       },
       cb
     );
+  }
+
+  /**
+   * Marks the wallet as not registered with bitcore-node and clears its cache, like deregisterWallet, but leaves its
+   * addresses' registration alone. A resync sends every address itself, so a sync running alongside it (e.g. from
+   * createAddress) only has to send its own new addresses.
+   */
+  clearWalletRegistration(walletId, cb) {
+    this.db.collection(collections.WALLETS).updateOne(
+      {
+        id: walletId
+      },
+      { $set: { beRegistered: null } },
+      {
+        w: 1,
+        upsert: false
+      },
+      err => {
+        if (err) return cb(err);
+        this.clearWalletCache(walletId, cb);
+      }
+    );
+  }
+
+  /** Number of addresses the wallet has derived, or null if it has no address manager. */
+  async fetchWalletAddressCount(walletId: string): Promise<number | null> {
+    const wallet = await this.db.collection(collections.WALLETS).findOne({ id: walletId }, { projection: { addressManager: 1 } });
+    const addressManager = wallet?.addressManager;
+    return addressManager ? addressManager.receiveAddressIndex + addressManager.changeAddressIndex : null;
+  }
+
+  /** Whether any of the wallet's addresses has not been sent to bitcore-node yet. */
+  async hasUnsyncedAddresses(walletId: string): Promise<boolean> {
+    return !!await this.db.collection(collections.ADDRESSES).findOne({ walletId, beRegistered: null }, { projection: { _id: 1 } });
   }
 
   deregisterWallet(walletId, cb) {
@@ -1141,24 +1176,54 @@ export class Storage {
       },
       (err, result) => {
         if (err || !result) return cb(err);
-        return cb(null, result.totalAddresses);
+        return cb(null, { totalAddresses: result.totalAddresses, nextCheckOn: result.nextCheckOn, resyncPending: !!result.resyncPending });
       }
     );
   }
 
-  setWalletAddressChecked(walletId, totalAddresses, cb) {
-    this.db.collection(collections.CACHE).replaceOne(
+  setWalletAddressChecked(walletId, totalAddresses, nextCheckOn, cb) {
+    this.db.collection(collections.CACHE).updateOne(
       {
         walletId,
         type: 'addressChecked',
         key: null
       },
+      // leaves resyncPending: this check may have started before the resync did
+      { $set: { totalAddresses, nextCheckOn } },
+      {
+        w: 1,
+        upsert: true
+      },
+      cb
+    );
+  }
+
+  /** Marks a resync as started. Clearing the wallet's cache, as the resync does when it is done, removes the mark. */
+  setWalletResyncPending(walletId, nextCheckOn, cb) {
+    this.db.collection(collections.CACHE).updateOne(
       {
         walletId,
         type: 'addressChecked',
-        key: null,
-        totalAddresses
+        key: null
       },
+      { $set: { nextCheckOn, resyncPending: true } },
+      {
+        w: 1,
+        upsert: true
+      },
+      cb
+    );
+  }
+
+  /** Sets when the wallet's next full address check may run (ms). The rest of the entry is left as it was. */
+  setWalletNextCheck(walletId, nextCheckOn, cb) {
+    this.db.collection(collections.CACHE).updateOne(
+      {
+        walletId,
+        type: 'addressChecked',
+        key: null
+      },
+      { $set: { nextCheckOn } },
       {
         w: 1,
         upsert: true
@@ -1781,8 +1846,8 @@ export class Storage {
   walletCheck = async params => {
     const { walletId } = params;
 
-    return new Promise(resolve => {
-      const addressStream = this.db.collection(collections.ADDRESSES).find({ walletId });
+    return new Promise((resolve, reject) => {
+      const addressStream = this.db.collection(collections.ADDRESSES).find({ walletId }).project({ _id: 0, address: 1 });
       let sum = 0;
       let lastAddress;
       addressStream.on('data', walletAddress => {
@@ -1792,6 +1857,7 @@ export class Storage {
           sum = (sum + addressSum) % Number.MAX_SAFE_INTEGER;
         }
       });
+      addressStream.on('error', reject);
       addressStream.on('end', () => {
         resolve({ lastAddress, sum });
       });

@@ -537,6 +537,63 @@ describe('Storage', function() {
       }
     });
 
+    it('should read a wallet\'s address count', async function() {
+      await storage.db.collection('wallets').insertOne({ id: 'w1', addressManager: { receiveAddressIndex: 3, changeAddressIndex: 2 } });
+      (await storage.fetchWalletAddressCount('w1'))!.should.equal(5);
+      // a wallet without an address manager has no count
+      should.not.exist(await storage.fetchWalletAddressCount('w2'));
+    });
+
+    it('should tell whether any of the wallet\'s addresses is not sent yet', async function() {
+      await storage.db.collection('addresses').insertMany([
+        { walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: true },
+        { walletId: 'w2', address: 'a2', coin: 'btc', beRegistered: null }
+      ]);
+      (await storage.hasUnsyncedAddresses('w1')).should.equal(false);
+      (await storage.hasUnsyncedAddresses('w2')).should.equal(true);
+    });
+
+    it('should clear a wallet\'s registration and cache, but not its addresses\' registration', async function() {
+      await storage.db.collection('wallets').insertOne({ id: 'w1', beRegistered: true });
+      await storage.db.collection('addresses').insertOne({ walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: true });
+      await util.promisify(storage.setWalletAddressChecked).call(storage, 'w1', 1, 0);
+      await util.promisify(storage.clearWalletRegistration).call(storage, 'w1');
+      should.not.exist((await storage.db.collection('wallets').findOne({ id: 'w1' }))!.beRegistered);
+      (await storage.db.collection('addresses').findOne({ walletId: 'w1' }))!.beRegistered.should.equal(true);
+      should.not.exist(await util.promisify(storage.getWalletAddressChecked).call(storage, 'w1'));
+    });
+
+    it('should pass on an error clearing a wallet\'s registration', async function() {
+      const stub = sinon.stub(storage.db, 'collection').returns({ updateOne: (q, u, o, cb) => cb(new Error('write failed')) } as any);
+      try {
+        let error;
+        await util.promisify(storage.clearWalletRegistration).call(storage, 'w1').catch(e => { error = e; });
+        should.exist(error);
+        error.message.should.equal('write failed');
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('should set the next check without changing the checked count', async function() {
+      const getChecked = () => util.promisify(storage.getWalletAddressChecked).call(storage, 'w1');
+      await util.promisify(storage.setWalletNextCheck).call(storage, 'w1', 5);
+      const nextOnly = await getChecked();
+      should.not.exist(nextOnly.totalAddresses);
+      nextOnly.nextCheckOn.should.equal(5);
+
+      await util.promisify(storage.setWalletAddressChecked).call(storage, 'w1', 7, 6);
+      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 6, resyncPending: false });
+      await util.promisify(storage.setWalletNextCheck).call(storage, 'w1', 8);
+      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 8, resyncPending: false });
+
+      await util.promisify(storage.setWalletResyncPending).call(storage, 'w1', 9);
+      await util.promisify(storage.setWalletNextCheck).call(storage, 'w1', 10);
+      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 10, resyncPending: true });
+      await util.promisify(storage.setWalletAddressChecked).call(storage, 'w1', 7, 11);
+      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 11, resyncPending: true });
+    });
+
     it('should mark only the given wallet\'s addresses as registered', async function() {
       const addresses = storage.db.collection('addresses');
       await addresses.insertMany([
