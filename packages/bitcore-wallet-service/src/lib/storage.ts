@@ -48,7 +48,8 @@ const collections = {
   LOCKS: 'locks',
   TSS_KEYGEN: 'tss_keygen',
   TSS_SIGN: 'tss_sign',
-  ONRAMP_WEBHOOK_EVENTS: 'onramp_webhook_events'
+  ONRAMP_WEBHOOK_EVENTS: 'onramp_webhook_events',
+  WALLET_RESYNCS: 'wallet_resyncs'
 };
 
 const Defaults = Common.Defaults;
@@ -101,6 +102,7 @@ export class Storage {
     db.collection(collections.WALLETS).createIndex({
       id: 1
     });
+    db.collection(collections.WALLET_RESYNCS).createIndex({ walletId: 1 }, { unique: true });
     db.collection(collections.COPAYERS_LOOKUP).createIndex({
       copayerId: 1
     });
@@ -825,12 +827,18 @@ export class Storage {
   }
 
   fetchUnsyncAddresses(walletId, cb) {
+    this._fetchAddressDocuments({ walletId, beRegistered: null }, cb);
+  }
+
+  /** Every address of the wallet as it is stored, with its _id, which fetchAddresses leaves out. */
+  fetchAddressesToSync(walletId, cb) {
+    this._fetchAddressDocuments({ walletId }, cb);
+  }
+
+  _fetchAddressDocuments(query, cb) {
     this.db
       .collection(collections.ADDRESSES)
-      .find({
-        walletId,
-        beRegistered: null
-      })
+      .find(query)
       .toArray((err, result) => {
         if (err) return cb(err);
         if (!result) return cb();
@@ -872,16 +880,26 @@ export class Storage {
     );
   }
 
-  markSyncedAddresses(walletId, addresses, cb) {
-    this.db.collection(collections.ADDRESSES).updateMany(
-      {
-        walletId,
-        address: { $in: addresses }
-      },
-      { $set: { beRegistered: true } },
-      {
-        w: 1,
-        upsert: false
+  /**
+   * Marks addresses as sent to bitcore-node.
+   * In batches, because MongoDB limits a command to 16 MB. By _id, because with the wallet and its addresses in the filter
+   * MongoDB can choose to read the whole wallet for each batch.
+   */
+  markSyncedAddresses(ids: mongodb.ObjectID[], cb) {
+    async.eachSeries(
+      _.chunk(ids, Defaults.MARK_SYNCED_ADDRESSES_BATCH_SIZE),
+      (batch, next) => {
+        this.db.collection(collections.ADDRESSES).updateMany(
+          {
+            _id: { $in: batch }
+          },
+          { $set: { beRegistered: true } },
+          {
+            w: 1,
+            upsert: false
+          },
+          err => next(err)
+        );
       },
       cb
     );
@@ -1176,20 +1194,25 @@ export class Storage {
       },
       (err, result) => {
         if (err || !result) return cb(err);
-        return cb(null, { totalAddresses: result.totalAddresses, nextCheckOn: result.nextCheckOn, resyncPending: !!result.resyncPending });
+        return cb(null, { totalAddresses: result.totalAddresses, nextCheckOn: result.nextCheckOn });
       }
     );
   }
 
   setWalletAddressChecked(walletId, totalAddresses, nextCheckOn, cb) {
-    this.db.collection(collections.CACHE).updateOne(
+    this.db.collection(collections.CACHE).replaceOne(
       {
         walletId,
         type: 'addressChecked',
         key: null
       },
-      // leaves resyncPending: this check may have started before the resync did
-      { $set: { totalAddresses, nextCheckOn } },
+      {
+        walletId,
+        type: 'addressChecked',
+        key: null,
+        totalAddresses,
+        nextCheckOn
+      },
       {
         w: 1,
         upsert: true
@@ -1198,24 +1221,31 @@ export class Storage {
     );
   }
 
-  /** Marks a resync as started. Clearing the wallet's cache, as the resync does when it is done, removes the mark. */
-  setWalletResyncPending(walletId, nextCheckOn, cb) {
-    this.db.collection(collections.CACHE).updateOne(
-      {
-        walletId,
-        type: 'addressChecked',
-        key: null
-      },
-      { $set: { nextCheckOn, resyncPending: true } },
-      {
-        w: 1,
-        upsert: true
-      },
-      cb
-    );
+  /** Forgets the last address check, so the next sync does not skip the full one. */
+  clearWalletAddressChecked(walletId, cb) {
+    this.db.collection(collections.CACHE).deleteMany({ walletId, type: 'addressChecked', key: null }, {}, cb);
   }
 
-  /** Sets when the wallet's next full address check may run (ms). The rest of the entry is left as it was. */
+  /**
+   * Marks a resync as started. The mark is not in the cache, which can be cleared at any time, nor in the wallet's
+   * document, which storeWallet replaces with a copy that was read earlier. startedOn is only for diagnosis.
+   */
+  async setWalletResyncPending(walletId: string): Promise<void> {
+    await this.db.collection(collections.WALLET_RESYNCS)
+      .updateOne({ walletId }, { $set: { startedOn: Date.now() } }, { w: 1, upsert: true });
+  }
+
+  /** Whether a resync of the wallet started and did not finish. */
+  async isWalletResyncPending(walletId: string): Promise<boolean> {
+    return !!await this.db.collection(collections.WALLET_RESYNCS).findOne({ walletId });
+  }
+
+  /** Only for when every address of the wallet was sent to bitcore-node. */
+  async clearWalletResyncPending(walletId: string): Promise<void> {
+    await this.db.collection(collections.WALLET_RESYNCS).deleteOne({ walletId }, { w: 1 });
+  }
+
+  /** Sets when the wallet's next full address check may run (ms). The checked address count is left as it was. */
   setWalletNextCheck(walletId, nextCheckOn, cb) {
     this.db.collection(collections.CACHE).updateOne(
       {

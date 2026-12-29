@@ -6,12 +6,14 @@ import mongodb from 'mongodb';
 import sinon from 'sinon';
 import util from 'util';
 import { EventEmitter } from 'events';
+import { Common } from '../src/lib/common';
 import { Storage } from '../src/lib/storage';
 import * as Model from '../src/lib/model';
 import config from './test-config';
 import helpers from './integration/helpers';
 
 const should = chai.should();
+const { Defaults } = Common;
 
 describe('Storage', function() {
   let client: mongodb.MongoClient;
@@ -583,26 +585,100 @@ describe('Storage', function() {
       nextOnly.nextCheckOn.should.equal(5);
 
       await util.promisify(storage.setWalletAddressChecked).call(storage, 'w1', 7, 6);
-      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 6, resyncPending: false });
+      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 6 });
       await util.promisify(storage.setWalletNextCheck).call(storage, 'w1', 8);
-      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 8, resyncPending: false });
+      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 8 });
 
-      await util.promisify(storage.setWalletResyncPending).call(storage, 'w1', 9);
-      await util.promisify(storage.setWalletNextCheck).call(storage, 'w1', 10);
-      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 10, resyncPending: true });
-      await util.promisify(storage.setWalletAddressChecked).call(storage, 'w1', 7, 11);
-      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 11, resyncPending: true });
+      await util.promisify(storage.setWalletAddressChecked).call(storage, 'w2', 3, 4);
+      await util.promisify(storage.storeTxHistoryCacheV8).call(storage, 'w1', 0, [{ txid: 'aa', blockheight: 1 }], 10);
+      await util.promisify(storage.clearWalletAddressChecked).call(storage, 'w1');
+      should.not.exist(await getChecked());
+      // only that
+      (await util.promisify(storage.getWalletAddressChecked).call(storage, 'w2')).totalAddresses.should.equal(3);
+      (await util.promisify(storage.getTxHistoryCacheStatusV8).call(storage, 'w1')).tipIndex.should.equal(1);
     });
 
-    it('should mark only the given wallet\'s addresses as registered', async function() {
+    it('should keep the mark of an unfinished resync when the cache is cleared and the wallet is stored', async function() {
+      await storage.setWalletResyncPending('w1');
+      await storage.setWalletResyncPending('w1'); // a second try
+      await util.promisify(storage.clearWalletCache).call(storage, 'w1');
+      await util.promisify(storage.deregisterWallet).call(storage, 'w1');
+      await util.promisify(storage.storeWallet).call(storage, { id: 'w1', toObject: () => ({ id: 'w1' }) });
+      (await storage.isWalletResyncPending('w1')).should.equal(true);
+      (await storage.isWalletResyncPending('w2')).should.equal(false);
+
+      await storage.clearWalletResyncPending('w1');
+      (await storage.isWalletResyncPending('w1')).should.equal(false);
+    });
+
+    it('should remove the mark of an unfinished resync with the wallet', async function() {
+      await storage.setWalletResyncPending('w1');
+      await util.promisify(storage.removeWallet).call(storage, 'w1');
+      (await storage.isWalletResyncPending('w1')).should.equal(false);
+    });
+
+    it('should mark addresses as registered in batches', async function() {
+      const size = Defaults.MARK_SYNCED_ADDRESSES_BATCH_SIZE;
+      const ids = Array.from({ length: 2 * size + 1 }, () => new mongodb.ObjectID());
+      const batches: mongodb.ObjectID[][] = [];
+      let failOn = 2;
+      const collection = sinon.stub(storage.db, 'collection').returns({
+        updateMany: (query, update, opts, cb) => {
+          Object.keys(query).should.deep.equal(['_id']); // reads only the batch
+          batches.push(query._id.$in);
+          cb(batches.length === failOn ? new Error('write failed') : null);
+        }
+      } as any);
+      const mark = () => util.promisify(storage.markSyncedAddresses).call(storage, ids);
+      try {
+        // stops at a batch that fails
+        let error;
+        await mark().catch(e => { error = e; });
+        error.message.should.equal('write failed');
+        batches.length.should.equal(2);
+
+        failOn = 0;
+        batches.length = 0;
+        await mark();
+        batches.map(b => b.length).should.deep.equal([size, size, 1]);
+        batches.flat().should.deep.equal(ids);
+      } finally {
+        collection.restore();
+      }
+    });
+
+    it('should mark only the given addresses as registered', async function() {
       const addresses = storage.db.collection('addresses');
-      await addresses.insertMany([
+      const { insertedIds } = await addresses.insertMany([
         { walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: null },
         { walletId: 'w2', address: 'a1', coin: 'bch', beRegistered: null }
       ]);
-      await util.promisify((storage as any).markSyncedAddresses).call(storage, 'w1', ['a1']);
+      await util.promisify(storage.markSyncedAddresses).call(storage, [insertedIds[0]]);
       (await addresses.findOne({ walletId: 'w1' }))!.beRegistered.should.equal(true);
       should.not.exist((await addresses.findOne({ walletId: 'w2' }))!.beRegistered);
+      await util.promisify(storage.markSyncedAddresses).call(storage, []);
+    });
+
+    it('should read the addresses to sync with their _id', async function() {
+      await storage.db.collection('addresses').insertMany([
+        { walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: true },
+        { walletId: 'w1', address: 'a2', coin: 'btc', beRegistered: null },
+        { walletId: 'w2', address: 'a3', coin: 'btc', beRegistered: null }
+      ]);
+      const all = await util.promisify(storage.fetchAddressesToSync).call(storage, 'w1');
+      all.map(a => a.address).should.have.members(['a1', 'a2']);
+      all.every(a => !!a._id).should.equal(true);
+      const unsynced = await util.promisify(storage.fetchUnsyncAddresses).call(storage, 'w1');
+      unsynced.map(a => a.address).should.deep.equal(['a2']);
+      should.exist(unsynced[0]._id);
+    });
+
+    it('should index the unfinished resyncs by wallet', function() {
+      const indexes: any[] = [];
+      const db = { collection: name => ({ createIndex: (keys, opts) => { indexes.push({ name, keys, opts }); return Promise.resolve(); } }) };
+      Storage.createIndexes(db);
+      indexes.filter(x => x.name === 'wallet_resyncs')
+        .should.deep.equal([{ name: 'wallet_resyncs', keys: { walletId: 1 }, opts: { unique: true } }]);
     });
   });
 

@@ -382,6 +382,8 @@ export const Defaults = {
   WALLET_SYNC_RETRY_INTERVAL: 5 * 60 * 1000,
   // Longest a wallet resync may hold its lock: it sends every address of the wallet to bitcore-node
   WALLET_RESYNC_LOCK_TIME: 10 * 60 * 1000,
+  // Addresses marked as sent to bitcore-node in one update
+  MARK_SYNCED_ADDRESSES_BATCH_SIZE: 10 * 1000,
   SERVER_EXE_TIME: 40 * 1000 * 1.5,
 
   BE_KEY_SALT: 'bws-auth-keysalt',
