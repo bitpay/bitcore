@@ -1267,7 +1267,72 @@ describe('TSS', function() {
         err.message.should.include('TSS_ROUND_ALREADY_DONE');
       }
     });
-  
+
+    it('should let independent wallets sign the same message at the same time', async function() {
+      this.timeout(30000);
+      // Another wallet, with its own key, for 2 new parties
+      const keygens = [0, 1].map(() => new TssKeyGen({
+        chain,
+        network,
+        baseUrl: '/bws/api',
+        request: request(app),
+        key: new Key({ seedType: 'new' })
+      }));
+      await keygens[0].newKey({ m: 2, n: 2 });
+      const code = await keygens[0].createJoinCode({ partyId: 1, partyPubKey: keygens[1].getAuthPublicKey() });
+      await keygens[1].joinKey({ code });
+      try {
+        const wallets = keygens.map(keygen => new Promise((resolve, reject) => {
+          keygen.once('wallet', resolve);
+          keygen.on('error', reject);
+        }));
+        keygens[0].subscribe({ timeout: 10, walletName: 'Other TSS wallet', copayerName: 'other0' });
+        keygens[1].subscribe({ timeout: 10, copayerName: 'other1' });
+        await Promise.all(wallets);
+      } finally {
+        for (const keygen of keygens) {
+          keygen.unsubscribe();
+        }
+      }
+      const otherTssKeys = keygens.map(keygen => keygen.getTssKey()!);
+
+      const newSigner = (credentials, tssKey: TssKey) => new TssSign({ baseUrl: '/bws/api', request: request(app), credentials, tssKey });
+      const wallet = [newSigner(party0Creds, party0TssKey), newSigner(party1Creds, party1TssKey)];
+      const otherWallet = otherTssKeys.map(tssKey =>
+        newSigner(tssKey.createCredentials(null, { chain: chain.toLowerCase(), network, account: 0 }), tssKey));
+      const messageHash = BitcoreLib.crypto.Hash.sha256(Buffer.from('signed by two wallets at once'));
+
+      // Both wallets' first signers start before either second signer joins, so both ceremonies are open at once
+      for (const signer of [wallet[0], otherWallet[0], wallet[1], otherWallet[1]]) {
+        await signer.start({ messageHash, derivationPath });
+      }
+      const signers = [...wallet, ...otherWallet];
+      for (const signer of signers) {
+        signer.id.should.equal(wallet[0].id);
+      }
+
+      try {
+        await Promise.all(signers.map(signer => new Promise((resolve, reject) => {
+          signer.once('complete', resolve);
+          signer.on('error', reject);
+          signer.subscribe({ timeout: 10 });
+        })));
+      } finally {
+        for (const signer of signers) {
+          signer.unsubscribe();
+        }
+      }
+
+      const pubKey = (tssKey: TssKey) => BitcoreLib.HDPublicKey(tssKey.getXPubKey()).deriveChild(derivationPath).publicKey.toString('hex');
+      pubKey(party0TssKey).should.not.equal(pubKey(otherTssKeys[0]));
+      for (const signer of wallet) {
+        signer.getSignature().pubKey.should.equal(pubKey(party0TssKey));
+      }
+      for (const signer of otherWallet) {
+        signer.getSignature().pubKey.should.equal(pubKey(otherTssKeys[0]));
+      }
+    });
+
   });
 
   describe('TssKey', function() {
