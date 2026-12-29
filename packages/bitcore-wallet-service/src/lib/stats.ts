@@ -70,7 +70,7 @@ export class Stats {
       ],
       (err, results) => {
         if (err) return cb(err);
-        result = { newWallets: results[0], txProposals: results[1], fiatRates: results[2] };
+        result = { newWallets: results![0], txProposals: results![1], fiatRates: results![2] };
         return cb(null, result);
       }
     );
@@ -153,8 +153,8 @@ export class Stats {
       .toArray((err, results) => {
         if (err) return cb(err);
         const stats = {
-          nbByDay: [],
-          amountByDay: []
+          nbByDay: [] as any[],
+          amountByDay: [] as any[]
         };
         _.each(results, record => {
           const day = moment(record._id.day).format('YYYYMMDD');

@@ -63,7 +63,7 @@ function subscribeToSession(type: string, id: string, walletId: string | undefin
  * @param {number} minSec The minimum wait time in seconds (default: 0)
  */
 function getBoundedWaitTime(maxWaitTimeSec?: number, maxSec = 20, minSec = 0): number {
-  maxWaitTimeSec = Math.max(isNaN(maxWaitTimeSec) ? maxSec : maxWaitTimeSec, minSec);
+  maxWaitTimeSec = Math.max(isNaN(maxWaitTimeSec!) ? maxSec : maxWaitTimeSec!, minSec);
   const maxWaitTime = Math.min(maxWaitTimeSec, maxSec) * 1000;
   return maxWaitTime;
 }
@@ -111,7 +111,7 @@ async function listenForSessionComplete<T extends TssKeyGenModel | TssSigGenMode
   const unsubscribe = subscribeToSession(messageType, session.id, walletId, sessionUpdateHandler);
   
   // Listen for session update events over the message broker service
-  let timer: NodeJS.Timeout;
+  let timer!: NodeJS.Timeout;
   const sessionUpdate = Promise.race([
     new Promise<T>(r => events.once('session', r)),
     new Promise<T>(r => timer = setTimeout(() => { unsubscribe(); r(session); }, maxWaitTime)),
@@ -368,7 +368,7 @@ class TssKeyGenClass {
       while (!result) {
         result = await this._pushMessage({ session, message, storage });
         if (!result) {
-          session = await storage.fetchTssKeyGenSession({ id });
+          session = await storage.fetchTssKeyGenSession({ id }) as TssKeyGenModel;
         }
       }
     } else if (message.round === 0 && message.partyId === 0) {
@@ -396,7 +396,7 @@ class TssKeyGenClass {
     /** TSS keygen session fetched from BWS storage */
     session: TssKeyGenModel;
     /** Password to check */
-    password: string;
+    password?: string;
   }): boolean {
     const { session, password } = params;
     if (!session.joinPassword) {
@@ -434,7 +434,7 @@ class TssKeyGenClass {
     /** Broadcast message from party 0 */
     message: ITssKeyMessageObject;
     /** Number of participants */
-    n: number | string;
+    n?: number | string;
     /** Password needed to join the session */
     password?: string;
     /** TSS keygen version */
@@ -452,7 +452,7 @@ class TssKeyGenClass {
       throw Errors.TSS_GENERIC_ERROR.withMessage('Invalid n provided: ' + n);
     }
 
-    let passwordHash: string;
+    let passwordHash: string | undefined;
     if (password) {
       passwordHash = BitcoreLib.crypto.Hash.sha256(Buffer.from(id + password)).toString('hex');
     }
@@ -701,7 +701,7 @@ class TssKeyGenClass {
     }
 
     // Note: sessions < v1.3 can have chain-specific secrets too (i.e. wallets created with an existing TSS key)
-    const { chain, network } = getSecretChainNetwork(params.chain, params.network);
+    const { chain, network } = getSecretChainNetwork(params.chain!, params.network!);
     const secret = session.bwsJoinSecrets?.[`${chain}:${network}`]?.[partyId];
     if (typeof secret !== 'string') {
       throw Errors.TSS_BWS_JOIN_SECRET_NOT_FOUND;
@@ -790,14 +790,13 @@ class TssSignClass {
     };
 
     if (!isRoundComplete(session)) {
-      const storage = WalletService.getStorage();
       const { walletId } = session;
       session = await listenForSessionComplete<TssSigGenModel>({
         messageType: TssSignClass.TSS_SIGGEN_MESSAGE_TYPE,
         session,
         walletId,
         isComplete: isRoundComplete,
-        fetchSession: ({ id }) => storage.fetchTssSigSession({ walletId, id }),
+        fetchSession: ({ id }) => this.getSessionForCopayer({ walletId, id, copayerId }),
         maxWaitTime,
         abortSignal
       });
@@ -882,7 +881,7 @@ class TssSignClass {
       if (party && party.partyId !== message.partyId) {
         throw Errors.NOT_AUTHORIZED.withMessage('Copayer not found in session');
       }
-      let newParticipant: { partyId: number; copayerId: string };
+      let newParticipant: { partyId: number; copayerId: string } | undefined;
       if (!party) {
         if (session.participants.some(p => p.partyId === message.partyId)) {
           throw Errors.TSS_NON_PARTICIPANT.withMessage('Incorrect copayerId for this partyId');
@@ -946,7 +945,7 @@ class TssSignClass {
     /** Initial broadcast message by party 0 */
     message: ITssSigMessageObject;
     /** Number of signers */
-    m: number | string;
+    m?: number | string;
     /** BWS storage instance */
     storage: Storage;
     /** Party 0's copayer ID */
@@ -1077,10 +1076,10 @@ class TssSignClass {
       }
       if (result.modifiedCount === 0) {
         const updatedSesh = await storage.fetchTssSigSession({ walletId, id });
-        if (!updatedSesh.signature) {
+        if (!updatedSesh?.signature) {
           throw Errors.TSS_FINAL_SIGNATURE_MISMATCH.withMessage('Unable to fetch stored TSS signature');
         }
-        if (updatedSesh?.signature && !verifySig(updatedSesh.signature, signature)) {
+        if (!verifySig(updatedSesh.signature, signature)) {
           throw Errors.TSS_FINAL_SIGNATURE_MISMATCH;
         }
       }

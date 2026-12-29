@@ -4,7 +4,7 @@ import { logger } from './logger';
 
 const TRACK_EVENT_TIMEOUT_MS = 3000;
 export interface BrazeTrackEvent {
-  externalId: string;
+  externalId?: string; // trackEvent skips the call when absent
   name: string;
   time?: string; // ISO8601, defaults to now
   properties?: Record<string, any>;

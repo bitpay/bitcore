@@ -47,7 +47,7 @@ describe('Storage.createIndexes for tss_sign', function() {
   }
 
   it('should return immediately and keep id_1 until the unique wallet index is ready', async function() {
-    let finishBuild: () => void;
+    let finishBuild!: () => void;
     createIndex.returns(new Promise<void>(resolve => { finishBuild = resolve; }));
     await startIndexCreation();
     sinon.assert.calledOnceWithExactly(createIndex, { walletId: 1, id: 1 }, { unique: true });
@@ -128,10 +128,10 @@ describe('Storage', function() {
         storage.fetchWallet('123', function(err, w) {
           should.not.exist(err);
           should.exist(w);
-          w.id.should.equal(wallet.id);
-          w.name.should.equal(wallet.name);
-          w.m.should.equal(wallet.m);
-          w.n.should.equal(wallet.n);
+          w!.id.should.equal(wallet.id);
+          w!.name.should.equal(wallet.name);
+          w!.m.should.equal(wallet.m);
+          w!.n.should.equal(wallet.n);
           done();
         });
       });
@@ -176,9 +176,9 @@ describe('Storage', function() {
         should.not.exist(err);
         storage.fetchCopayerLookup(wallet.copayers[1].id).then(lookup => {
           should.exist(lookup);
-          lookup.walletId.should.equal('123');
-          lookup.requestPubKeys[0].key.should.equal('requestPubKey 1');
-          lookup.requestPubKeys[0].signature.should.equal('xxx');
+          lookup!.walletId.should.equal('123');
+          lookup!.requestPubKeys[0].key.should.equal('requestPubKey 1');
+          lookup!.requestPubKeys[0].signature.should.equal('xxx');
           done();
         }).catch(err => done(err));
       });
@@ -256,9 +256,9 @@ describe('Storage', function() {
       storage.fetchTx('123', proposals[0].id, function(err, tx) {
         should.not.exist(err);
         should.exist(tx);
-        tx.id.should.equal(proposals[0].id);
-        tx.walletId.should.equal(proposals[0].walletId);
-        tx.creatorName.should.equal('copayer 0');
+        tx!.id.should.equal(proposals[0].id);
+        tx!.walletId.should.equal(proposals[0].walletId);
+        tx!.creatorName.should.equal('copayer 0');
         done();
       });
     });

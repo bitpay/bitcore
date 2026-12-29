@@ -69,7 +69,7 @@ describe('Transaction number format routes', function() {
         const route = findRoute(router, method, path);
         const request: any = { query: { numberFormat: format }, body: {}, params: { id: 'proposal' }, headers: {} };
 
-        await route.route.stack[0].handle(request, response);
+        await route!.route!.stack[0].handle(request, response);
 
         server[serverMethod].callCount.should.equal(1);
         chai.expect(server[serverMethod].firstCall.args[0].numberFormat).to.equal(format);
@@ -84,7 +84,7 @@ describe('Transaction number format routes', function() {
         const route = findRoute(router, method, path);
         const request: any = { query: { numberFormat: format }, body: {}, params: { id: 'proposal' }, headers: {} };
 
-        await route.route.stack[0].handle(request, response);
+        await route!.route!.stack[0].handle(request, response);
 
         response.status.calledOnceWithExactly(400).should.equal(true);
         response.json.callCount.should.equal(1);

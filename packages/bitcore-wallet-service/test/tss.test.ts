@@ -72,7 +72,7 @@ describe('TSS session subscriptions', function() {
       fetchSession.resolves(completeSession());
       broker.emit('msg', { type: 'TssKeyGenMessage', id: session.id });
       const results = await Promise.all(polls);
-      expect(results.every(result => result.messages.length === 1)).to.equal(true);
+      expect(results.every(result => result.messages!.length === 1)).to.equal(true);
       expect(existingHandler.calledOnce).to.equal(true);
       expect(clock.countTimers()).to.equal(0);
 

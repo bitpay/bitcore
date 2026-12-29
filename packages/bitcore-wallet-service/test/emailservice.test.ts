@@ -23,7 +23,7 @@ const email = {
 };
 
 interface SmtpMessage {
-  from: string;
+  from: string | null;
   to: string[];
   data: string;
 }
@@ -99,7 +99,7 @@ function startSmtpServer(): Promise<{ server: net.Server; port: number; messages
 
 // A local stand-in for the SendGrid v3 API. It records every request and answers with `reply`.
 function startHttpServer(reply: { status: number; body: any }): Promise<{ server: http.Server; port: number; requests: any[] }> {
-  const requests = [];
+  const requests: any[] = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', chunk => { body += chunk; });

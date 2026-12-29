@@ -34,7 +34,7 @@ describe('Services', function() {
       const routers = whitelist.filter(entry => entry.contractName.startsWith('swaps.xyz Router'));
       routers.length.should.equal(9);
       for (const router of routers) {
-        const network = router.contractName.match(/\((\w+)\)$/)[1];
+        const network = router.contractName.match(/\((\w+)\)$/)![1];
         router.chain.should.equal(chainByNetwork[network], router.contractName);
       }
     });

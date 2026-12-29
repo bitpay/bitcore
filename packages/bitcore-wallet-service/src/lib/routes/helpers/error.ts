@@ -10,7 +10,7 @@ export class ApiErrorHelper {
     return this;
   }
 
-  returnError(err: any, res: express.Response, req: express.Request): void {
+  returnError(err: any, res: express.Response, req: express.Request | null): void {
     // make sure headers have not been sent as this leads to an uncaught error
     if (res.headersSent) {
       res.end();

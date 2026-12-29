@@ -71,8 +71,8 @@ r.on('data', raw => {
 });
 
 r.on('end', () => {
-  const txs = [],
-    unconf = [];
+  const txs: Record<string, unknown>[] = [],
+    unconf: Record<string, unknown>[] = [];
   _.each(acum.split(/\r?\n/), rawTx => {
     if (!rawTx) return;
 

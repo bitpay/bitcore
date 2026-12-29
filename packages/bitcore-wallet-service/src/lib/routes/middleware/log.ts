@@ -7,7 +7,7 @@ type TimedRequest = {
   isSupportStaff?: boolean;
 } & express.Request;
 
-function LogObj(logOut: { [key: string]: string }) {
+function LogObj(logOut: { [key: string]: string | undefined }) {
   logger.info(
     `${logOut.support}${logOut.time} | ${logOut.ip} | ${logOut.userAgent || 'na'}  |  ${logOut.walletId || '-'}  | ${
       logOut.phase

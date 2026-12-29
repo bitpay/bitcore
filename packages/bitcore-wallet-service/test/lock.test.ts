@@ -11,7 +11,7 @@ const expect = chai.expect;
 
 describe('Locks', function() {
   let lock: Lock;
-  let order = [];
+  let order: any[] = [];
   let storage: Storage;
   const step = 50;
 
@@ -44,19 +44,19 @@ describe('Locks', function() {
       should.not.exist(err);
       pushEvent(1);
       setTimeout(function() {
-        release();
+        release!();
       }, step);
       lock.acquire('123', {}, function(err, release) {
         should.not.exist(err);
         pushEvent(2);
         setTimeout(function() {
-          release();
+          release!();
         }, step);
         lock.acquire('123', {}, function(err, release) {
           should.not.exist(err);
           pushEvent(3);
           setTimeout(function() {
-            release();
+            release!();
             expect(order).to.deep.equal([0, 4, 1, 5, 2, 6, 3]);
             done();
           }, step);
@@ -86,14 +86,14 @@ describe('Locks', function() {
       should.not.exist(err);
       pushEvent(1);
       setTimeout(function() {
-        release();
+        release!();
       }, step);
     }, 1);
     lock.acquire('123', {}, function(err, release) {
       should.not.exist(err);
       pushEvent(2);
       setTimeout(function() {
-        release();
+        release!();
         testDone();
       }, step);
     }, 2);
@@ -101,7 +101,7 @@ describe('Locks', function() {
       should.not.exist(err);
       pushEvent(3);
       setTimeout(function() {
-        release();
+        release!();
         testDone();
       }, step);
     }, 3);
@@ -115,13 +115,13 @@ describe('Locks', function() {
       should.not.exist(err);
       pushEvent(1);
       setTimeout(function() {
-        release();
+        release!();
       }, step);
       lock.acquire('123', {}, function(err, release) {
         should.not.exist(err);
         pushEvent(2);
         setTimeout(function() {
-          release();
+          release!();
           expect(order.indexOf(3)).to.be.below(order.indexOf(2));
           done();
         }, step);
@@ -132,7 +132,7 @@ describe('Locks', function() {
       should.not.exist(err);
       pushEvent(3);
       setTimeout(function() {
-        release();
+        release!();
       }, step);
     });
   });
@@ -144,7 +144,7 @@ describe('Locks', function() {
       should.not.exist(err);
       pushEvent(1);
       lock.acquire('123', { waitTime: 1 }, function(err, release2) {
-        release();
+        release!();
         expect(err).to.contain('LOCKED');
         done();
       });

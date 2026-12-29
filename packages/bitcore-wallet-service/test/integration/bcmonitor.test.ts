@@ -267,7 +267,7 @@ describe('Blockchain monitor', function() {
     };
 
     afterEach(function() {
-      delete blockchainExplorerEVM.getTransaction;
+      delete (blockchainExplorerEVM as Partial<V8>).getTransaction;
     });
 
     it('does not notify the recipient while the incoming tx is pending', async function() {

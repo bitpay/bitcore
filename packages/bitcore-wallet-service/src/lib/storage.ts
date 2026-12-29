@@ -94,7 +94,7 @@ export class Storage {
 
   constructor(opts: { db?: Db } = {}) {
     opts = opts || {};
-    this.db = opts.db;
+    this.db = opts.db!;
   }
 
   static createIndexes(db: IndexDatabase) {
@@ -158,6 +158,13 @@ export class Storage {
       walletId: 1,
       address: 1
     });
+    db.collection(collections.ADDRESSES).createIndex(
+      {
+        walletId: 1,
+        beRegistered: 1
+      },
+      { background: true } // only matters before MongoDB 4.2, where a foreground build locks the database
+    );
     db.collection(collections.EMAIL_QUEUE).createIndex({
       id: 1
     });
@@ -273,7 +280,7 @@ export class Storage {
     if (this.client) {
       this.client.close(err => {
         if (err) return cb(err);
-        this.db = null;
+        this.db = null!;
         this.client = null;
         return cb();
       });
@@ -369,11 +376,11 @@ export class Storage {
   _completeTxData(walletId: string, txs: TxProposal | TxProposal[], cb: (err?: any, txs?: TxProposal | TxProposal[]) => void, wallet?: Wallet) {
     const complete = (err, wallet: Wallet) => {
       if (err) return cb(err);
-      for (const tx of [].concat(txs) as TxProposal[]) {
+      for (const tx of ([] as TxProposal[]).concat(txs) as TxProposal[]) {
         tx.derivationStrategy = wallet.derivationStrategy || 'BIP45';
-        tx.creatorName = wallet.getCopayer(tx.creatorId).name;
+        tx.creatorName = wallet.getCopayer(tx.creatorId)!.name;
         for (const action of tx.actions) {
-          action.copayerName = wallet.getCopayer(action.copayerId).name;
+          action.copayerName = wallet.getCopayer(action.copayerId)!.name;
         }
 
         if (tx.status == 'accepted')
@@ -498,8 +505,8 @@ export class Storage {
           );
 
           for (const tx of txs as TxProposal[]) {
-            if (actionsById[tx.multisigTxId]) {
-              tx.actions = [...tx.actions, ...(actionsById[tx.multisigTxId] || [])];
+            if (actionsById[tx.multisigTxId!]) {
+              tx.actions = [...tx.actions, ...(actionsById[tx.multisigTxId!] || [])];
             }
           }
 
@@ -763,8 +770,8 @@ export class Storage {
     if (opts.noChange) query.isChange = { $in: [false, null] };
     if (opts.addresses) query.address = { $in: opts.addresses };
     // skip and limit apply only when positive, and as whole numbers, as slice does
-    const skip = opts.skip > 0 ? Math.floor(opts.skip) : 0;
-    const limit = opts.limit > 0 ? Math.floor(opts.limit) : null;
+    const skip = opts.skip != null && opts.skip > 0 ? Math.floor(opts.skip) : 0;
+    const limit = opts.limit != null && opts.limit > 0 ? Math.floor(opts.limit) : null;
     const collection = this.db.collection(collections.ADDRESSES);
 
     const page = docs => {
@@ -781,7 +788,7 @@ export class Storage {
 
     // filtering by address, or reading without a limit or with one too large for a query limit, reads every matching
     // address
-    if (opts.addresses || !(limit > 0) || !Number.isSafeInteger(skip + limit + 1)) return readAll();
+    if (opts.addresses || limit === null || !(limit > 0) || !Number.isSafeInteger(skip + limit + 1)) return readAll();
 
     // fetchAddresses sorts an address with a missing createdOn last and one with a null createdOn first, but Mongo sorts
     // both first, so a wallet that has either is read whole
@@ -945,7 +952,7 @@ export class Storage {
   }
 
   storeAddressAndWallet(wallet, addresses, cb) {
-    const clonedAddresses = [].concat(addresses);
+    const clonedAddresses = ([] as Address[]).concat(addresses);
     if (!addresses || !clonedAddresses.length) return cb();
     let duplicate;
 
@@ -1044,7 +1051,7 @@ export class Storage {
         }
         if (!result) return cb();
 
-        const preferences = _.map([].concat(result), r => {
+        const preferences = _.map(([] as unknown[]).concat(result), r => {
           return Preferences.fromObj(r);
         });
         if (copayerId) {
@@ -1311,7 +1318,7 @@ export class Storage {
     });
     async.each(
       items,
-      (item: { position: number; code: string; value: string }, next) => {
+      (item: { position?: number; code: string; value: string }, next) => {
         pos = item.position;
         delete item.position;
         // console.log('STORING [storage.js.804:at:]',pos, item.blockheight);
@@ -1346,13 +1353,13 @@ export class Storage {
             'Failed state: missing blockheight in tx to be cached at <storeHistoryCacheV8()>'
           );
           $.checkState(
-            last.blockheight >= 0,
+            last.blockheight! >= 0,
             'Failed state: blockheight <=0 om tx to be cached at <storeHistoryCacheV8()>'
           );
 
           // note there is a .reverse before.
           $.checkState(
-            first.blockheight <= last.blockheight,
+            first.blockheight! <= last.blockheight!,
             'Failed state: tx to be cached are in wrong order (lastest should be first)'
           );
         } catch (e) {
@@ -1467,8 +1474,8 @@ export class Storage {
   _completeTxNotesData(walletId, notes: TxNote | TxNote[], cb: (err?: any, notes?: TxNote | TxNote[]) => void, wallet?: Wallet) {
     const complete = (err, wallet: Wallet) => {
       if (err) return cb(err);
-      for (const note of [].concat(notes) as TxNote[]) {
-        note.editedByName = wallet.getCopayer(note.editedBy).name;
+      for (const note of ([] as TxNote[]).concat(notes) as TxNote[]) {
+        note.editedByName = wallet.getCopayer(note.editedBy)!.name;
       }
       return cb(null, notes);
     };
@@ -1556,7 +1563,7 @@ export class Storage {
 
         if (!result) return cb();
 
-        const tokens = _.map([].concat(result), r => {
+        const tokens = _.map(([] as unknown[]).concat(result), r => {
           return PushNotificationSub.fromObj(r);
         });
         return cb(null, tokens);
@@ -1578,7 +1585,7 @@ export class Storage {
 
         if (!result) return cb();
 
-        const tokens = _.map([].concat(result), r => {
+        const tokens = _.map(([] as unknown[]).concat(result), r => {
           return PushNotificationSub.fromObj(r);
         });
         return cb(null, tokens);
@@ -1641,7 +1648,7 @@ export class Storage {
     );
   }
 
-  streamActiveTxConfirmationSubs(copayerId: string, txids: string[]) {
+  streamActiveTxConfirmationSubs(copayerId: string | null, txids: string[]) {
     // This should only happens in certain tests.
     if (!this.db) {
       logger.warn('Trying to fetch notifications with closed DB');

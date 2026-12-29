@@ -84,7 +84,7 @@ export class BtcChain implements IChain {
         amount: 0,
         fee: 0,
         feePerKb: 0,
-        inputs: [],
+        inputs: [] as any[],
         utxosBelowFee: 0,
         amountBelowFee: 0,
         utxosAboveMaxSize: 0,
@@ -118,7 +118,7 @@ export class BtcChain implements IChain {
         const sizePerInput = this.getEstimatedSizeForSingleInput(txp, { conservativeEstimation: true });
         const feePerInput = (sizePerInput * txp.feePerKb) / 1000;
 
-        const partitionedByAmount = [[], []];
+        const partitionedByAmount: any[][] = [[], []];
         for (const input of inputs) {
           if (input.satoshis > feePerInput) {
             partitionedByAmount[0].push(input);
@@ -542,18 +542,19 @@ export class BtcChain implements IChain {
 
   totalizeUtxos(utxos) {
     utxos = utxos || [];
-    const balance = {
-      totalAmount: utxos.reduce((sum, x) => sum + (x.satoshis ?? 0), 0),
-      lockedAmount: utxos.filter(u => u.locked).reduce((sum, x) => sum + (x.satoshis ?? 0), 0),
-      totalConfirmedAmount: utxos.filter(u => u.confirmations).reduce((sum, x) => sum + (x.satoshis ?? 0), 0),
-      lockedConfirmedAmount: utxos.filter(u => u.locked && u.confirmations).reduce((sum, x) => sum + (x.satoshis ?? 0), 0),
-      availableAmount: undefined,
-      availableConfirmedAmount: undefined
-    };
-    balance.availableAmount = balance.totalAmount - balance.lockedAmount;
-    balance.availableConfirmedAmount = balance.totalConfirmedAmount - balance.lockedConfirmedAmount;
+    const totalAmount = utxos.reduce((sum, x) => sum + (x.satoshis ?? 0), 0);
+    const lockedAmount = utxos.filter(u => u.locked).reduce((sum, x) => sum + (x.satoshis ?? 0), 0);
+    const totalConfirmedAmount = utxos.filter(u => u.confirmations).reduce((sum, x) => sum + (x.satoshis ?? 0), 0);
+    const lockedConfirmedAmount = utxos.filter(u => u.locked && u.confirmations).reduce((sum, x) => sum + (x.satoshis ?? 0), 0);
 
-    return balance;
+    return {
+      totalAmount,
+      lockedAmount,
+      totalConfirmedAmount,
+      lockedConfirmedAmount,
+      availableAmount: totalAmount - lockedAmount,
+      availableConfirmedAmount: totalConfirmedAmount - lockedConfirmedAmount
+    };
   }
 
   selectTxInputs(server: WalletService, txp, wallet, opts, cb) {
@@ -596,7 +597,7 @@ export class BtcChain implements IChain {
     };
 
     const select = (utxos, requiredInputs, cb) => {
-      let requiredTxids = [];
+      let requiredTxids: any[] = [];
       if (requiredInputs.length > 0 && txp.replaceTxByFee) { 
         requiredTxids = requiredInputs.map(x => x.txid);
       }
@@ -636,7 +637,7 @@ export class BtcChain implements IChain {
       const bigInputThreshold = txpAmount * Defaults.UTXO_SELECTION_MAX_SINGLE_UTXO_FACTOR + (baseTxpFee + feePerInput);
       logger.debug(`Big input threshold ${Utils.formatAmountInBtc(bigInputThreshold)}`);
 
-      const partitions = [[], []];
+      const partitions: any[][] = [[], []];
       for (const utxo of utxos) {
         if (utxo.satoshis > bigInputThreshold) {
           partitions[0].push(utxo);
@@ -659,7 +660,7 @@ export class BtcChain implements IChain {
 
       let total = 0;
       let netTotal = -baseTxpFee;
-      let selected = [];
+      let selected: any[] = [];
       let fullTxpAmount = txpAmount;
       let fee;
       let error;
