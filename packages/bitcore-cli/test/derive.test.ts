@@ -50,9 +50,12 @@ describe('Derive', function() {
     keystrokes: string[] = []
   ) {
     let output = '';
-    // clack wraps output to process.stdout.columns, which is 0 in CI. Pin it so rendering is deterministic.
+    // clack wraps output to process.stdout.columns and skips lines beyond process.stdout.rows. Both are 0 in CI.
+    // Pin them so rendering is deterministic.
     const origColumns = Object.getOwnPropertyDescriptor(process.stdout, 'columns');
+    const origRows = Object.getOwnPropertyDescriptor(process.stdout, 'rows');
     Object.defineProperty(process.stdout, 'columns', { value: 120, configurable: true, writable: true });
+    Object.defineProperty(process.stdout, 'rows', { value: 40, configurable: true, writable: true });
     const write = sandbox.stub(process.stdout, 'write').callsFake((chunk: any) => {
       output += chunk.toString();
       return true;
@@ -66,10 +69,12 @@ describe('Derive', function() {
       return { result, output: normalize(output) };
     } finally {
       write.restore();
-      if (origColumns) {
-        Object.defineProperty(process.stdout, 'columns', origColumns);
-      } else {
-        delete (process.stdout as any).columns;
+      for (const [prop, desc] of [['columns', origColumns], ['rows', origRows]] as const) {
+        if (desc) {
+          Object.defineProperty(process.stdout, prop, desc);
+        } else {
+          delete (process.stdout as any)[prop];
+        }
       }
     }
   }
