@@ -264,7 +264,7 @@ export class SolChain implements IChain {
     return null;
   }
 
-  selectTxInputs(server: WalletService, txp: TxProposal, wallet: IWallet, opts: { tokenAddress?: string }, cb) {
+  selectTxInputs(server: WalletService, txp: TxProposal, wallet: Wallet, opts: { tokenAddress?: string }, cb) {
     server.getBalance({ wallet, tokenAddress: opts?.tokenAddress }, (err, balance) => {
       if (err) return cb(err);
       const { totalAmount, availableAmount } = balance;

@@ -1,7 +1,19 @@
 import express from 'express';
 import { Common } from '../common';
+import {
+  parseAddressesQuery,
+  parseBalanceAtTimeRequest,
+  parseBalanceQuery,
+  parseBroadcastRawTx,
+  parseCreateAddress,
+  parseLegacyCreateAddress,
+  parseSendMaxInfoQuery,
+  parseTxCoinsQuery,
+  parseUtxosQuery
+} from '../validators';
 import type * as Types from '../../types/expressapp';
 import type { GetAddressesOpts } from '../../types/server';
+import type { GetBalanceAtTimeOpts, GetBalanceOpts, GetSendMaxInfoOpts, GetUtxosOpts } from '../../types/walletdata';
 
 const Utils = Common.Utils;
 
@@ -46,10 +58,9 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
 
   router.post('/v3/addresses/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      let opts = req.body;
-      opts = opts || {};
-      opts.noCashAddr = true;
-      server.createAddress(opts, (err, address) => {
+      const parsed = parseLegacyCreateAddress(req.body);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.createAddress(parsed.data, (err, address) => {
         if (err) return returnError(err, res, req);
         res.json(address);
       });
@@ -58,7 +69,9 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
 
   router.post('/v4/addresses/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.createAddress(req.body, (err, address) => {
+      const parsed = parseCreateAddress(req.body);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.createAddress(parsed.data, (err, address) => {
         if (err) return returnError(err, res, req);
         res.json(address);
       });
@@ -78,16 +91,17 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
 
   router.get('/v2/addresses/', (req, res) => {
     getServerWithAuth(req, res, server => {
+      const parsed = parseAddressesQuery(req.query);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      const query = parsed.data;
       const opts: GetAddressesOpts = {};
-      if (req.query.limit) opts.limit = +req.query.limit;
-      if (req.query.skip) opts.skip = +req.query.skip;
-      opts.reverse = req.query.reverse == '1';
-      if (req.query.addresses) {
-        opts.addresses = Array.isArray(req.query.addresses)
-          ? req.query.addresses.map(String)
-          : String(req.query.addresses).split(',');
+      if (query.limit) opts.limit = +query.limit;
+      if (query.skip) opts.skip = +query.skip;
+      opts.reverse = query.reverse === '1';
+      if (query.addresses) {
+        opts.addresses = Array.isArray(query.addresses) ? query.addresses : query.addresses.split(',');
       }
-      opts.noChange = Utils.castToBool(req.query.noChange);
+      opts.noChange = Utils.castToBool(query.noChange);
 
       server.getAddresses(opts, (err, addresses) => {
         if (err) return returnError(err, res, req);
@@ -98,12 +112,14 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
 
   router.get('/v1/balance/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      const opts: { coin?: string; twoStep?: boolean; tokenAddress?: string; multisigContractAddress?: string } = {};
-      if (req.query.coin) opts.coin = req.query.coin as string;
-      if (req.query.twoStep == '1') opts.twoStep = true;
-      if (req.query.tokenAddress) opts.tokenAddress = req.query.tokenAddress as string;
-      if (req.query.multisigContractAddress) {
-        opts.multisigContractAddress = req.query.multisigContractAddress as string;
+      const parsed = parseBalanceQuery(req.query);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      const query = parsed.data;
+      const opts: GetBalanceOpts = {};
+      if (query.twoStep === '1') opts.twoStep = true;
+      if (query.tokenAddress) opts.tokenAddress = query.tokenAddress;
+      if (query.multisigContractAddress) {
+        opts.multisigContractAddress = query.multisigContractAddress;
       }
 
       server.getBalance(opts, (err, balance) => {
@@ -115,8 +131,11 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
 
   router.get('/v1/balance/:time/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      const opts: { time: string; tokenAddress?: string } = { time: req.params.time };
-      if (req.query.tokenAddress) opts.tokenAddress = req.query.tokenAddress as string;
+      const parsed = parseBalanceAtTimeRequest({ time: req.params.time, tokenAddress: req.query.tokenAddress });
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      const query = parsed.data;
+      const opts: GetBalanceAtTimeOpts = { time: query.time };
+      if (query.tokenAddress) opts.tokenAddress = query.tokenAddress;
       server.getBalanceAtTime(opts, (err, balance) => {
         if (err) return returnError(err, res, req);
         res.json(balance);
@@ -126,19 +145,17 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
 
   router.get('/v1/sendmaxinfo/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      const query = req.query;
-      const opts: {
-        feePerKb?: number;
-        feeLevel?: number;
-        txType?: number;
-        returnInputs?: boolean;
-        excludeUnconfirmedUtxos?: boolean;
-      } = {};
+      const parsed = parseSendMaxInfoQuery(req.query);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      const query = parsed.data;
+      const opts: GetSendMaxInfoOpts = {};
       if (query.feePerKb) opts.feePerKb = +query.feePerKb;
+      // A fee level name becomes NaN, so the service falls back to 'normal', or to
+      // feePerKb when one is given. Passing the name through would change the fees clients are quoted.
       if (query.feeLevel) opts.feeLevel = Number(query.feeLevel);
       if (query.txType != null) opts.txType = Number(query.txType);
-      if (query.excludeUnconfirmedUtxos == '1') opts.excludeUnconfirmedUtxos = true;
-      if (query.returnInputs == '1') opts.returnInputs = true;
+      if (query.excludeUnconfirmedUtxos === '1') opts.excludeUnconfirmedUtxos = true;
+      if (query.returnInputs === '1') opts.returnInputs = true;
 
       server.getSendMaxInfo(opts, (err, info) => {
         if (err) return returnError(err, res, req);
@@ -148,13 +165,12 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
   });
 
   router.get('/v1/utxos/', (req, res) => {
-    const opts: { addresses?: string[] } = {};
-    const addresses = req.query.addresses;
-    if (addresses && typeof addresses === 'string') {
-      opts.addresses = (req.query.addresses as string).split(',');
-    }
-
     getServerWithAuth(req, res, server => {
+      const parsed = parseUtxosQuery(req.query);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      const { addresses } = parsed.data;
+      const opts: GetUtxosOpts = {};
+      if (addresses) opts.addresses = [addresses];
       server.getUtxos(opts, (err, utxos) => {
         if (err) return returnError(err, res, req);
         res.json(utxos);
@@ -163,9 +179,10 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
   });
 
   router.get('/v1/txcoins/', (req, res) => {
-    const txId = req.query.txId;
     getServerWithAuth(req, res, server => {
-      server.getCoinsForTx({ txId }, (err, coins) => {
+      const parsed = parseTxCoinsQuery(req.query);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.getCoinsForTx({ txId: parsed.data.txId }, (err, coins) => {
         if (err) return returnError(err, res, req);
         res.json(coins);
       });
@@ -174,7 +191,10 @@ export function registerWalletDataRoutes(router: express.Router, context: RouteC
 
   router.post('/v1/broadcast_raw/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.broadcastRawTx(req.body, (err, txid) => {
+      // Copied because the service fills in the default chain and network.
+      const parsed = parseBroadcastRawTx({ ...req.body });
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.broadcastRawTx(parsed.data, (err, txid) => {
         if (err) return returnError(err, res, req);
         res.json(txid);
         res.end();
