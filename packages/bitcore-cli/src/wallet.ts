@@ -798,6 +798,10 @@ export class Wallet implements IWallet {
     return this.client.credentials.clientDerivedPublicKey || this.client.credentials.xPubKey;
   }
 
+  getPublicKeyRing() {
+    return this.client.credentials.publicKeyRing;
+  }
+
   getScheme() {
     if (this.isTss()) {
       return {

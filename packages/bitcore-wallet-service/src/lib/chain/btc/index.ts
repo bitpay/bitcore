@@ -54,7 +54,7 @@ export class BtcChain implements IChain {
 
         // Compute balance by address
         const byAddress = {};
-        for (const utxo of utxos) {
+        for (const utxo of utxos || []) {
           if (!byAddress[utxo.address]) {
             byAddress[utxo.address] = {
               address: utxo.address,

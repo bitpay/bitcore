@@ -16,9 +16,9 @@ export function command() {
 export async function deriveKey(args: CommonArgs<{ path?: string }>) {
   const { wallet, opts } = args;
 
-  const promptAction = async () => {
+  const promptAction = async (noRedo?: boolean) => {
     const a = await getAction({
-      options: [
+      options: noRedo ? null : [
         { label: '↻ Redo', value: 'again', hint: 'Derive another key' },
       ]
     });
@@ -28,21 +28,36 @@ export async function deriveKey(args: CommonArgs<{ path?: string }>) {
     return a;
   };
 
+  if (!wallet.isComplete()) {
+    prompt.log.error('Wallet is not complete. Cannot derive keys or addresses.');
+    const action = opts.command ? 'exit' : await promptAction(true);
+    return { action };
+  }
+
+  const validatePath = (input: string) => {
+    if (!input || !input.startsWith('m/')) {
+      return 'Invalid derivation path. It should start with "m/"';
+    }
+    if (input.includes("'") && (wallet.isMultiSig() || wallet.isTss())) {
+      return 'Cannot derive hardened keys from a multi-party wallet like this one.';
+    }
+    return null; // Valid input
+  };
+
   let action: string;
   do {
     try {
       const path = opts.path || await prompt.text({
         message: 'Enter the derivation path:',
         placeholder: 'e.g. m/0/1',
-        validate: (input) => {
-          if (!input || !input.startsWith('m/')) {
-            return 'Invalid derivation path. It should start with "m/"';
-          }
-          return null; // Valid input
-        }
+        validate: validatePath
       });
       if (prompt.isCancel(path)) {
         throw new UserCancelled();
+      }
+      const pathError = validatePath(path); // --path skips the prompt's validation
+      if (pathError) {
+        throw new Error(pathError);
       }
 
       const hardened = path.includes('\'');
@@ -56,7 +71,7 @@ export async function deriveKey(args: CommonArgs<{ path?: string }>) {
           wallet.client.credentials.network,
           xPrivKey,
           path,
-          wallet.client.credentials.addressType || 'P2PKH'
+          wallet.client.credentials.addressType || 'P2PKH',
         );
         const lines = [];
         lines.push(`Address: ${derived.address}`);
@@ -64,13 +79,14 @@ export async function deriveKey(args: CommonArgs<{ path?: string }>) {
         lines.push(`Private Key: ${derived.privKey}`);
         prompt.note(lines.join(os.EOL), `Derived Key (${path})`);
       } else {
-        const xPubKey = wallet.getXPubKey();
+        const xPubKey = wallet.isMultiSig() ? wallet.getPublicKeyRing().map(pkr => pkr.xPubKey) : wallet.getXPubKey();
         const address = Deriver.deriveAddressWithPath(
           wallet.client.credentials.chain,
           wallet.client.credentials.network,
           xPubKey,
           path,
-          wallet.client.credentials.addressType || 'P2PKH'
+          wallet.client.credentials.addressType || 'P2PKH',
+          wallet.isMultiSig() ? wallet.getMinSigners() : undefined
         );
         prompt.note(`${address}`, `Derived Address (${path})`);
       }

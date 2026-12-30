@@ -28,10 +28,10 @@ export class EthDeriver implements IDeriver {
     return Web3.utils.toChecksumAddress(address);
   }
 
-  derivePrivateKey(network, xPriv, addressIndex, isChange) {
+  derivePrivateKey(network, xprivKey, addressIndex, isChange) {
     const changeNum = isChange ? 1 : 0;
     const path = `m/${changeNum}/${addressIndex}`;
-    return this.derivePrivateKeyWithPath(network, xPriv, path);
+    return this.derivePrivateKeyWithPath(network, xprivKey, path);
   }
 
   deriveAddressWithPath(network: string, xpubKey: string, path: string) {
