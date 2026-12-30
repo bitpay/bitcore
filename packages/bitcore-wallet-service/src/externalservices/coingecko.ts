@@ -4,8 +4,10 @@ import config from '../config';
 import { Constants } from '../lib/common/constants';
 import { Defaults } from '../lib/common/defaults';
 import logger from '../lib/logger';
+import { priceAlertToken } from '../lib/model/pricealert';
 import { Storage } from '../lib/storage';
 import { isSafeId } from './utils/urlsafety';
+import type { PriceAlertAsset, ResolvedPriceAlertAsset } from '../lib/model/pricealert';
 import type { Request } from 'express';
 
 type CoinMarketStats = {
@@ -171,6 +173,37 @@ function isValidTokenAddressForPlatform(tokenAddress: string, platformId: string
   return Validation.validateAddress(chain, 'mainnet', tokenAddress);
 }
 
+// Shared local selector validation: disabling never needs a provider lookup.
+export function canonicalCoinGeckoAsset(query: Record<string, unknown>, ignoreTokenCoin = false): PriceAlertAsset {
+  const { coin, chain, tokenAddress } = parseCoinChainTokenAddress(
+    ignoreTokenCoin && query.tokenAddress ? { ...query, coin: undefined } : query
+  );
+  const sym = coin?.toLowerCase();
+  const platformId = normalizeChainSafe(chain);
+  if (chain && !tokenAddress) {
+    if (!platformId) throw badRequest('Unsupported chain');
+    throw badRequest('chain is only supported for token lookups; provide tokenAddress or omit chain for native coins');
+  }
+  if (tokenAddress) {
+    if (!platformId) throw badRequest('tokenAddress requires valid chain');
+    if (!isValidTokenAddressForPlatform(tokenAddress, platformId)) throw badRequest('Invalid tokenAddress');
+    const normalizedChain = CHAIN_BY_COINGECKO_PLATFORM_ID[platformId];
+    return { ...priceAlertToken(normalizedChain, tokenAddress), ...(sym ? { coin: sym } : {}) };
+  }
+  if (!sym || !Object.prototype.hasOwnProperty.call(DEFAULT_COINS, sym)) {
+    throw badRequest('Unsupported coin. For token symbols, pass `chain` and `tokenAddress`.');
+  }
+  return { assetKey: `native:${sym}`, coin: sym };
+}
+
+function priceAlertMetadata(metadata?: { name?: string; symbol?: string }) {
+  if (typeof metadata?.name !== 'string' || !metadata.name.trim() ||
+      typeof metadata?.symbol !== 'string' || !metadata.symbol.trim()) {
+    throw badRequest('CoinGecko asset metadata unavailable');
+  }
+  return { name: metadata.name, symbol: metadata.symbol.toUpperCase() };
+}
+
 export class CoinGeckoService {
   request: any = request;
   storage: Storage;
@@ -188,7 +221,8 @@ export class CoinGeckoService {
     return {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'x-cg-pro-api-key': apiKey
+      'User-Agent': 'bitcore-wallet-service',
+      ...(apiKey ? { 'x-cg-pro-api-key': apiKey } : {})
     };
   }
 
@@ -272,68 +306,76 @@ export class CoinGeckoService {
   }
 
   private async resolveCoinGeckoId(coin: string | undefined, chain?: unknown, tokenAddress?: string): Promise<string> {
-    const sym = (coin || '').trim().toLowerCase();
-    if (sym && sym.length > MAX_QUERY_PARAM_LENGTH) throw badRequest('Unsupported coin');
+    const asset = canonicalCoinGeckoAsset({ coin, chain: first(chain), tokenAddress });
+    // Existing market and rate endpoints preserve the supplied contract spelling.
+    return (await this.resolveMarket(asset, tokenAddress?.trim())).id;
+  }
 
-    const chainRaw = first(chain);
-    const chainProvided = chainRaw !== undefined && chainRaw !== null && String(chainRaw).trim().length > 0;
-    const platformId = normalizeChainSafe(chainRaw);
-    const normalizedTokenAddress = tokenAddress?.trim();
+  private async resolveMarket(asset: PriceAlertAsset, marketAddress?: string): Promise<{ id: string; name?: string; symbol?: string }> {
+    const { coin: sym, tokenAddress } = asset;
+    if (!tokenAddress) return { id: DEFAULT_COINS[sym] };
 
-    // If chain is provided, tokenAddress is required for deterministic token resolution.
-    // Keep invalid-chain errors specific when chain validation fails.
-    if (chainProvided && !normalizedTokenAddress) {
-      if (!platformId) throw badRequest('Unsupported chain');
-      throw badRequest('chain is only supported for token lookups; provide tokenAddress or omit chain for native coins');
-    }
-
-    // If a token contract address is provided, require a valid chain and resolve via contract lookup.
-    if (normalizedTokenAddress) {
-      if (!platformId) throw badRequest('tokenAddress requires valid chain');
-      if (!isValidTokenAddressForPlatform(normalizedTokenAddress, platformId)) {
-        throw badRequest('Invalid tokenAddress');
+    const platformId = COINGECKO_PLATFORM_ID_BY_CHAIN[asset.chain];
+    const { API_KEY } = this.coinGeckoGetCredentials();
+    const headers = this.coinGeckoGetHeaders(API_KEY);
+    try {
+      const url = this.cgUrl(
+        `/v3/coins/${encodeURIComponent(platformId)}/contract/${encodeURIComponent(marketAddress ?? tokenAddress)}`
+      );
+      const body = await this.coinGeckoGetJson(url, headers);
+      const id = (body?.id ?? '').toString().trim().toLowerCase();
+      if (!id) throw badRequest('Unsupported tokenAddress');
+      const tokenSymbol = (body?.symbol ?? '').toString().trim().toLowerCase();
+      if (sym && (!tokenSymbol || tokenSymbol !== sym)) throw badRequest('tokenAddress does not match coin');
+      const tokenAssetPlatformId = (body?.asset_platform_id ?? '').toString().trim().toLowerCase();
+      const platforms = body?.platforms;
+      const detailPlatforms = body?.detail_platforms;
+      const platformKeys = (obj: any) => (obj && typeof obj === 'object' ? Object.keys(obj).map(k => k.toLowerCase()) : []);
+      const platformSignals = [
+        ...(tokenAssetPlatformId ? [tokenAssetPlatformId] : []),
+        ...platformKeys(platforms),
+        ...platformKeys(detailPlatforms)
+      ];
+      if (platformSignals.length > 0 && !platformSignals.includes(platformId)) {
+        throw badRequest('tokenAddress does not match chain');
       }
-
-      const { API_KEY } = this.coinGeckoGetCredentials();
-      const headers = this.coinGeckoGetHeaders(API_KEY);
-      try {
-        const url = this.cgUrl(
-          `/v3/coins/${encodeURIComponent(platformId)}/contract/${encodeURIComponent(normalizedTokenAddress)}`
-        );
-        const body = await this.coinGeckoGetJson(url, headers);
-        const id = (body?.id ?? '').toString().trim().toLowerCase();
-        if (!id) throw badRequest('Unsupported tokenAddress');
-        const tokenSymbol = (body?.symbol ?? '').toString().trim().toLowerCase();
-        if (sym && (!tokenSymbol || tokenSymbol !== sym)) throw badRequest('tokenAddress does not match coin');
-        const tokenAssetPlatformId = (body?.asset_platform_id ?? '').toString().trim().toLowerCase();
-        const platforms = body?.platforms;
-        const detailPlatforms = body?.detail_platforms;
-        const platformKeys = (obj: any) => (obj && typeof obj === 'object' ? Object.keys(obj).map(k => k.toLowerCase()) : []);
-        const platformSignals = [
-          ...(tokenAssetPlatformId ? [tokenAssetPlatformId] : []),
-          ...platformKeys(platforms),
-          ...platformKeys(detailPlatforms)
-        ];
-        if (platformSignals.length > 0 && !platformSignals.includes(platformId)) {
-          throw badRequest('tokenAddress does not match chain');
-        }
-        return id;
-      } catch (e: any) {
-        if (e?.statusCode === 404) {
+      if (!marketAddress && asset.chain === Constants.SVM_CHAINS.SOL) {
+        // CoinGecko can match mints case-insensitively. The top-level address may belong to another chain.
+        const mints = [platforms?.solana, detailPlatforms?.solana?.contract_address].filter(mint => mint != null);
+        if (!mints.length || mints.some(mint => mint !== asset.tokenAddress)) {
           throw badRequest('Unsupported tokenAddress');
         }
-        throw e;
       }
+      return { id, name: body?.name, symbol: tokenSymbol };
+    } catch (e: any) {
+      if (e?.statusCode === 404) {
+        throw badRequest('Unsupported tokenAddress');
+      }
+      throw e;
     }
+  }
 
-    if (!sym) throw badRequest('Unsupported coin');
+  async resolvePriceAlertAsset(asset: PriceAlertAsset): Promise<ResolvedPriceAlertAsset> {
+    const market = await this.resolveMarket(asset);
+    const metadata = asset.tokenAddress ? priceAlertMetadata(market) : await this.withGlobalCache(
+      `cgPriceAlertMetadata:${market.id}`, Defaults.COIN_GECKO_CACHE_DURATION, async () => {
+        const headers = this.coinGeckoGetHeaders(this.coinGeckoGetCredentials().API_KEY);
+        const rows = await this.fetchMarketRows([market.id], 'usd', headers);
+        return priceAlertMetadata(rows.get(market.id));
+      });
+    const tokenAsset = { ...asset };
+    delete tokenAsset.coin;
+    return { ...(asset.tokenAddress ? tokenAsset : asset), providerId: market.id, name: metadata.name, symbol: metadata.symbol };
+  }
 
-    const defaultId = DEFAULT_COINS[sym];
-    if (defaultId) return defaultId;
-
-    // Coin-only requests are intentionally restricted to DEFAULT_COINS.
-    // Tokens must be requested with both chain + tokenAddress.
-    throw badRequest('Unsupported coin. For token symbols, pass `chain` and `tokenAddress`.');
+  // Alert observations intentionally bypass withGlobalCache and its stale fallback.
+  async priceAlertPrices(ids: string[], codes: string[]): Promise<any> {
+    if (!ids.length || ids.length > 515) throw new Error('Invalid CoinGecko price batch');
+    const { API_KEY } = this.coinGeckoGetCredentials();
+    return this.coinGeckoGetJson(this.cgUrl('/v3/simple/price', {
+      ids: ids.join(','), vs_currencies: codes.map(code => code.toLowerCase()).join(','),
+      include_24hr_change: true, include_last_updated_at: true, precision: 'full'
+    }), this.coinGeckoGetHeaders(API_KEY));
   }
 
   private async fetchFiatRatesForId(id: string, vsCurrency: string, days: FiatRateDays): Promise<FiatRatePoint[]> {
@@ -368,10 +410,7 @@ export class CoinGeckoService {
     );
   }
 
-  private async fetchMarketStats(ids: string[], vsCurrency: string): Promise<CoinMarketStats[]> {
-    const { API_KEY } = this.coinGeckoGetCredentials();
-    const headers = this.coinGeckoGetHeaders(API_KEY);
-
+  private async fetchMarketRows(ids: string[], vsCurrency: string, headers: Record<string, string | undefined>) {
     const marketsUrl = this.cgUrl('/v3/coins/markets', {
       vs_currency: vsCurrency,
       ids: ids.join(','),
@@ -389,7 +428,13 @@ export class CoinGeckoService {
       const id = (m?.id ?? '').toString().toLowerCase();
       if (id) marketById.set(id, m);
     }
+    return marketById;
+  }
 
+  private async fetchMarketStats(ids: string[], vsCurrency: string): Promise<CoinMarketStats[]> {
+    const { API_KEY } = this.coinGeckoGetCredentials();
+    const headers = this.coinGeckoGetHeaders(API_KEY);
+    const marketById = await this.fetchMarketRows(ids, vsCurrency, headers);
     const stats = await Promise.all(
       ids.map(async id => {
         const market = marketById.get(id);
