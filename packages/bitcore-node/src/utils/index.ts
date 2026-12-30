@@ -37,7 +37,11 @@ export function jsonStringify(obj: any): string {
 
 export function partition<T>(array: T[], n: number): T[][] {
   n = n > 0 ? Math.ceil(n) : 1;
-  return array.length ? [array.slice(0, n)].concat(partition(array.slice(n), n)) : [];
+  const chunks = new Array<T[]>();
+  for (let i = 0; i < array.length; i += n) {
+    chunks.push(array.slice(i, i + n));
+  }
+  return chunks;
 }
 
 export function isUndefined<T>(value: T) {
