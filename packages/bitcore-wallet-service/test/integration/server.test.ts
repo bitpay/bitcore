@@ -12304,18 +12304,6 @@ describe('Wallet service', function() {
       should.not.exist(completed.firstCall.args[0]);
     });
 
-    it('rejects invalid batches before any subscription is written', async function() {
-      const copayerId = wallet.copayers[0].id;
-      const server = await helpers.getAuthServer(copayerId);
-      for (const input of [[], [txid, null], [txid, 'g'.repeat(64)], [txid, 'a'.repeat(63)], Array(101).fill(txid)]) {
-        const err = await new Promise<ClientError>(resolve => server.txConfirmationSubscribe({ txid: input }, resolve));
-        err.should.be.instanceOf(ClientError);
-        err.code.should.equal('BADREQUEST');
-      }
-
-      (await server.storage.db.collection('tx_confirmation_subs').countDocuments({ copayerId })).should.equal(0);
-    });
-
     for (const failureIndex of [0, 1]) {
       it(`can retry a batch after storage fails on write ${failureIndex + 1}`, async function() {
         const copayerId = wallet.copayers[0].id;

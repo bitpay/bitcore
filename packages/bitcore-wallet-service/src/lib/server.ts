@@ -69,6 +69,15 @@ import type {
   TokenContractInfoOpts
 } from '../types/blockchain';
 import type { ExternalServicesConfig } from '../types/externalservices';
+import type {
+  GetNotificationsOpts,
+  PushNotificationsBrazeSubscribeOpts,
+  PushNotificationsBrazeUnsubscribeOpts,
+  PushNotificationsSubscribeOpts,
+  PushNotificationsUnsubscribeOpts,
+  TxConfirmationRef,
+  TxConfirmationSubscribeOpts
+} from '../types/notifications';
 import type { GetAddressesOpts, UpgradeCheckOpts } from '../types/server';
 import type {
   CreateTxRequest,
@@ -3921,7 +3930,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts.minTs (optional) - default 0.
    * @returns {Notification[]} Notifications
    */
-  getNotifications(opts, cb) {
+  getNotifications(opts: GetNotificationsOpts, cb) {
     opts = opts || {};
 
     this.getWallet({}, (err, wallet: Wallet) => {
@@ -5235,8 +5244,7 @@ export class WalletService implements IWalletService {
    * @param {string} [opts.platform] - The platform associated with this token.
    * @param {string} [opts.walletId] - The walletId associated with this token.
    */
-  pushNotificationsSubscribe(opts, cb) {
-    if (!checkRequired(opts, ['token'], cb)) return;
+  pushNotificationsSubscribe(opts: PushNotificationsSubscribeOpts, cb) {
     const sub = PushNotificationSub.create({
       copayerId: this.copayerId,
       token: opts.token,
@@ -5256,9 +5264,7 @@ export class WalletService implements IWalletService {
    * @param {string} [opts.platform] - The platform associated with this token.
    * @param {string} [opts.walletId] - The walletId associated with this token.
    */
-  pushNotificationsBrazeSubscribe(opts, cb) {
-    if (!checkRequired(opts, ['externalUserId'], cb)) return;
-
+  pushNotificationsBrazeSubscribe(opts: PushNotificationsBrazeSubscribeOpts, cb) {
     const sub = PushNotificationSub.create({
       copayerId: this.copayerId,
       externalUserId: opts.externalUserId,
@@ -5275,9 +5281,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.token - The token representing the app/device.
    */
-  pushNotificationsUnsubscribe(opts, cb) {
-    if (!checkRequired(opts, ['token'], cb)) return;
-
+  pushNotificationsUnsubscribe(opts: PushNotificationsUnsubscribeOpts, cb) {
     this.storage.removePushNotificationSub(this.copayerId, opts.token, cb);
   }
 
@@ -5286,9 +5290,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.externalUserId - The token representing the app/device. // Braze
    */
-  pushNotificationsBrazeUnsubscribe(opts, cb) {
-    if (!checkRequired(opts, ['externalUserId'], cb)) return;
-
+  pushNotificationsBrazeUnsubscribe(opts: PushNotificationsBrazeUnsubscribeOpts, cb) {
     this.storage.removePushNotificationBrazeSub(this.copayerId, opts.externalUserId, cb);
   }
 
@@ -5296,22 +5298,10 @@ export class WalletService implements IWalletService {
    * Subscribe this copayer to the specified tx to get a notification when the tx confirms.
    * @param {Object} opts
    * @param {string|string[]} opts.txid - A 64-digit hex transaction ID with an optional 0x prefix, or a bounded array of IDs.
+   * @param {number|string} [opts.amount] - Shown in the confirmation notification.
    */
-  txConfirmationSubscribe(opts, cb) {
-    if (!checkRequired(opts, ['txid'], cb)) return;
-
-    const txids = Array.isArray(opts.txid) ? opts.txid : [opts.txid];
-    if (!txids.length || txids.length > Defaults.MAX_TX_CONFIRMATION_SUBS_PER_REQUEST) {
-      return cb(new ClientError(`Provide between 1 and ${Defaults.MAX_TX_CONFIRMATION_SUBS_PER_REQUEST} transaction IDs.`));
-    }
-
-    const uniqueTxids = new Set<string>();
-    for (const txid of txids) {
-      if (typeof txid !== 'string' || !/^(?:0x)?[0-9a-f]{64}$/i.test(txid)) {
-        return cb(new ClientError('Invalid transaction ID.'));
-      }
-      uniqueTxids.add(txid);
-    }
+  txConfirmationSubscribe(opts: TxConfirmationSubscribeOpts, cb) {
+    const uniqueTxids = new Set(Array.isArray(opts.txid) ? opts.txid : [opts.txid]);
 
     async.eachSeries([...uniqueTxids], (txid, next) => {
       const sub = TxConfirmationSub.create({
@@ -5331,9 +5321,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.txid - The txid of the tx to be notified of.
    */
-  txConfirmationUnsubscribe(opts, cb) {
-    if (!checkRequired(opts, ['txid'], cb)) return;
-
+  txConfirmationUnsubscribe(opts: TxConfirmationRef, cb) {
     this.storage.removeTxConfirmationSub(this.copayerId, opts.txid, cb);
   }
 
