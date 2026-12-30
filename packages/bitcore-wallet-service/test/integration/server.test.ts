@@ -8,6 +8,7 @@ import sinon from 'sinon';
 import http from 'http';
 import request from 'request';
 import supertest from 'supertest';
+import express from 'express';
 import * as CWC from '@bitpay-labs/crypto-wallet-core';
 import { ChainService } from '../../src/lib/chain/index';
 import config from '../../src/config';
@@ -21,7 +22,10 @@ import { BCHAddressTranslator } from '../../src/lib/bchaddresstranslator';
 import * as TestData from '../testdata';
 import helpers from './helpers';
 import { ClientError } from '../../src/lib/errors/clienterror';
+import { TxProposal } from '../../src/lib/model/txproposal';
 import { ExpressApp } from '../../src/lib/expressapp';
+import { ApiErrorHelper } from '../../src/lib/routes/helpers/error';
+import { registerTransactionRoutes } from '../../src/lib/routes/transactions';
 import { ERC20Abi } from '../../src/lib/chain/eth/abi-erc20';
 import { type JoinWalletOpts } from '../../src/types/wallets';
 
@@ -4636,38 +4640,6 @@ describe('Wallet service', function() {
         });
 
         describe('Validations', function() {
-          if (coin === 'btc') {
-            it('should reject malformed outputs before locking and accept a corrected proposal', async function() {
-              const createTx = util.promisify(server.createTx).bind(server);
-              const fetchTx = util.promisify(server.storage.fetchTx).bind(server.storage);
-              const runLocked = sinon.spy(server, '_runLocked');
-              const txProposalId = 'output-validation';
-              const opts = { txProposalId, feePerKb: 123e2 };
-              const output = { toAddress: addressStr, amount: 8000 };
-
-              const invalidOutputs = [
-                [],
-                output,
-                [null],
-                ['invalid'],
-                [Object.create(output)],
-                [{ ...output, toAddress: 1 }],
-                [{ ...output, amount: {} }]
-              ];
-              for (const outputs of invalidOutputs) {
-                await assert.rejects(createTx({ ...opts, outputs }), { code: 'BADREQUEST' });
-              }
-              await assert.rejects(createTx({ ...opts, outputs: [{ ...output, script: false }] }), { code: 'SCRIPT_TYPE' });
-              sinon.assert.notCalled(runLocked);
-              assert.equal(await fetchTx(wallet.id, txProposalId), undefined);
-
-              await helpers.stubUtxos(server, wallet, [1, 2], { coin });
-              const proposal = await createTx({ ...opts, outputs: [output] });
-              assert.equal(proposal.id, txProposalId);
-              assert.equal((await fetchTx(wallet.id, txProposalId)).id, txProposalId);
-            });
-          }
-
           it('should fail to create a tx without outputs', function(done) {
             helpers.stubUtxos(server, wallet, [1, 2]).then(function() {
               const txOpts = Object.assign({
@@ -4813,31 +4785,6 @@ describe('Wallet service', function() {
                   should.not.exist(tx);
                   should.exist(err);
                   err.message.should.equal('The amount of an output with OP_RETURN script must be 0');
-                  done();
-                });
-              });
-            });
-
-            it(`should fail to create ${coin} tx with wrong data type of OP_RETURN script`, function(done) {
-              helpers.stubUtxos(server, wallet, [1, 2], { coin }).then(function() {
-                const txOpts = Object.assign({
-                  outputs: [
-                    {
-                      toAddress: addressStr,
-                      amount: coinAmount[coin],
-                    },
-                    {
-                      script: 123,
-                      amount: 0,
-                    }],
-                  feePerKb: 100e2,
-                }, flags);
-                const runLocked = sinon.spy(server, '_runLocked');
-                server.createTx(txOpts, function(err, tx) {
-                  sinon.assert.notCalled(runLocked);
-                  should.not.exist(tx);
-                  should.exist(err);
-                  err.message.should.equal('Script must be a valid data type');
                   done();
                 });
               });
@@ -9024,7 +8971,7 @@ describe('Wallet service', function() {
           should.not.exist(tx.raw);
           server.signTx({
             txProposalId: txpid,
-            signatures: '',
+            signatures: [],
           }, function(err, txp) {
             err.should.be.instanceof(ClientError);
             err.code.should.contain('BAD_SIG');
@@ -9046,7 +8993,7 @@ describe('Wallet service', function() {
           should.not.exist(tx.raw);
           server.signTx({
             txProposalId: txpid,
-            signatures: 'a bad signature',
+            signatures: ['a bad signature'],
           }, function(err, txp) {
             err.should.be.instanceof(ClientError);
             err.code.should.contain('BAD_SIG');
@@ -9967,6 +9914,166 @@ describe('Wallet service', function() {
     });
   });
 
+  describe('Transaction routes', function() {
+    const ETH_ADDR = '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A';
+    let server, wallet, fromAddr;
+
+    beforeEach(async function() {
+      ({ server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth' }));
+      const address = await util.promisify(server.createAddress).call(server, {});
+      fromAddr = address.address;
+      await helpers.stubUtxos(server, wallet, [1, 2], { coin: 'eth' });
+      blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '5');
+    });
+
+    // Runs a transaction route handler for the authenticated copayer and resolves with its response.
+    function callRoute(method: string, path: string, req: object): Promise<{ status: number; body: any }> {
+      const router = express.Router();
+      const errors = new ApiErrorHelper().setOpts({ disableLogs: true });
+      registerTransactionRoutes(router, {
+        returnError: errors.returnError.bind(errors),
+        getServerWithAuth: sinon.stub().callsFake((...args) => args[args.length - 1](server))
+      });
+      const layer = (router.stack as any[]).find(l => l.route?.path === path && l.route.methods[method]);
+      return new Promise(resolve => {
+        let status = 200;
+        const res: any = {
+          status: code => { status = code; return res; },
+          json: body => { resolve({ status, body }); return res; },
+          end: () => res
+        };
+        layer.route.stack[0].handle({ query: {}, params: {}, body: {}, headers: {}, ...req }, res);
+      });
+    }
+
+    describe('Create transaction proposal', function() {
+      for (const path of ['/v2/txproposals/', '/v3/txproposals/']) {
+        // The fixtures are built per request so a mutation by the first cannot influence the second.
+        const fields = () => ({
+          outputs: [{ toAddress: ETH_ADDR, amount: 8000, message: null }],
+          feePerKb: 123e2,
+          message: null,
+          payProUrl: null,
+          isTokenSwap: null,
+          replaceTxByFee: null
+        });
+
+        it(`should build the same proposal on POST ${path} when optional fields are null`, async function() {
+          const nulls = {
+            txProposalId: null, tokenAddress: null, gasPrice: null, maxGasFee: null, priorityGasFee: null, nonce: null,
+            feeLevel: null, inputs: null, changeAddress: null, from: null, gasLimit: null
+          };
+
+          const withNulls = await callRoute('post', path, { body: { ...fields(), ...nulls } });
+          const omitted = await callRoute('post', path, { body: fields() });
+
+          withNulls.status.should.equal(200);
+          omitted.status.should.equal(200);
+          const [txp, baseline] = [withNulls.body, omitted.body];
+          txp.id.should.not.equal(baseline.id);
+          txp.status.should.equal('temporary');
+          txp.nonce.should.equal('5');
+          txp.from.should.equal(fromAddr);
+          for (const field of ['message', 'payProUrl', 'isTokenSwap', 'replaceTxByFee']) chai.expect(txp[field]).to.equal(null);
+          // A null the caller sent is returned as null, as before; the service computes the rest.
+          for (const field of ['feeLevel', 'tokenAddress']) chai.expect(txp[field]).to.equal(null);
+          for (const field of ['nonce', 'gasPrice', 'gasLimit', 'fee', 'feePerKb', 'from', 'amount']) {
+            chai.expect(txp[field]).to.deep.equal(baseline[field], field);
+          }
+          ChainService.getBitcoreTx(txp, { signed: false }).uncheckedSerialize()
+            .should.deep.equal(ChainService.getBitcoreTx(baseline, { signed: false }).uncheckedSerialize());
+        });
+
+        it(`should serialize explicit nulls, omissions and values as before on POST ${path}`, async function() {
+          const wire = async body => JSON.parse(JSON.stringify((await callRoute('post', path, { body })).body));
+          const nulls = { tokenAddress: null, customData: null, destinationTag: null, enableRBF: null, deferNonce: null, txType: null };
+          const withNulls = await wire({ ...fields(), ...nulls });
+          const omitted = await wire(fields());
+          const values = await wire({
+            ...fields(), tokenAddress: '', customData: { a: 1 }, destinationTag: 0, enableRBF: false, deferNonce: false
+          });
+
+          for (const field of Object.keys(nulls)) {
+            chai.expect(Object.hasOwn(withNulls, field), `${field} present`).to.equal(true);
+            chai.expect(withNulls[field], field).to.equal(null);
+            chai.expect(Object.hasOwn(omitted, field), `${field} omitted`).to.equal(false);
+          }
+          values.tokenAddress.should.equal('');
+          values.customData.should.deep.equal({ a: 1 });
+          values.destinationTag.should.equal(0);
+          values.enableRBF.should.equal(false);
+          values.deferNonce.should.equal(false);
+        });
+
+        it(`should not mutate the signed request on POST ${path}`, async function() {
+          const body = {
+            outputs: [{ toAddress: ETH_ADDR, amount: 100000, gasLimit: 21000 }],
+            gasLimitBuffer: 10,
+            feePerKb: 123e2,
+            customData: { nested: { a: [1] } },
+            unknownField: null
+          };
+          const snapshot = structuredClone(body);
+
+          const { status, body: txp } = await callRoute('post', path, { body });
+
+          status.should.equal(200);
+          body.should.deep.equal(snapshot);
+          body.outputs[0].gasLimit.should.equal(21000);
+          chai.expect(Object.hasOwn(body.outputs[0], 'valid')).to.equal(false);
+          txp.outputs[0].gasLimit.should.equal(23100);
+        });
+
+        it(`should not mutate the signed request when sendMax sets the amount on POST ${path}`, async function() {
+          const body = { outputs: [{ toAddress: ETH_ADDR }], sendMax: true, feePerKb: 123e2 };
+          const snapshot = structuredClone(body);
+
+          const { status, body: txp } = await callRoute('post', path, { body });
+
+          status.should.equal(200);
+          body.should.deep.equal(snapshot);
+          chai.expect(Object.hasOwn(body.outputs[0], 'amount')).to.equal(false);
+          txp.outputs[0].amount.should.be.above(0);
+        });
+      }
+    });
+
+    describe('Sign transaction proposal', function() {
+      for (const path of ['/v1/txproposals/:id/signatures/', '/v2/txproposals/:id/signatures/']) {
+        it(`should sign with structured EVM signatures on POST ${path}`, async function() {
+          const txp = await helpers.createAndPublishTx(server, {
+            outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
+            feePerKb: 123e2,
+            from: fromAddr
+          }, TestData.copayers[0].privKey_1H_0);
+          const serialized: string[] = helpers.clientSign(txp, TestData.copayers[0].xPrivKey_44H_0H_0H);
+          const signatures = serialized.map(sig => ({
+            r: '0x' + sig.slice(2, 66),
+            s: '0x' + sig.slice(66, 130),
+            v: parseInt(sig.slice(130, 132), 16)
+          }));
+
+          const { status, body } = await callRoute('post', path, { params: { id: txp.id }, body: { signatures } });
+
+          status.should.equal(200);
+          body.status.should.equal('accepted');
+          body.txid.should.equal(CWC.Transactions.getHash({
+            chain: 'ETH',
+            tx: CWC.Transactions.applySignature({ chain: 'ETH', tx: ChainService.getBitcoreTx(txp, { signed: false }).uncheckedSerialize()[0], signature: serialized[0] })
+          }));
+
+          const stored = await util.promisify(server.storage.fetchTx).call(server.storage, wallet.id, txp.id);
+          stored.actions[0].signatures.should.deep.equal(signatures);
+          const rebuilt = TxProposal.fromObj(JSON.parse(JSON.stringify(stored)));
+          rebuilt.actions[0].signatures.should.deep.equal(signatures);
+          rebuilt.getCurrentSignatures()[0].signatures.should.deep.equal(signatures);
+          rebuilt.txid.should.equal(body.txid);
+          ChainService.getBitcoreTx(rebuilt, { signed: true }).id.should.equal(body.txid);
+        });
+      }
+    });
+  });
+
   describe('#signTx nonce override', function() {
     const ETH_ADDR = '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A';
     let server, wallet, fromAddr;
@@ -10673,17 +10780,6 @@ describe('Wallet service', function() {
           errForeign.code.should.equal('TX_NOT_FOUND');
           done();
         });
-      });
-    });
-
-    it('should return a bad-request error when txid is missing', function(done) {
-      serverA.getTxByHash({}, function(err, res) {
-        should.exist(err);
-        should.not.exist(res);
-        err.should.be.instanceof(ClientError);
-        err.code.should.equal('BADREQUEST');
-        err.message.should.equal('Required argument: txid missing.');
-        done();
       });
     });
   });

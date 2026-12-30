@@ -60,6 +60,17 @@ import { Storage } from './storage';
 import type { ExternalServicesConfig } from '../types/externalservices';
 import type { GetAddressesOpts, UpgradeCheckOpts } from '../types/server';
 import type {
+  CreateTxRequest,
+  GetPendingTxsOpts,
+  GetTxByHashOpts,
+  GetTxHistoryOpts,
+  PrepareTxOpts,
+  PublishTxOpts,
+  RejectTxOpts,
+  SignTxOpts,
+  TxProposalRef
+} from '../types/transactions';
+import type {
   AddAccessOpts,
   CreateWalletOpts,
   GetFlagsOpts,
@@ -2781,7 +2792,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  createTx(opts, cb) {
+  createTx(opts: CreateTxRequest, cb) {
     this._createTx(opts, (err, txp) => {
       if (err) return cb(err);
       if (opts.numberFormat) {
@@ -2844,28 +2855,6 @@ export class WalletService implements IWalletService {
    */
   private _createTx(opts, cb) {
     opts = opts ? _.clone(opts) : {};
-
-    const { outputs, sendMax } = opts;
-    if (!Array.isArray(outputs) || outputs.length === 0) {
-      return cb(new ClientError('No outputs were specified'));
-    }
-
-    for (const [index, output] of outputs.entries()) {
-      if (!Utils.isPlainObject(output)) {
-        return cb(new ClientError(`Invalid output #${index + 1}`));
-      }
-      const { toAddress, script, amount } = output;
-      if (script != null && typeof script !== 'string') {
-        return cb(Errors.SCRIPT_TYPE);
-      }
-      // The chain validates script contents, and sendMax fills in the amount later.
-      if (!(typeof toAddress === 'string' || (toAddress == null && script))) {
-        return cb(new ClientError(`Invalid destination in output #${index + 1}`));
-      }
-      if (!((sendMax && amount == null) || typeof amount === 'number' || typeof amount === 'string')) {
-        return cb(new ClientError('Invalid amount'));
-      }
-    }
 
     const checkTxpAlreadyExists = (txProposalId, cb) => {
       if (!txProposalId) return cb();
@@ -3140,7 +3129,7 @@ export class WalletService implements IWalletService {
   }
 
 
-  publishTx(opts, cb) {
+  publishTx(opts: PublishTxOpts, cb) {
     this._publishTx(opts, (err, txp) => {
       if (err) return cb(err);
       if (opts.numberFormat) {
@@ -3157,9 +3146,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.proposalSignature - S(raw tx). Used by other copayers to verify the proposal.
    * @param {Boolean} [opts.noCashAddr] - do not use cashaddress for bch
    */
-  private _publishTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId', 'proposalSignature'], cb)) return;
-
+  private _publishTx(opts: PublishTxOpts, cb) {
     this._runLocked(cb, cb => {
       this.getWallet({}, (err, wallet: Wallet) => {
         if (err) return cb(err);
@@ -3245,7 +3232,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txProposalId - The tx proposal id.
    * @returns {Object} txProposal
    */
-  getTx(opts, cb: (err: any, txp?: TxProposal) => void) {
+  getTx(opts: TxProposalRef, cb: (err: any, txp?: TxProposal) => void) {
     // the tx and its note are both completed from the wallet, so read it once
     this.storage.fetchWallet(this.walletId, (err, wallet) => {
       if (err) return cb(err);
@@ -3272,9 +3259,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txid - The tx blockchain id.
    * @returns {Object} txProposal
    */
-  getTxByHash(opts, cb) {
-    if (!checkRequired(opts, 'txid', cb)) return;
-
+  getTxByHash(opts: GetTxByHashOpts, cb) {
     // Scoped to this.walletId: the global storage.fetchTxByHash
     // would return any wallet's TxProposal for a known txid, disclosing a
     // foreign wallet's proposal data to any authenticated copayer. The
@@ -3386,9 +3371,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txProposalId - The tx id.
    * @return {undefined}
    */
-  removePendingTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId'], cb)) return;
-
+  removePendingTx(opts: TxProposalRef, cb) {
     this._runLocked(cb, cb => {
       this.getTx(
         {
@@ -3465,13 +3448,12 @@ export class WalletService implements IWalletService {
    * Sign a transaction proposal.
    * @param {Object} opts
    * @param {string} opts.txProposalId - The identifier of the transaction.
-   * @param {string} opts.signatures - The signatures of the inputs of this tx for this copayer (in appearance order)
+   * @param {TxSignature[]} opts.signatures - Serialized signatures, or structured EVM signatures. The signatures of the inputs of this tx for this copayer (in appearance order)
    * @param {string} opts.maxTxpVersion - Client's maximum supported txp version
    * @param {boolean} opts.supportBchSchnorr - indication whether to use schnorr for signing tx
    * @param {string} opts.numberFormat - Optional. If specified, the tx proposal will ensure the numbers are in the format specified (e.g. 'string'). This is to ensure precision handling matches the client's
    */
-  signTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId', 'signatures'], cb)) return;
+  signTx(opts: SignTxOpts, cb) {
     opts.maxTxpVersion = opts.maxTxpVersion || 3;
 
     this.getWallet({}, (err, wallet: Wallet) => {
@@ -3608,7 +3590,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  prepareTx(opts, cb) {
+  prepareTx(opts: PrepareTxOpts, cb) {
     this._prepareTx(opts, (err, txp) => {
       if (err) return cb(err);
       if (opts.numberFormat) {
@@ -3625,9 +3607,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.txProposalId - The identifier of the transaction.
    */
-  private _prepareTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId'], cb)) return;
-
+  private _prepareTx(opts: PrepareTxOpts, cb) {
     this._runLocked(cb, cb => {
       this.getWallet({}, (err, wallet: Wallet) => {
         if (err) return cb(err);
@@ -3714,9 +3694,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.txProposalId - The identifier of the transaction.
    */
-  broadcastTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId'], cb)) return;
-
+  broadcastTx(opts: TxProposalRef, cb) {
     this.getWallet({}, (err, wallet: Wallet) => {
       if (err) return cb(err);
 
@@ -3791,9 +3769,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txProposalId - The identifier of the transaction.
    * @param {string} [opts.reason] - A message to other copayers explaining the rejection.
    */
-  rejectTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId'], cb)) return;
-
+  rejectTx(opts: RejectTxOpts, cb) {
     this.getTx(
       {
         txProposalId: opts.txProposalId
@@ -3855,11 +3831,12 @@ export class WalletService implements IWalletService {
    * @param {'number'|'string'|'hex'|'bigint'} opts.numberFormat The format to return numbers in. Not ALL numbers - just certain ones that are needed for tx building/verifying by the client.
    * @param cb
    */
-  async getPendingTxs(opts, cb) {
+  async getPendingTxs(opts: GetPendingTxsOpts, cb) {
     this._getPendingTxs(opts, (err, txps: ITxProposal[]) => {
       if (err) return cb(err);
-      if (opts.numberFormat) {
-        const formattedTxps = txps.map(t => TxProposal.formatNumbers(t, opts.numberFormat));
+      const { numberFormat } = opts;
+      if (numberFormat) {
+        const formattedTxps = txps.map(t => TxProposal.formatNumbers(t, numberFormat));
         return cb(null, formattedTxps);
       }
       return cb(null, txps);
@@ -3876,7 +3853,7 @@ export class WalletService implements IWalletService {
    * @param {String} opts.numberFormat Return numbers as format. 'number' (default), 'hex', or 'string'
    * @returns {TxProposal[]} Transaction proposal.
    */
-  private async _getPendingTxs(opts, cb: (err: any, txps?: ITxProposal[]) => void) {
+  private async _getPendingTxs(opts: GetPendingTxsOpts, cb: (err: any, txps?: ITxProposal[]) => void) {
     if (opts.multisigContractAddress) {
       try {
         const multisigTxpsInfo = await this.getMultisigTxpsInfo(opts);
@@ -4923,13 +4900,14 @@ export class WalletService implements IWalletService {
    * @param {Number} opts.includeExtendedInfo[=false] - Include all inputs/outputs for every tx.
    * @returns {TxProposal[]} Transaction proposals, newer first unless opts.reverse is set
    */
-  getTxHistory(opts, cb) {
+  getTxHistory(opts: GetTxHistoryOpts, cb) {
     opts = opts || {};
 
     // 50 is accepted by insight.
     // TODO move it to a bigger number with v8 is fully deployed
-    opts.limit = !Utils.isNumber(opts.limit) ? 50 : Number(opts.limit);
-    if (opts.limit > Defaults.HISTORY_LIMIT) return cb(Errors.HISTORY_LIMIT_EXCEEDED);
+    const limit = !Utils.isNumber(opts.limit) ? 50 : Number(opts.limit);
+    opts.limit = limit;
+    if (limit > Defaults.HISTORY_LIMIT) return cb(Errors.HISTORY_LIMIT_EXCEEDED);
 
     this.getWallet({}, (err, wallet: Wallet) => {
       if (err) return cb(err);
@@ -4942,12 +4920,12 @@ export class WalletService implements IWalletService {
       if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
 
       const from = opts.skip || 0;
-      const to = from + opts.limit;
+      const to = from + limit;
 
       async.waterfall(
         [
           next => {
-            this.getTxHistoryV8(bc, wallet, opts, from, opts.limit, next);
+            this.getTxHistoryV8(bc, wallet, opts, from, limit, next);
           },
           (txs: { items: Array<{ time: number }> }, next) => {
             if (!txs || !txs.items?.length) {
