@@ -17,6 +17,7 @@ import { Common } from '../../src/lib/common';
 import logger from '../../src/lib/logger';
 import * as Model from '../../src/lib/model';
 import { TssKeyGenModel } from '../../src/lib/model/tsskeygen';
+import { TssSigGenModel } from '../../src/lib/model/tsssign';
 import { BCHAddressTranslator } from '../../src/lib/bchaddresstranslator';
 import * as TestData from '../testdata';
 import helpers from './helpers';
@@ -9177,6 +9178,42 @@ describe('Wallet service', function() {
       });
     });
 
+    it('should credit a TSS signature only to its own wallet\'s session participants when another wallet shares the session ID', async function() {
+      // The third copayer is left out of the session, so crediting every copayer of the wallet would also fail
+      const { server, wallet } = await helpers.createAndJoinWallet(1, 3);
+      await helpers.stubUtxos(server, wallet, 1);
+      const { id: txid } = await helpers.createAndPublishTx(server, {
+        outputs: [{ toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7', amount: 0.5e8 }],
+        feePerKb: 100e2
+      }, TestData.copayers[0].privKey_1H_0);
+      // A TSS wallet signs with its client-derived key. Using the copayer's own key for it keeps these signatures valid.
+      const tssWallet = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
+      tssWallet.tssKeyId = 'tss-key';
+      tssWallet.clientDerivedPublicKey = wallet.copayers[0].xPubKey;
+      await util.promisify(server.storage.storeWallet).call(server.storage, tssWallet);
+
+      // Signing sessions are named after their proposal, so another wallet can have one with this ID.
+      // The other wallet's is stored first, so a lookup by ID alone would find it first.
+      const { wallet: otherWallet } = await helpers.createAndJoinWallet(1, 2, { offset: 3 });
+      const id = `${txid}:input0`;
+      const message = { round: 0, partyId: 0, publicKey: 'key', broadcastMessages: [], p2pMessages: [] };
+      for (const { id: walletId, copayers } of [otherWallet, wallet]) {
+        const doc = TssSigGenModel.create({ id, walletId, message, m: 2, copayerId: copayers[0].id, version: 1.1 });
+        doc.participants.push({ partyId: 1, copayerId: copayers[1].id });
+        await server.storage.storeTssSigSession({ doc });
+      }
+
+      const [tx] = await server.getPendingTxsPromise({});
+      const signatures = helpers.clientSign(tx, TestData.copayers[0].xPrivKey_44H_0H_0H);
+      const txp = await util.promisify(server.signTx).call(server, { txProposalId: txid, signatures });
+
+      // A failed participant lookup is only logged, so signing succeeds either way: the actions show whether it worked
+      const expected = [[wallet.copayers[0].id, 'accept'], [wallet.copayers[1].id, 'accept']];
+      txp.actions.map(a => [a.copayerId, a.type]).should.deep.equal(expected);
+      const stored = await util.promisify(server.getTx).call(server, { txProposalId: txid });
+      stored.actions.map(a => [a.copayerId, a.type]).should.deep.equal(expected);
+    });
+
     describe('1-of-1 (BIP44 ETH)', function() {
       let server: WalletService;
       let wallet: Model.Wallet;
@@ -10787,6 +10824,23 @@ describe('Wallet service', function() {
       });
 
     });
+    it('should get its own wallet\'s proposal when another wallet has one with the same ID', async function() {
+      const { server: otherServer, wallet: otherWallet } = await helpers.createAndJoinWallet(1, 1, { offset: 3 });
+      await helpers.stubUtxos(otherServer, otherWallet, 1);
+      const otherTxp = await helpers.createAndPublishTx(otherServer, {
+        txProposalId: txpid,
+        outputs: [{ toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7', amount: 0.3e8 }],
+        feePerKb: 100e2
+      }, TestData.copayers[3].privKey_1H_0);
+      otherTxp.id.should.equal(txpid);
+
+      for (const [walletServer, walletId, amount] of [[server, wallet.id, 0.5e8], [otherServer, otherWallet.id, 0.3e8]] as const) {
+        const txp = await util.promisify(walletServer.getTx).call(walletServer, { txProposalId: txpid });
+        txp.walletId.should.equal(walletId);
+        txp.outputs.map(output => output.amount).should.deep.equal([amount]);
+      }
+    });
+
     it('should fail to get non-existent transaction proposal', function(done) {
       server.getTx({
         txProposalId: 'dummy'
@@ -11424,6 +11478,31 @@ describe('Wallet service', function() {
           done();
         });
       });
+    });
+
+    it('should remove only its own wallet\'s signing sessions when another wallet has a proposal with the same ID', async function() {
+      const { server: otherServer, wallet: otherWallet } = await helpers.createAndJoinWallet(1, 1, { offset: 3 });
+      await helpers.stubUtxos(otherServer, otherWallet, 1);
+      await helpers.createAndPublishTx(otherServer, {
+        txProposalId: txp.id,
+        outputs: [{ toAddress: '18PzpUFkFZE8zKWUPvfykkTxmB9oMR8qP7', amount: 0.3e8 }],
+        feePerKb: 100e2
+      }, TestData.copayers[3].privKey_1H_0);
+
+      // Signing sessions are named after their proposal, so both wallets have one with this ID.
+      // The other wallet's is stored first, so a removal by ID alone would find it first.
+      const id = `${txp.id}:input0`;
+      for (const walletId of [otherWallet.id, wallet.id]) {
+        const message = { round: 0, partyId: 0, publicKey: 'key', broadcastMessages: [], p2pMessages: [] };
+        const doc = TssSigGenModel.create({ id, walletId, message, m: 2, copayerId: 'copayer', version: 1.1 });
+        await server.storage.storeTssSigSession({ doc });
+      }
+
+      await util.promisify(server.removePendingTx).call(server, { txProposalId: txp.id });
+
+      should.not.exist(await server.storage.fetchTssSigSession({ walletId: wallet.id, id }));
+      should.exist(await server.storage.fetchTssSigSession({ walletId: otherWallet.id, id }));
+      (await util.promisify(otherServer.getTx).call(otherServer, { txProposalId: txp.id })).walletId.should.equal(otherWallet.id);
     });
 
     it('should allow creator to remove a signed TX by himself', function(done) {

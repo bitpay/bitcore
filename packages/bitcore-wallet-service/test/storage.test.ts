@@ -4,13 +4,87 @@ import * as chai from 'chai';
 import 'chai/register-should';
 import mongodb from 'mongodb';
 import sinon from 'sinon';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import util from 'util';
+import logger from '../src/lib/logger';
 import { Storage } from '../src/lib/storage';
 import * as Model from '../src/lib/model';
+import { TssSigGenModel } from '../src/lib/model/tsssign';
 import config from './test-config';
 import helpers from './integration/helpers';
 
 const should = chai.should();
+
+describe('Storage.createIndexes for tss_sign', function() {
+  const sandbox = sinon.createSandbox();
+  let createIndex: sinon.SinonStub;
+  let dropIndex: sinon.SinonStub;
+  let warn: sinon.SinonStub;
+  let error: sinon.SinonStub;
+
+  beforeEach(function() {
+    createIndex = sandbox.stub().resolves();
+    dropIndex = sandbox.stub().resolves();
+    warn = sandbox.stub(logger, 'warn');
+    error = sandbox.stub(logger, 'error');
+  });
+
+  afterEach(function() {
+    sandbox.restore();
+  });
+
+  function startIndexCreation() {
+    const otherCollection = {
+      createIndex: sandbox.stub().resolves(),
+      dropIndex: sandbox.stub().resolves()
+    };
+    const db = {
+      collection: (name: string) => name === Storage.collections.TSS_SIGN
+        ? { createIndex, dropIndex }
+        : otherCollection
+    };
+    should.not.exist(Storage.createIndexes(db));
+    return nextTurn();
+  }
+
+  it('should return immediately and keep id_1 until the unique wallet index is ready', async function() {
+    let finishBuild!: () => void;
+    createIndex.returns(new Promise<void>(resolve => { finishBuild = resolve; }));
+    await startIndexCreation();
+    sinon.assert.calledOnceWithExactly(createIndex, { walletId: 1, id: 1 }, { unique: true });
+    sinon.assert.notCalled(dropIndex);
+
+    finishBuild();
+    await nextTurn();
+    sinon.assert.calledOnceWithExactly(dropIndex, 'id_1');
+  });
+
+  it('should report a failed build and leave id_1 in place', async function() {
+    const err = new Error('index build failed');
+    createIndex.rejects(err);
+    await startIndexCreation();
+    sinon.assert.notCalled(dropIndex);
+    sinon.assert.calledWith(error, sinon.match.string, err);
+  });
+
+  for (const code of [26, 27]) {
+    it(`should ignore a missing collection or index when dropping id_1 (code ${code})`, async function() {
+      dropIndex.rejects({ code });
+      await startIndexCreation();
+      sinon.assert.calledOnce(dropIndex);
+      sinon.assert.notCalled(warn);
+      sinon.assert.notCalled(error);
+    });
+  }
+
+  it('should warn if dropping id_1 fails unexpectedly', async function() {
+    const err = new Error('drop failed');
+    dropIndex.rejects(err);
+    await startIndexCreation();
+    sinon.assert.calledWith(warn, sinon.match.string, err);
+    sinon.assert.notCalled(error);
+  });
+});
 
 describe('Storage', function() {
   let client: mongodb.MongoClient;
@@ -31,6 +105,62 @@ describe('Storage', function() {
     const db1 = client.db(config.mongoDb.dbname);
     db1.dropDatabase(function(err) {
       return done();
+    });
+  });
+
+  describe('createIndexes', function() {
+    const id = 'session';
+    const message = (round: number) => ({ round, partyId: 0, publicKey: 'key', broadcastMessages: [], p2pMessages: [] });
+
+    /** Run the production index setup, which returns before its index work is done, and wait for that work */
+    async function createIndexes(db: mongodb.Db) {
+      const collectionPrototype: mongodb.Collection = Object.getPrototypeOf(db.collection(Storage.collections.TSS_SIGN));
+      const createIndex = sinon.spy(collectionPrototype, 'createIndex');
+      const dropIndex = sinon.spy(collectionPrototype, 'dropIndex');
+      try {
+        Storage.createIndexes(db);
+        // The id_1 drop is chained to its build, so it has started by the time every build has settled
+        await Promise.allSettled(createIndex.returnValues);
+        await Promise.allSettled(dropIndex.returnValues);
+      } finally {
+        createIndex.restore();
+        dropIndex.restore();
+      }
+    }
+
+    it('should replace the former unique id index with a per-wallet one and keep legacy sessions', async function() {
+      const db = client.db(config.mongoDb.dbname);
+      const tssSign = db.collection(Storage.collections.TSS_SIGN);
+      await tssSign.createIndex({ id: 1 }, { unique: true });
+      // Sessions stored before the upgrade have no walletId
+      await tssSign.insertMany(['legacy1', 'legacy2'].map(id => {
+        const doc: Partial<TssSigGenModel> = TssSigGenModel.create({ id, walletId: 'none', message: message(0), m: 2, copayerId: 'copayer', version: 1.1 });
+        delete doc.walletId;
+        return doc;
+      }));
+      const legacy = await tssSign.find().sort({ id: 1 }).toArray();
+
+      await createIndexes(db);
+      const indexes = await tssSign.indexes();
+      indexes.filter(i => i.name !== '_id_').map(({ name, key, unique }) => ({ name, key: Object.entries(key), unique })).should.deep.equal([
+        { name: 'walletId_1_id_1', key: [['walletId', 1], ['id', 1]], unique: true }
+      ]);
+      (await tssSign.find().sort({ id: 1 }).toArray()).should.deep.equal(legacy);
+
+      for (const walletId of ['walletA', 'walletB']) {
+        await storage.storeTssSigSession({ doc: TssSigGenModel.create({ id, walletId, message: message(0), m: 1, copayerId: walletId, version: 1.1 }) });
+      }
+      const duplicate = TssSigGenModel.create({ id, walletId: 'walletA', message: message(0), m: 1, copayerId: 'other', version: 1.1 });
+      const err = await storage.storeTssSigSession({ doc: duplicate }).catch(e => e);
+      err.code.should.equal(11000);
+      err.message.should.match(/E11000/);
+      const sessions = await tssSign.find().sort({ id: 1, walletId: 1 }).toArray();
+      sessions.map(s => [s.id, s.walletId]).should.deep.equal([['legacy1', undefined], ['legacy2', undefined], [id, 'walletA'], [id, 'walletB']]);
+
+      // Index setup runs on every start, so repeating it must leave the migrated indexes and sessions as they are
+      await createIndexes(db);
+      (await tssSign.indexes()).should.deep.equal(indexes);
+      (await tssSign.find().sort({ id: 1, walletId: 1 }).toArray()).should.deep.equal(sessions);
     });
   });
 
@@ -517,6 +647,38 @@ describe('Storage', function() {
     });
 
 
+  });
+
+  describe('TSS signing sessions', function() {
+    const id = 'session';
+    const message = (round: number) => ({ round, partyId: 0, publicKey: 'key', broadcastMessages: [], p2pMessages: [] });
+
+    it('should read and write only the given wallet\'s session when wallets share a session ID', async function() {
+      for (const walletId of ['walletA', 'walletB']) {
+        const doc = TssSigGenModel.create({ id, walletId, message: message(0), m: 1, copayerId: walletId, version: 1.1 });
+        await storage.storeTssSigSession({ doc });
+      }
+      const sessionB = await storage.fetchTssSigSession({ walletId: 'walletB', id });
+      sessionB!.walletId.should.equal('walletB');
+
+      await storage.storeTssSigMessage({ walletId: 'walletA', id, message: message(1), __v: 0 });
+      await storage.storeTssSignature({ walletId: 'walletA', id, signature: { r: 'r', s: 's', v: 0, pubKey: 'pubKey' } });
+      (await storage.fetchTssSigSession({ walletId: 'walletA', id }))!.rounds.length.should.equal(2);
+      (await storage.fetchTssSigSession({ walletId: 'walletB', id }))!.should.deep.equal(sessionB);
+
+      await storage.removeTssSigSession({ walletId: 'walletA', id });
+      should.not.exist(await storage.fetchTssSigSession({ walletId: 'walletA', id }));
+      (await storage.fetchTssSigSession({ walletId: 'walletB', id }))!.should.deep.equal(sessionB);
+
+      const err = await storage.storeTssSigMessage({ walletId: 'walletC', id, message: message(1), __v: 0 }).catch(e => e);
+      err.message.should.match(/^MONGO_DOC_NOT_FOUND/);
+      // Wallet B's session is the only one with this ID now, and it is unsigned, so a write by ID alone would sign it
+      const result = await storage.storeTssSignature({ walletId: 'walletC', id, signature: { r: 'r', s: 's', v: 0, pubKey: 'pubKey' } });
+      result.matchedCount.should.equal(0);
+      result.modifiedCount.should.equal(0);
+      (await storage.fetchTssSigSession({ walletId: 'walletB', id }))!.should.deep.equal(sessionB);
+      should.not.exist(await storage.fetchTssSigSession({ walletId: 'walletC', id }));
+    });
   });
 
   describe('Onramp webhook events', function() {

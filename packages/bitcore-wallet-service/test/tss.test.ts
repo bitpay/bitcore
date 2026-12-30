@@ -120,6 +120,27 @@ describe('TSS session subscriptions', function() {
     expect(broker.listenerCount('msg')).to.equal(1);
   });
 
+  it('routes signing updates by wallet', async function() {
+    const signingSession = Object.assign(new TssSigGenModel(), {
+      id: session.id, walletId: 'walletA', m: 2, participants: [{ partyId: 0, copayerId: 'alice' }], rounds: [[]]
+    });
+    const fetchSigning = sandbox.stub(storage, 'fetchTssSigSession').resolves(signingSession);
+    const signingPoll = TssSign.getMessagesForParty({
+      session: signingSession, round: 0, copayerId: 'alice', maxWaitTimeSec: 1
+    });
+    fetchSigning.resetHistory();
+
+    // Another wallet's session with the same ID, and a notification that names no wallet
+    broker.emit('msg', { type: 'TssSigMessage', id: session.id, walletId: 'walletB' });
+    broker.emit('msg', { type: 'TssSigMessage', id: session.id });
+    expect(fetchSigning.called).to.equal(false);
+    broker.emit('msg', { type: 'TssSigMessage', id: session.id, walletId: 'walletA' });
+    sinon.assert.calledOnceWithExactly(fetchSigning, { walletId: 'walletA', id: session.id });
+
+    clock.tick(1000);
+    await signingPoll;
+  });
+
   it('removes only the timed-out poll and allows later subscriptions', async function() {
     const shortPoll = poll(1);
     const longPoll = poll(2);

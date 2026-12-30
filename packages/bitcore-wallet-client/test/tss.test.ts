@@ -1179,7 +1179,8 @@ describe('TSS', function() {
     });
 
     it(happyPath('should have stored the signature'), async function() {
-      const session = await storage.fetchTssSigSession({ id: sig0.id });
+      const { walletId } = await storage.fetchCopayerLookup(party0Creds.copayerId);
+      const session = await storage.fetchTssSigSession({ walletId, id: sig0.id });
       const sig = sig0.getSignature();
       should.exist(session.signature);
       session.signature.should.deep.equal(sig);
@@ -1265,7 +1266,7 @@ describe('TSS', function() {
         err.message.should.include('TSS_ROUND_ALREADY_DONE');
       }
     });
-  
+
   });
 
   describe('TssKey', function() {
