@@ -5,10 +5,8 @@ import {
   BitcoreLibDoge as BitcoreDoge,
   BitcoreLibLtc as BitcoreLtc,
   Utils as CWCUtils,
-  Validation,
 } from '@bitpay-labs/crypto-wallet-core';
 import * as async from 'async';
-import EmailValidator from 'email-validator';
 import * as _ from 'lodash';
 import Moralis from 'moralis';
 import { singleton } from 'preconditions';
@@ -49,6 +47,7 @@ import {
   ITxProposal,
   IWallet,
   Notification,
+  PREFERENCE_NAMES,
   Preferences,
   PushNotificationSub,
   Session,
@@ -60,6 +59,15 @@ import {
 import { Storage } from './storage';
 import type { ExternalServicesConfig } from '../types/externalservices';
 import type { GetAddressesOpts, UpgradeCheckOpts } from '../types/server';
+import type {
+  AddAccessOpts,
+  CreateWalletOpts,
+  GetFlagsOpts,
+  GetStatusOpts,
+  GetWalletFromIdentifierOpts,
+  JoinWalletOpts,
+  SavePreferencesOpts
+} from '../types/wallets';
 
 type BwsLogger = typeof logger;
 
@@ -622,24 +630,8 @@ export class WalletService implements IWalletService {
    * @param {string} [opts.tssKeyId] TSS key session id. This is the id of the TSS key generation session that will be used to create the wallet.
    * @param {string} [opts.tssKeygenCopayerId] The ID of the copayer creating the wallet. Required for TSS version >= 1.3.
    */
-  async createWallet(opts, cb) {
+  async createWallet(opts: CreateWalletOpts, cb) {
     let pubKey;
-
-    // Validate before applying defaults or calling helpers that assume strings.
-    // Ids are also used in storage queries, where an object would act as a query operator,
-    // and the remaining fields are stored on the wallet as given.
-    for (const field of [
-      'chain', 'coin', 'network', 'id', 'tssKeyId', 'tssKeygenCopayerId',
-      'name', 'hardwareSourcePublicKey', 'clientDerivedPublicKey'
-    ]) {
-      if (opts[field] != null && typeof opts[field] !== 'string') {
-        return cb(new ClientError(`Invalid ${field}`));
-      }
-    }
-    // A string or array would pass the TSS version range check by coercion.
-    if (opts.tssVersion != null && typeof opts.tssVersion !== 'number') {
-      return cb(new ClientError('Invalid tssVersion'));
-    }
 
     opts.coin = opts.coin || Defaults.COIN;
     if (!opts.chain) {
@@ -649,14 +641,6 @@ export class WalletService implements IWalletService {
     const upgradeMessage = this._upgradeNeeded([UPGRADES.BCH_bwc_$lt_8_3_multisig, UPGRADES.SOL_bwc_$lt_10_10_12], opts);
     if (upgradeMessage) {
       return cb(Errors.UPGRADE_NEEDED.withMessageMaybe(upgradeMessage));
-    }
-
-    if (!checkRequired(opts, ['name', 'm', 'n', 'pubKey'], cb)) {
-      return;
-    }
-
-    if (!opts.name) {
-      return cb(new ClientError('Invalid wallet name'));
     }
 
     if (!Wallet.verifyCopayerLimits(opts.m, opts.n)) {
@@ -766,9 +750,9 @@ export class WalletService implements IWalletService {
             name: opts.name,
             m: opts.m,
             n: opts.n,
-            coin: opts.coin,
-            chain: opts.chain, // chain === coin for stored wallets
-            network: opts.network,
+            coin: opts.coin!,
+            chain: opts.chain!, // chain === coin for stored wallets
+            network: opts.network!,
             pubKey: pubKey.toString(),
             singleAddress: !!opts.singleAddress,
             derivationStrategy,
@@ -830,10 +814,10 @@ export class WalletService implements IWalletService {
    * Retrieves a wallet from storage.
    * @param {Object} opts
    * @param {string} opts.identifier - The identifier associated with the wallet (one of: walletId, address, txid).
-   * @param {string} opts.walletCheck - Check v8 wallet sync
+   * @param {boolean} opts.walletCheck - Check v8 wallet sync
    * @returns {Object} wallet
    */
-  getWalletFromIdentifier(opts, cb) {
+  getWalletFromIdentifier(opts: GetWalletFromIdentifierOpts, cb) {
     if (!opts.identifier) return cb();
 
     const end = (err, ret) => {
@@ -889,7 +873,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.numberFormat Returns txp tx-build values as 'string', 'hex', or 'number' (default)
    * @returns {Object} status
    */
-  getStatus(opts, cb) {
+  getStatus(opts: GetStatusOpts, cb) {
     opts = opts || {};
 
     const status: {
@@ -1185,19 +1169,9 @@ export class WalletService implements IWalletService {
    *    - cannotXXX TODO
    * @param {string} opts.name  (name for the new access)
    */
-  addAccess(opts, cb) {
+  addAccess(opts: AddAccessOpts, cb) {
     const reply = cb;
     cb = (err, result?) => reply(toClientError('adding access', err), result);
-
-    if (!checkRequired(opts, ['copayerId', 'requestPubKey', 'signature'], cb)) return;
-    // These are stored on the copayer's new request key as given.
-    for (const field of ['requestPubKey', 'signature']) {
-      if (typeof opts[field] !== 'string') return cb(new ClientError(`Invalid ${field}`));
-    }
-    if (opts.name != null && typeof opts.name !== 'string') return cb(new ClientError('Invalid name'));
-    if (opts.restrictions != null && !WalletService._isValidRestrictions(opts.restrictions)) {
-      return cb(new ClientError('Invalid restrictions'));
-    }
 
     this.storage.fetchCopayerLookup(opts.copayerId).then(copayer => {
       if (!copayer) return cb(Errors.NOT_AUTHORIZED);
@@ -1253,21 +1227,6 @@ export class WalletService implements IWalletService {
     return true;
   }
 
-  /**
-   * Restrictions on a request key are stored but not read. They are documented as a string,
-   * and default to an empty object, so accept a string or a flat object with plain keys and
-   * primitive values. Keys must start with a letter and must not be toBSON: the BSON serializer
-   * throws on _bsontype and toBSON keys, and by then storeWalletAndUpdateCopayersLookup has
-   * already deleted the wallet's copayer lookups.
-   */
-  static _isValidRestrictions(restrictions) {
-    if (typeof restrictions === 'string') return true;
-    if (!restrictions || typeof restrictions !== 'object' || Array.isArray(restrictions)) return false;
-    return Object.entries(restrictions).every(([key, value]) =>
-      /^[A-Za-z]\w*$/.test(key) && key !== 'toBSON' && ['boolean', 'number', 'string'].includes(typeof value)
-    );
-  }
-
   static _getCopayerHash(name, xPubKey, requestPubKey) {
     return [name, xPubKey, requestPubKey].join('|');
   }
@@ -1292,21 +1251,6 @@ export class WalletService implements IWalletService {
     // all. bitcore-wallet-client's only join path (_doJoinWallet) always sends a real
     // xPubKey regardless of these two fields, so this doesn't restrict any flow this repo's
     // own client exercises - see the TSS-participant comment below for how that was confirmed.
-    if (!checkRequired(opts, ['walletId', 'name', 'requestPubKey', 'copayerSignature', 'xPubKey'], cb)) return;
-    if (!opts.name || typeof opts.name !== 'string') return cb(new ClientError('Invalid copayer name'));
-    // These are stored on the copayer as given. The signed copayer hash joins name, xPubKey and
-    // requestPubKey into one string, so the signature does not prove they are strings.
-    for (const field of ['xPubKey', 'requestPubKey', 'copayerSignature']) {
-      if (typeof opts[field] !== 'string') {
-        return cb(new ClientError(`Invalid ${field}`));
-      }
-    }
-    for (const field of ['hardwareSourcePublicKey', 'clientDerivedPublicKey', 'customData']) {
-      if (opts[field] != null && typeof opts[field] !== 'string') {
-        return cb(new ClientError(`Invalid ${field}`));
-      }
-    }
-
     opts.coin = opts.coin || Defaults.COIN;
     if (!opts.chain) {
       opts.chain = opts.coin; // chain === coin for stored clients
@@ -1422,104 +1366,10 @@ export class WalletService implements IWalletService {
    * @param {string} opts.multisigMaticInfo - Linked multisig eth wallet info
    *
    */
-  savePreferences(opts, cb) {
-    opts = opts || {};
-
-    const preferences = [
-      {
-        name: 'email',
-        isValid(value) {
-          return EmailValidator.validate(value);
-        }
-      },
-      {
-        name: 'language',
-        isValid(value) {
-          return typeof value === 'string' && value.length == 2;
-        }
-      },
-      {
-        name: 'unit',
-        isValid(value) {
-          return typeof value === 'string' && ['btc', 'bit'].includes(value.toLowerCase());
-        }
-      },
-      {
-        name: 'tokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('eth', 'mainnet', x));
-        }
-      },
-      {
-        name: 'multisigEthInfo',
-        isValid(value) {
-          return (
-            Array.isArray(value) &&
-            value.every(x => Validation.validateAddress('eth', 'mainnet', x.multisigContractAddress))
-          );
-        }
-      },
-      {
-        name: 'maticTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('matic', 'mainnet', x));
-        }
-      },
-      {
-        name: 'multisigMaticInfo',
-        isValid(value) {
-          return (
-            Array.isArray(value) &&
-            value.every(x => Validation.validateAddress('matic', 'mainnet', x.multisigContractAddress))
-          );
-        }
-      },
-      {
-        name: 'opTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('op', 'mainnet', x));
-        }
-      },
-      {
-        name: 'baseTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('base', 'mainnet', x));
-        }
-      },
-      {
-        name: 'arbTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('arb', 'mainnet', x));
-        }
-      },
-      {
-        name: 'arcTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(address =>
-            Validation.validateAddress('arc', 'mainnet', address) &&
-            address.toLowerCase() !== Constants.ARC.USDC_CONTRACT_ADDRESS);
-        }
-      },
-      {
-        name: 'solTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('sol', 'mainnet', x));
-        }
-      },
-    ];
-
-    opts = _.pick(opts, preferences.map(p => p.name));
-    try {
-      for (const preference of preferences) {
-        const value = opts[preference.name];
-        if (!value) continue;
-        if (!preference.isValid(value)) {
-          throw new Error('Invalid ' + preference.name);
-        }
-      }
-    } catch (ex) {
-      return cb(new ClientError(ex));
-    }
+  savePreferences(opts: SavePreferencesOpts, cb) {
+    // Unknown keys are dropped here rather than rejected, so callers may pass a wider object.
+    const input = opts || {};
+    opts = Object.fromEntries(PREFERENCE_NAMES.filter(name => name in input).map(name => [name, input[name]]));
 
     this.getWallet({}, (err, wallet: Wallet) => {
       if (err) return cb(err);
@@ -5658,7 +5508,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  async getFlags(opts: { account: number }) {
+  async getFlags(opts: GetFlagsOpts) {
     try {
       const wallet = await util.promisify(this.getWallet).call(this, {});
       if (wallet.chain !== 'xrp') throw new Error('Flags are only supported for XRP wallets');
@@ -6054,30 +5904,3 @@ export const UPGRADES = {
 } as const;
 
 type Upgrade = typeof UPGRADES[keyof typeof UPGRADES];
-
-export interface JoinWalletOpts {
-  /** The wallet id. */
-  walletId: string;
-  /** The expected coin for this wallet (btc, bch, eth, doge, ltc). Default: btc */
-  coin?: string;
-  /** The expected chain for this wallet (btc, bch, eth, doge, ltc). Default: btc */
-  chain?: string;
-  /** The copayer name. */
-  name: string;
-  /** Extended Public Key for this copayer */
-  xPubKey: string;
-  /** Public key from a hardware device for this copayer */
-  hardwareSourcePublicKey?: string;
-  /** Public key from the client for this wallet */
-  clientDerivedPublicKey?: string;
-  /** Public Key used to check requests from this copayer. */
-  requestPubKey: string;
-  /** Signature proving knowledge of the wallet secret for this copayer. */
-  copayerSignature: string;
-  /** Custom data for this copayer. */
-  customData?: string;
-  /** Simulate the action but do not change server state. */
-  dryRun?: boolean;
-  /** The chain used for TSS key generation. */
-  tssKeygenChain?: string;
-};

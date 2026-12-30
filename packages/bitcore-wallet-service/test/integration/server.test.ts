@@ -23,7 +23,7 @@ import helpers from './helpers';
 import { ClientError } from '../../src/lib/errors/clienterror';
 import { ExpressApp } from '../../src/lib/expressapp';
 import { ERC20Abi } from '../../src/lib/chain/eth/abi-erc20';
-import { type JoinWalletOpts } from '../../src/lib/server';
+import { type JoinWalletOpts } from '../../src/types/wallets';
 
 const should = chai.should();
 config.moralis = config.moralis ?? {
@@ -404,41 +404,7 @@ describe('Wallet service', function() {
       server = new WalletService();
     });
 
-    describe('scalar validation', function() {
-      for (const field of ['chain', 'coin', 'network']) {
-        for (const value of [1, true, ['testnet'], {}, 0, false]) {
-          it(`should reject ${field}=${JSON.stringify(value)} before accessing storage`, async function() {
-            const opts = {
-              id: 'invalid-scalar-wallet',
-              name: 'my wallet',
-              m: 1,
-              n: 1,
-              pubKey: TestData.keyPair.pub,
-              chain: 'btc',
-              [field]: value
-            };
-            const callback = sinon.spy();
-            const fetchWallet = sinon.spy(server.storage, 'fetchWallet');
-            const storeWallet = sinon.spy(server.storage, 'storeWallet');
-
-            await new Promise<void>((resolve, reject) => {
-              server.createWallet(opts, (...args) => {
-                callback(...args);
-                resolve();
-              }).catch(reject);
-            });
-
-            sinon.assert.calledOnce(callback);
-            should.exist(callback.firstCall.args[0]);
-            callback.firstCall.args[0].should.be.instanceof(ClientError);
-            should.not.exist(callback.firstCall.args[1]);
-            sinon.assert.notCalled(fetchWallet);
-            sinon.assert.notCalled(storeWallet);
-            (await server.storage.db.collection('wallets').countDocuments({})).should.equal(0);
-          });
-        }
-      }
-
+    describe('scalar defaults', function() {
       for (const value of [undefined, null, '']) {
         it(`should preserve defaults for ${JSON.stringify(value)} scalar options`, async function() {
           const opts = {
@@ -557,13 +523,16 @@ describe('Wallet service', function() {
         response.statusCode.should.equal(200);
       });
 
-      it('should reject non-integer copayer counts without storing a wallet', async function() {
-        for (const counts of [{ m: '1', n: 1 }, { m: 1, n: '1' }, { m: 1.5, n: 2 }, { m: [1], n: [1] }]) {
+      it('should reject invalid copayer counts without storing a wallet', async function() {
+        for (const [counts, message] of [
+          [{ m: '1', n: 1 }, 'Invalid m'],
+          [{ m: 1, n: '1' }, 'Invalid n'],
+          [{ m: [1], n: [1] }, 'Invalid m'],
+          [{ m: 1.5, n: 2 }, 'Invalid combination of required copayers / total copayers']
+        ] as const) {
           const response = await postWallet(counts);
           response.statusCode.should.equal(400);
-          response.body.should.deep.equal({
-            code: 'BADREQUEST', message: 'Invalid combination of required copayers / total copayers'
-          });
+          response.body.should.deep.equal({ code: 'BADREQUEST', message });
         }
         (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
 
@@ -743,21 +712,6 @@ describe('Wallet service', function() {
       server.createWallet(opts, function(err, walletId) {
         should.not.exist(err);
         should.exist(walletId);
-        done();
-      });
-    });
-
-    it('should fail to create wallet with no name', function(done) {
-      const opts = {
-        name: '',
-        m: 2,
-        n: 3,
-        pubKey: TestData.keyPair.pub,
-      };
-      server.createWallet(opts, function(err, walletId) {
-        should.not.exist(walletId);
-        should.exist(err);
-        err.message.should.contain('name');
         done();
       });
     });
@@ -1153,21 +1107,6 @@ describe('Wallet service', function() {
         });
       });
 
-      it('should fail to join with no name', function(done) {
-        const copayerOpts = helpers.getSignedCopayerOpts({
-          walletId: walletId,
-          name: '',
-          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
-          requestPubKey: TestData.copayers[0].pubKey_1H_0,
-        });
-        server.joinWallet(copayerOpts, function(err, result) {
-          should.not.exist(result);
-          should.exist(err);
-          err!.message.should.contain('name');
-          done();
-        });
-      });
-
       it('should fail to join non-existent wallet', function(done) {
         const copayerOpts = {
           walletId: '123',
@@ -1337,20 +1276,6 @@ describe('Wallet service', function() {
           should.not.exist(result);
           should.exist(err);
           err!.message.should.contain('extended public key');
-          done();
-        });
-      });
-
-      it('should fail to join with null signature', function(done) {
-        const copayerOpts = {
-          walletId: walletId,
-          name: 'me',
-          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
-          requestPubKey: TestData.copayers[0].pubKey_1H_0,
-        };
-        server.joinWallet(copayerOpts as JoinWalletOpts, function(err) {
-          should.exist(err);
-          err!.message.should.contain('argument: copayerSignature missing');
           done();
         });
       });
@@ -1876,53 +1801,12 @@ describe('Wallet service', function() {
       });
     });
 
-    describe('wrongly typed or failing joins', function() {
+    describe('failing joins', function() {
       async function join(server: WalletService, opts) {
         return new Promise<{ err: any; result: any }>(resolve => {
           server.joinWallet(opts, (err, result) => resolve({ err, result }));
         });
       }
-
-      it('should reject wrongly typed copayer fields without adding a copayer', async function() {
-        const server = new WalletService();
-        const walletId = await util.promisify(server.createWallet).call(server, {
-          name: 'my wallet', m: 1, n: 2, pubKey: TestData.keyPair.pub
-        });
-
-        const xPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
-        const requestPubKey = TestData.copayers[0].pubKey_1H_0;
-        let nested: any = [requestPubKey];
-        for (let i = 0; i < 200; i++) nested = [nested];
-        // The signed hash joins name, xPubKey and requestPubKey, so these arrays and objects
-        // are still validly signed.
-        for (const [field, value, message] of [
-          ['name', { a: 1 }, 'Invalid copayer name'],
-          ['name', ['me'], 'Invalid copayer name'],
-          ['xPubKey', new Bitcore.HDPublicKey(xPubKey).toObject(), 'Invalid xPubKey'],
-          ['requestPubKey', [requestPubKey], 'Invalid requestPubKey'],
-          ['requestPubKey', nested, 'Invalid requestPubKey'],
-          ['copayerSignature', { r: 1 }, 'Invalid copayerSignature'],
-          ['hardwareSourcePublicKey', { $regex: '.*' }, 'Invalid hardwareSourcePublicKey'],
-          ['clientDerivedPublicKey', ['key'], 'Invalid clientDerivedPublicKey'],
-          ['customData', { $gt: '' }, 'Invalid customData']
-        ] as const) {
-          const copayerOpts: any = helpers.getSignedCopayerOpts({
-            walletId,
-            name: 'me',
-            xPubKey,
-            requestPubKey,
-            ...(field === 'copayerSignature' ? {} : { [field]: value })
-          });
-          if (field === 'copayerSignature') copayerOpts.copayerSignature = value;
-          const { err, result } = await join(server, copayerOpts);
-          should.not.exist(result);
-          err.should.be.instanceOf(ClientError);
-          err.message.should.equal(message);
-        }
-
-        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
-        wallet.copayers.length.should.equal(0);
-      });
 
       for (const method of ['fetchWallet', 'storeWalletAndUpdateCopayersLookup'] as const) {
         it(`should not pass a ${method} storage error to the client`, async function() {
@@ -3111,14 +2995,6 @@ describe('Wallet service', function() {
       preferences.arcTokenAddresses.should.deep.equal(TOKENS);
       preferences.language.should.equal('es');
 
-      try {
-        await util.promisify(server.savePreferences).call(server, {
-          arcTokenAddresses: [TOKENS[0], CWC.Constants.ARC.USDC_CONTRACT_ADDRESS], language: 'en',
-        });
-        should.fail('Expected native USDC token preference rejection');
-      } catch (err) {
-        err.message.toString().should.contain('arcTokenAddresses');
-      }
       preferences = await util.promisify(server.getPreferences).call(server, {});
       preferences.arcTokenAddresses.should.deep.equal(TOKENS);
       preferences.language.should.equal('es');
@@ -3245,16 +3121,6 @@ describe('Wallet service', function() {
       });
     });
 
-    it('should fail to save wrong preferences', function(done) {
-      server.savePreferences({
-        email: 'dummy@dummy.com',
-        tokenAddresses: ['hola'],
-      }, function(err) {
-        err.message.toString().should.contain('tokenAddresses');
-        done();
-      });
-    });
-
     it('should save preferences only for requesting copayer', function(done) {
       server.savePreferences({
         email: 'dummy@dummy.com'
@@ -3297,45 +3163,6 @@ describe('Wallet service', function() {
 
     it.skip('should save preferences only for requesting wallet', function(done) { });
 
-    it('should validate entries', async function() {
-      const invalid = [{
-        preferences: {
-          email: ' ',
-        },
-        expected: 'email'
-      }, {
-        preferences: {
-          email: 'dummy@' + new Array(50).fill('domain').join(''),
-        },
-        expected: 'email'
-      }, {
-        preferences: {
-          language: 'xxxxx',
-        },
-        expected: 'language'
-      }, {
-        preferences: {
-          language: 123,
-        },
-        expected: 'language'
-      }, {
-        preferences: {
-          unit: 'xxxxx',
-        },
-        expected: 'unit'
-      }, ...['not-an-array', ['invalid']]
-        .map(arcTokenAddresses => ({ preferences: { arcTokenAddresses }, expected: 'arcTokenAddresses' }))];
-
-      for (const item of invalid) {
-        try {
-          await util.promisify(server.savePreferences).call(server, item.preferences);
-          throw new Error('should have thrown');
-        } catch (err) {
-          const regex = new RegExp(item.expected, 'gm');
-          err.message.should.match(regex);
-        }
-      }
-    });
   });
 
   describe('#getUtxos', function() {
@@ -3578,7 +3405,7 @@ describe('Wallet service', function() {
       });
     });
 
-    describe('#addAccess field types', function() {
+    describe('#addAccess failures', function() {
       beforeEach(async function() {
         ({ server, wallet } = await helpers.createAndJoinWallet(1, 1));
       });
@@ -3588,49 +3415,6 @@ describe('Wallet service', function() {
           ws.addAccess({ ...opts, ...overrides }, (err, result) => resolve({ err, result }));
         });
       }
-
-      it('should reject wrongly typed fields without adding a request key', async function() {
-        let nested: any = ['x'];
-        for (let i = 0; i < 200; i++) nested = [nested];
-        for (const [field, value] of [
-          ['requestPubKey', [opts.requestPubKey]],
-          ['signature', { r: 1 }],
-          ['name', nested],
-          ['name', { $gt: '' }],
-          ['restrictions', nested],
-          ['restrictions', { $where: 1 }],
-          ['restrictions', { 'a.b': true }],
-          ['restrictions', { cannotProposeTXs: { $gt: '' } }]
-        ] as const) {
-          const { err, result } = await addAccess({ [field]: value });
-          should.not.exist(result);
-          err.should.be.instanceOf(ClientError);
-          err.message.should.equal(`Invalid ${field}`);
-        }
-        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
-        stored.copayers[0].requestPubKeys.length.should.equal(1);
-      });
-
-      it('should reject restriction keys that BSON treats specially and keep existing access working', async function() {
-        for (const restrictions of [
-          { _bsontype: 'x' },
-          { _bsontype: 'ObjectId' },
-          { toBSON: true },
-          JSON.parse('{"__proto__": true}')
-        ]) {
-          const { err, result } = await addAccess({ restrictions });
-          should.not.exist(result);
-          err.should.be.instanceOf(ClientError);
-          err.message.should.equal('Invalid restrictions');
-        }
-
-        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
-        stored.copayers[0].requestPubKeys.length.should.equal(1);
-        const lookup = await server.storage.fetchCopayerLookup(opts.copayerId);
-        should.exist(lookup);
-        const authed: any = await util.promisify(getAuthServer)(opts.copayerId, TestData.copayers[0].privKey_1H_0);
-        authed.copayerId.should.equal(opts.copayerId);
-      });
 
       for (const method of ['fetchWallet', 'storeWalletAndUpdateCopayersLookup'] as const) {
         it(`should not pass a ${method} storage error to the client`, async function() {

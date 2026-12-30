@@ -40,6 +40,27 @@ BWS needs mongoDB. You can configure the connection inside the "bitcoreWalletSer
 
 BWS uses by default a Request Rate Limitation to CreateWallet endpoint. If you need to modify it, check defaults.js' `Defaults.RateLimit`
 
+### Wallet request validation
+
+The [wallet routes](src/lib/routes/wallets.ts) validate and normalize request
+data before passing options to `WalletService`. Parsers return a `ParseResult<T>`.
+The route sends the error response on failure and uses the validated data on success.
+
+```ts
+const parsed = parseCreateWallet(req.body);
+if (!parsed.success) return returnError(parsed.error, res, req);
+const body = parsed.data;
+```
+
+The service enforces wallet
+rules such as signature verification, copayer limits, and wallet state.
+
+Tests can call the service directly with fixtures that satisfy the shared
+[options types](src/types/wallets.d.ts). If another entry point accepts
+untrusted data, run the corresponding [wallet validator](src/lib/validators/wallets.ts)
+before calling the service. A TypeScript annotation or cast alone provides
+only a compile-time contract.
+
 ### Crash Recovery
 
 The BWS executable logs uncaught exceptions and unhandled promise rejections,
