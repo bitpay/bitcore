@@ -5,11 +5,10 @@ export class BchDeriver extends AbstractBitcoreLibDeriver {
   bitcoreLib = BitcoreLibCash;
 
   getAddress(network: string, pubKey: string | string[], addressType: string, minSigners?: number) {
-    pubKey = Array.isArray(pubKey) ? pubKey : [pubKey];
-    if (pubKey.length > 1) {
-      return this.bitcoreLib.Address.createMultisig(pubKey, minSigners, network, null, addressType).toString();
+    const pubKeys = Array.isArray(pubKey) ? pubKey : [pubKey];
+    if (pubKeys.length > 1) {
+      return this.bitcoreLib.Address.createMultisig(pubKeys, minSigners, network).toString(true);
     }
-    pubKey = new this.bitcoreLib.PublicKey(pubKey);
-    return new this.bitcoreLib.Address(pubKey, network, addressType).toString(true);
+    return new this.bitcoreLib.Address(new this.bitcoreLib.PublicKey(pubKeys[0]), network, addressType).toString(true);
   }
 }

@@ -1,5 +1,4 @@
 import BitcoreLib from '@bitpay-labs/bitcore-lib';
-import $ from 'preconditions';
 import type { IDeriver } from '../../types/derivation';
 
 const $ = BitcoreLib.util.preconditions;
@@ -39,12 +38,11 @@ export abstract class AbstractBitcoreLibDeriver implements IDeriver {
   }
 
   getAddress(network: string, pubKey: string | string[], addressType: string, minSigners?: number) {
-    pubKey = Array.isArray(pubKey) ? pubKey : [pubKey];
-    if (pubKey.length > 1) {
-      return this.bitcoreLib.Address.createMultisig(pubKey, minSigners, network, null, addressType).toString();
+    const pubKeys = Array.isArray(pubKey) ? pubKey : [pubKey];
+    if (pubKeys.length > 1) {
+      return this.bitcoreLib.Address.createMultisig(pubKeys, minSigners, network, null, addressType).toString();
     }
-    pubKey = new this.bitcoreLib.PublicKey(pubKey);
-    return new this.bitcoreLib.Address(pubKey, network, addressType).toString();
+    return new this.bitcoreLib.Address(new this.bitcoreLib.PublicKey(pubKeys[0]), network, addressType).toString();
   }
 
   getPublicKey(network: string, privKey: Buffer): string {

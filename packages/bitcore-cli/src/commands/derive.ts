@@ -30,10 +30,19 @@ export async function deriveKey(args: CommonArgs<{ path?: string }>) {
 
   if (!wallet.isComplete()) {
     prompt.log.error('Wallet is not complete. Cannot derive keys or addresses.');
-    const action = await promptAction(true);
+    const action = opts.command ? 'exit' : await promptAction(true);
     return { action };
   }
 
+  const validatePath = (input: string) => {
+    if (!input || !input.startsWith('m/')) {
+      return 'Invalid derivation path. It should start with "m/"';
+    }
+    if (input.includes("'") && (wallet.isMultiSig() || wallet.isTss())) {
+      return 'Cannot derive hardened keys from a multi-party wallet like this one.';
+    }
+    return null; // Valid input
+  };
 
   let action: string;
   do {
@@ -41,18 +50,14 @@ export async function deriveKey(args: CommonArgs<{ path?: string }>) {
       const path = opts.path || await prompt.text({
         message: 'Enter the derivation path:',
         placeholder: 'e.g. m/0/1',
-        validate: (input) => {
-          if (!input || !input.startsWith('m/')) {
-            return 'Invalid derivation path. It should start with "m/"';
-          }
-          if (input.includes("'") && (wallet.isMultiSig() || wallet.isTss())) {
-            return 'Cannot derive hardened keys from a multi-party wallet like this one.';
-          }
-          return null; // Valid input
-        }
+        validate: validatePath
       });
       if (prompt.isCancel(path)) {
         throw new UserCancelled();
+      }
+      const pathError = validatePath(path); // --path skips the prompt's validation
+      if (pathError) {
+        throw new Error(pathError);
       }
 
       const hardened = path.includes('\'');
