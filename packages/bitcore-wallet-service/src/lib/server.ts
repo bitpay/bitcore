@@ -100,6 +100,9 @@ let messageBroker: MessageBroker;
 let fiatRateService: FiatRateService;
 let serviceVersion: string;
 
+// Share a single wallet-scoped result between status and its balance calculation.
+const multisigRead = Symbol('multisigRead');
+
 /**
  * Passes ClientErrors through. Logs anything else and replaces it with a generic error, so
  * storage and other internal details do not reach the client.
@@ -917,7 +920,7 @@ export class WalletService implements IWalletService {
       pendingTxps?: ITxProposal[];
       preferences?: boolean;
     } = {};
-    this.getWallet({}, (err, fetchedWallet: Wallet) => {
+    this._prepareWalletRead(opts, (err, fetchedWallet: Wallet, readOpts) => {
       if (err) return cb(err);
 
       // Read the wallet once, and give each step its own copy, the same as reading it again: the steps change their
@@ -952,7 +955,7 @@ export class WalletService implements IWalletService {
             next();
           },
           next => {
-            this.getBalance({ ...opts, wallet: copyOfWallet() }, (err, balance) => {
+            this.getBalance({ ...readOpts, wallet: copyOfWallet() }, (err, balance) => {
               // ignore WALLET_NEED_SCAN err is includeExtendedInfo is given
               // (to allow `importWallet` to import a wallet, while scan has
               // failed)
@@ -969,13 +972,17 @@ export class WalletService implements IWalletService {
             });
           },
           next => {
-            this.getPendingTxs({ ...opts, wallet: copyOfWallet() }, (err, pendingTxps) => {
+            this.getPendingTxs({ ...readOpts, wallet: copyOfWallet() }, (err, pendingTxps) => {
               if (err) return next(err);
               status.pendingTxps = pendingTxps;
               next();
             });
           },
           next => {
+            if (readOpts[multisigRead]) {
+              status.preferences = readOpts[multisigRead].preferences;
+              return next();
+            }
             this.getPreferences({}, (err, preferences) => {
               if (err) return next(err);
               status.preferences = preferences;
@@ -2163,6 +2170,53 @@ export class WalletService implements IWalletService {
     });
   }
 
+  // Prepare the wallet and any multisig data needed by status,
+  // balance, and pending proposal reads before wallet synchronization.
+  private _prepareWalletRead(opts, cb) {
+    const onWallet = (err, wallet: Wallet) => {
+      if (err) return cb(err);
+      if (!opts.multisigContractAddress || opts[multisigRead]) return cb(null, wallet, opts);
+
+      this._readMultisig(wallet, opts.multisigContractAddress, opts.txp).then(
+        result => cb(null, wallet, { ...opts, wallet, [multisigRead]: result }),
+        cb
+      );
+    };
+    if (opts.wallet) return onWallet(null, opts.wallet);
+    this.getWallet({}, onWallet);
+  }
+
+  private async _readMultisig(wallet: Wallet, multisigContractAddress: string, txp?: TxProposal) {
+    const { chain, network } = wallet;
+    if (
+      wallet.id !== this.walletId ||
+      !Object.hasOwn(Constants.EVM_CHAINS, chain.toUpperCase()) ||
+      typeof multisigContractAddress !== 'string' ||
+      !Validation.validateAddress(chain, network, multisigContractAddress)
+    ) {
+      throw new ClientError('Invalid multisig contract for this wallet');
+    }
+
+    const preferences = await util.promisify(this.getPreferences).call(this, {});
+    const contracts = chain === 'matic' ? preferences.multisigMaticInfo : preferences.multisigEthInfo;
+    const address = multisigContractAddress.toLowerCase();
+    const linked = Array.isArray(contracts) && contracts.some(info =>
+      typeof info?.multisigContractAddress === 'string' && info.multisigContractAddress.toLowerCase() === address
+    );
+    if (!linked && !(await this.storage.hasMultisigTx(this.walletId, multisigContractAddress))) {
+      // Input selection checks funds before the first proposal is stored. There are
+      // no proposals for this wallet and contract to look up or count as locked.
+      if (txp instanceof TxProposal && txp.walletId === this.walletId && txp.multisigContractAddress === multisigContractAddress) {
+        return { preferences, txps: [] };
+      }
+      throw new ClientError('Invalid multisig contract for this wallet');
+    }
+
+    const events = await this.getMultisigTxpsInfo({ chain, network, multisigContractAddress });
+    const txps = await this.storage.fetchEthPendingTxs(this.walletId, multisigContractAddress, events);
+    return { preferences, txps };
+  }
+
   /**
    * Get wallet balance.
    * @param {Object} opts
@@ -2175,18 +2229,8 @@ export class WalletService implements IWalletService {
     if (opts.coin) {
       return cb(new ClientError('coin is not longer supported in getBalance'));
     }
-    let wallet = opts.wallet;
-
-    const setWallet = cb1 => {
-      if (wallet) return cb1();
-      this.getWallet({}, (err, ret) => {
-        if (err) return cb(err);
-        wallet = ret;
-        return cb1(null, wallet);
-      });
-    };
-
-    setWallet(() => {
+    this._prepareWalletRead(opts, (err, wallet: Wallet, readOpts) => {
+      if (err) return cb(err);
       if (!wallet.isComplete()) {
         const emptyBalance = {
           totalAmount: 0,
@@ -2201,7 +2245,7 @@ export class WalletService implements IWalletService {
 
       this.syncWallet(wallet, err => {
         if (err) return cb(err);
-        return ChainService.getWalletBalance(this, wallet, opts, cb);
+        return ChainService.getWalletBalance(this, wallet, readOpts, cb);
       });
     });
   }
@@ -4028,13 +4072,10 @@ export class WalletService implements IWalletService {
    */
   private async _getPendingTxs(opts, cb: (err: any, txps?: ITxProposal[]) => void) {
     if (opts.multisigContractAddress) {
-      try {
-        const multisigTxpsInfo = await this.getMultisigTxpsInfo(opts);
-        const txps = await this.storage.fetchEthPendingTxs(multisigTxpsInfo);
-        return cb(null, txps);
-      } catch (error) {
-        return cb(error);
-      }
+      return this._prepareWalletRead(opts, (err, _wallet, readOpts) => {
+        if (err) return cb(err);
+        return cb(null, readOpts[multisigRead].txps);
+      });
     } else {
       this.storage.fetchPendingTxs(this.walletId, (err, txps) => {
         if (err) return cb(err);

@@ -468,7 +468,7 @@ export class EthChain implements IChain {
 
   selectTxInputs(server, txp, wallet, opts, cb) {
     server.getBalance(
-      { wallet, tokenAddress: opts.tokenAddress, multisigContractAddress: opts.multisigContractAddress },
+      { wallet, tokenAddress: opts.tokenAddress, multisigContractAddress: opts.multisigContractAddress, txp },
       (err, balance) => {
         if (err) return cb(err);
 
