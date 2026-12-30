@@ -1,4 +1,5 @@
 import express from 'express';
+import { parseAdvertRef, parseAdvertsByCountry, parseAdvertsQuery, parseCreateAdvert } from '../validators';
 import type * as Types from '../../types/expressapp';
 
 interface RouteContext {
@@ -20,7 +21,9 @@ export function registerAdvertisementRoutes(router: express.Router, context: Rou
         onlyMarketingStaff: true
       },
       server => {
-        server.createAdvert(req.body, (err, advert) => {
+        const parsed = parseCreateAdvert(req.body);
+        if (!parsed.success) return returnError(parsed.error, res, req);
+        server.createAdvert(parsed.data, (err, advert) => {
           if (err) {
             return returnError(err, res, req);
           }
@@ -31,7 +34,8 @@ export function registerAdvertisementRoutes(router: express.Router, context: Rou
   });
 
   router.get('/v1/advertisements/', (req, res) => {
-    const testing = req.query.testing;
+    const parsed = parseAdvertsQuery(req.query);
+    if (!parsed.success) return returnError(parsed.error, res, req);
 
     let server;
     try {
@@ -40,8 +44,8 @@ export function registerAdvertisementRoutes(router: express.Router, context: Rou
       return returnError(ex, res, req);
     }
 
-    if (testing) {
-      server.getTestingAdverts(req.body, (err, ads) => {
+    if (parsed.data.testing) {
+      server.getTestingAdverts({}, (err, ads) => {
         if (err) return returnError(err, res, req);
         res.json(ads);
       });
@@ -49,33 +53,34 @@ export function registerAdvertisementRoutes(router: express.Router, context: Rou
     }
 
     setPublicCache(res, 5 * ONE_MINUTE);
-    server.getAdverts(req.body, (err, ads) => {
+    // getAdverts never uses its 'opts' arg
+    // sending {} maintains the service contract while ensuring no un-validated options are passed
+    server.getAdverts({}, (err, ads) => {
       if (err) return returnError(err, res, req);
       res.json(ads);
     });
   });
 
   router.get('/v1/advertisements/:adId/', (req, res) => {
-    let server;
+    const parsed = parseAdvertRef({ adId: req.params['adId'] });
+    if (!parsed.success) return returnError(parsed.error, res, req);
 
+    let server;
     try {
       server = getServer(req, res);
     } catch (ex) {
       return returnError(ex, res, req);
     }
 
-    const opts = { adId: req.params['adId'] };
-
-    if (req.params['adId']) {
-      server.getAdvert(opts, (err, ad) => {
-        if (err) return returnError(err, res, req);
-        res.json(ad);
-      });
-    }
+    server.getAdvert(parsed.data, (err, ad) => {
+      if (err) return returnError(err, res, req);
+      res.json(ad);
+    });
   });
 
   router.get('/v1/advertisements/country/:country', (req, res) => {
-    const opts = { country: req.params['country'] };
+    const parsed = parseAdvertsByCountry({ country: req.params['country'] });
+    if (!parsed.success) return returnError(parsed.error, res, req);
 
     let server;
     try {
@@ -84,15 +89,13 @@ export function registerAdvertisementRoutes(router: express.Router, context: Rou
       return returnError(ex, res, req);
     }
 
-    server.getAdvertsByCountry(opts, (err, ads) => {
+    server.getAdvertsByCountry(parsed.data, (err, ads) => {
       if (err) return returnError(err, res, req);
       res.json(ads);
     });
   });
 
   router.post('/v1/advertisements/:adId/activate', (req, res) => {
-    const opts = { adId: req.params['adId'] };
-
     getServerWithAuth(
       req,
       res,
@@ -100,19 +103,18 @@ export function registerAdvertisementRoutes(router: express.Router, context: Rou
         onlyMarketingStaff: true
       },
       server => {
-        if (req.params['adId']) {
-          server.activateAdvert(opts, err => {
-            if (err) return returnError(err, res, req);
-            res.json({ advertisementId: opts.adId, message: 'advert activated' });
-          });
-        }
+        const parsed = parseAdvertRef({ adId: req.params['adId'] });
+        if (!parsed.success) return returnError(parsed.error, res, req);
+        const opts = parsed.data;
+        server.activateAdvert(opts, err => {
+          if (err) return returnError(err, res, req);
+          res.json({ advertisementId: opts.adId, message: 'advert activated' });
+        });
       }
     );
   });
 
   router.post('/v1/advertisements/:adId/deactivate', (req, res) => {
-    const opts = { adId: req.params['adId'] };
-
     getServerWithAuth(
       req,
       res,
@@ -120,12 +122,13 @@ export function registerAdvertisementRoutes(router: express.Router, context: Rou
         onlyMarketingStaff: true
       },
       server => {
-        if (req.params['adId']) {
-          server.deactivateAdvert(opts, err => {
-            if (err) return returnError(err, res, req);
-            res.json({ advertisementId: opts.adId, message: 'advert deactivated' });
-          });
-        }
+        const parsed = parseAdvertRef({ adId: req.params['adId'] });
+        if (!parsed.success) return returnError(parsed.error, res, req);
+        const opts = parsed.data;
+        server.deactivateAdvert(opts, err => {
+          if (err) return returnError(err, res, req);
+          res.json({ advertisementId: opts.adId, message: 'advert deactivated' });
+        });
       }
     );
   });
@@ -138,8 +141,9 @@ export function registerAdvertisementRoutes(router: express.Router, context: Rou
         onlyMarketingStaff: true
       },
       server => {
-        req.body.adId = req.params['adId'];
-        server.removeAdvert(req.body, (err, removedAd) => {
+        const parsed = parseAdvertRef({ adId: req.params['adId'] });
+        if (!parsed.success) return returnError(parsed.error, res, req);
+        server.removeAdvert(parsed.data, (err, removedAd) => {
           if (err) return returnError(err, res, req);
           if (removedAd) {
             res.json(removedAd);

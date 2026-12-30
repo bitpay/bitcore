@@ -1,39 +1,51 @@
 import _ from 'lodash';
 
+/**
+ * A stored advert. Only the id is present on every record.
+ *
+ * An advert created through `createAdvert` has a title and every other field below. Storage persists
+ * a field that holds no value as null, so a field the creator omitted reads back as null. `createAdvert`
+ * never sets `appVersion`, so it is null on those adverts.
+ *
+ * Other records can lack fields. Activating or deactivating an unknown id upserts a record that holds
+ * only the id, `isAdActive` and `isTesting`, so its title and other fields are absent. Records stored
+ * before titles were validated may hold a null title.
+ */
 export interface IAdvertisement {
-  name: string;
   advertisementId: string;
-  type: string;
-  title: string;
-  country: string;
-  body: string;
-  imgUrl: string;
-  linkText: string;
-  linkUrl: string;
-  app: string;
-  dismissible: boolean;
-  signature: boolean;
-  isAdActive: boolean;
-  isTesting: boolean;
-  appVersion: string;
+  title?: string | null;
+  name?: string | null;
+  country?: string | null;
+  type?: string | null;
+  body?: string | null;
+  imgUrl?: string | null;
+  linkText?: string | null;
+  linkUrl?: string | null;
+  app?: string | null;
+  dismissible?: boolean | null;
+  /** Clients send a signature string; a boolean is also accepted. Stored as given. */
+  signature?: boolean | string | null;
+  isAdActive?: boolean | null;
+  isTesting?: boolean | null;
+  appVersion?: string | null;
 }
 
-export class Advertisement {
+export class Advertisement implements IAdvertisement {
   advertisementId: string;
-  name: string;
-  title: string;
-  country: string;
-  type: string;
-  body: string;
-  imgUrl: string;
-  linkText: string;
-  linkUrl: string;
-  app: string;
-  dismissible: boolean;
-  signature: boolean;
-  isAdActive: boolean;
-  isTesting: boolean;
-  appVersion: string;
+  title?: string | null;
+  name?: string | null;
+  country?: string | null;
+  type?: string | null;
+  body?: string | null;
+  imgUrl?: string | null;
+  linkText?: string | null;
+  linkUrl?: string | null;
+  app?: string | null;
+  dismissible?: boolean | null;
+  signature?: boolean | string | null;
+  isAdActive?: boolean | null;
+  isTesting?: boolean | null;
+  appVersion?: string | null;
 
   static create(opts) {
     opts = opts || {};
