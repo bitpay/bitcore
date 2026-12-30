@@ -48,7 +48,8 @@ const collections = {
   LOCKS: 'locks',
   TSS_KEYGEN: 'tss_keygen',
   TSS_SIGN: 'tss_sign',
-  ONRAMP_WEBHOOK_EVENTS: 'onramp_webhook_events'
+  ONRAMP_WEBHOOK_EVENTS: 'onramp_webhook_events',
+  WALLET_RESYNCS: 'wallet_resyncs'
 };
 
 const Defaults = Common.Defaults;
@@ -81,6 +82,13 @@ const isDuplicateKeyError = (err: any) => err && err.code === 11000;
 const objectIdDate = function(date) {
   return Math.floor(date / 1000).toString(16) + '0000000000000000';
 };
+
+/** The mark of a wallet resync that did not finish: which resync it was and when to try again (ms) */
+export interface IWalletResync {
+  owner: string;
+  retryOn: number;
+}
+
 export class Storage {
   static BCHEIGHT_KEY = 'bcheight';
   static collections = collections;
@@ -101,6 +109,7 @@ export class Storage {
     db.collection(collections.WALLETS).createIndex({
       id: 1
     });
+    db.collection(collections.WALLET_RESYNCS).createIndex({ walletId: 1 }, { unique: true });
     db.collection(collections.COPAYERS_LOOKUP).createIndex({
       copayerId: 1
     });
@@ -825,12 +834,18 @@ export class Storage {
   }
 
   fetchUnsyncAddresses(walletId, cb) {
+    this._fetchAddressDocuments({ walletId, beRegistered: null }, cb);
+  }
+
+  /** Every address of the wallet as it is stored, with its _id, which fetchAddresses leaves out. */
+  fetchAddressesToSync(walletId, cb) {
+    this._fetchAddressDocuments({ walletId }, cb);
+  }
+
+  _fetchAddressDocuments(query, cb) {
     this.db
       .collection(collections.ADDRESSES)
-      .find({
-        walletId,
-        beRegistered: null
-      })
+      .find(query)
       .toArray((err, result) => {
         if (err) return cb(err);
         if (!result) return cb();
@@ -872,15 +887,26 @@ export class Storage {
     );
   }
 
-  markSyncedAddresses(addresses, cb) {
-    this.db.collection(collections.ADDRESSES).updateMany(
-      {
-        address: { $in: addresses }
-      },
-      { $set: { beRegistered: true } },
-      {
-        w: 1,
-        upsert: false
+  /**
+   * Marks addresses as sent to bitcore-node.
+   * In batches, because MongoDB limits a command to 16 MB. By _id, because with the wallet and its addresses in the filter
+   * MongoDB can choose to read the whole wallet for each batch.
+   */
+  markSyncedAddresses(ids: mongodb.ObjectID[], cb) {
+    async.eachSeries(
+      _.chunk(ids, Defaults.MARK_SYNCED_ADDRESSES_BATCH_SIZE),
+      (batch, next) => {
+        this.db.collection(collections.ADDRESSES).updateMany(
+          {
+            _id: { $in: batch }
+          },
+          { $set: { beRegistered: true } },
+          {
+            w: 1,
+            upsert: false
+          },
+          err => next(err)
+        );
       },
       cb
     );
@@ -904,6 +930,40 @@ export class Storage {
       },
       cb
     );
+  }
+
+  /**
+   * Marks the wallet as not registered with bitcore-node and clears its cache, like deregisterWallet, but leaves its
+   * addresses' registration alone. A resync sends every address itself, so a sync running alongside it (e.g. from
+   * createAddress) only has to send its own new addresses.
+   */
+  clearWalletRegistration(walletId, cb) {
+    this.db.collection(collections.WALLETS).updateOne(
+      {
+        id: walletId
+      },
+      { $set: { beRegistered: null } },
+      {
+        w: 1,
+        upsert: false
+      },
+      err => {
+        if (err) return cb(err);
+        this.clearWalletCache(walletId, cb);
+      }
+    );
+  }
+
+  /** Number of addresses the wallet has derived, or null if it has no address manager. */
+  async fetchWalletAddressCount(walletId: string): Promise<number | null> {
+    const wallet = await this.db.collection(collections.WALLETS).findOne({ id: walletId }, { projection: { addressManager: 1 } });
+    const addressManager = wallet?.addressManager;
+    return addressManager ? addressManager.receiveAddressIndex + addressManager.changeAddressIndex : null;
+  }
+
+  /** Whether any of the wallet's addresses has not been sent to bitcore-node yet. */
+  async hasUnsyncedAddresses(walletId: string): Promise<boolean> {
+    return !!await this.db.collection(collections.ADDRESSES).findOne({ walletId, beRegistered: null }, { projection: { _id: 1 } });
   }
 
   deregisterWallet(walletId, cb) {
@@ -1141,12 +1201,12 @@ export class Storage {
       },
       (err, result) => {
         if (err || !result) return cb(err);
-        return cb(null, result.totalAddresses);
+        return cb(null, { totalAddresses: result.totalAddresses, nextCheckOn: result.nextCheckOn });
       }
     );
   }
 
-  setWalletAddressChecked(walletId, totalAddresses, cb) {
+  setWalletAddressChecked(walletId, totalAddresses, nextCheckOn, cb) {
     this.db.collection(collections.CACHE).replaceOne(
       {
         walletId,
@@ -1157,8 +1217,64 @@ export class Storage {
         walletId,
         type: 'addressChecked',
         key: null,
-        totalAddresses
+        totalAddresses,
+        nextCheckOn
       },
+      {
+        w: 1,
+        upsert: true
+      },
+      cb
+    );
+  }
+
+  /**
+   * Marks a resync as started. The mark is not in the cache, which can be cleared at any time, nor in the wallet's
+   * document, which storeWallet replaces with a copy that was read earlier.
+   * It holds when to try again if the resync does not finish, so a check that ends meanwhile can't change that.
+   * Resolves to false, without changing anything, if the mark is not the previous one (null for none) anymore.
+   */
+  async setWalletResyncPending(walletId: string, owner: string, retryOn: number, previous: IWalletResync | null): Promise<boolean> {
+    const collection = this.db.collection(collections.WALLET_RESYNCS);
+    if (previous) {
+      const { owner: previousOwner, retryOn: previousRetryOn } = previous;
+      const result = await collection
+        .updateOne({ walletId, owner: previousOwner, retryOn: previousRetryOn }, { $set: { owner, retryOn } }, { w: 1 });
+      return result.matchedCount === 1;
+    }
+    try {
+      const result = await collection.updateOne({ walletId }, { $setOnInsert: { owner, retryOn } }, { w: 1, upsert: true });
+      return result.upsertedCount === 1;
+    } catch (err: any) {
+      if (isDuplicateKeyError(err)) return false; // another one was inserted at the same time
+      throw err;
+    }
+  }
+
+  /** The mark of a resync of the wallet that started and did not finish, if there is one. */
+  async getWalletResyncPending(walletId: string): Promise<IWalletResync | null> {
+    return this.db.collection(collections.WALLET_RESYNCS).findOne({ walletId }, { projection: { _id: 0, owner: 1, retryOn: 1 } });
+  }
+
+  /** Sets when to try the resync again, unless another one started since. */
+  async setWalletResyncRetry(walletId: string, owner: string, retryOn: number): Promise<void> {
+    await this.db.collection(collections.WALLET_RESYNCS).updateOne({ walletId, owner }, { $set: { retryOn } }, { w: 1 });
+  }
+
+  /** Only for when every address of the wallet was sent to bitcore-node. Keeps the mark if another resync started since. */
+  async clearWalletResyncPending(walletId: string, owner: string): Promise<void> {
+    await this.db.collection(collections.WALLET_RESYNCS).deleteOne({ walletId, owner }, { w: 1 });
+  }
+
+  /** Sets when the wallet's next full address check may run (ms). The checked address count is left as it was. */
+  setWalletNextCheck(walletId, nextCheckOn, cb) {
+    this.db.collection(collections.CACHE).updateOne(
+      {
+        walletId,
+        type: 'addressChecked',
+        key: null
+      },
+      { $set: { nextCheckOn } },
       {
         w: 1,
         upsert: true
@@ -1781,8 +1897,8 @@ export class Storage {
   walletCheck = async params => {
     const { walletId } = params;
 
-    return new Promise(resolve => {
-      const addressStream = this.db.collection(collections.ADDRESSES).find({ walletId });
+    return new Promise((resolve, reject) => {
+      const addressStream = this.db.collection(collections.ADDRESSES).find({ walletId }).project({ _id: 0, address: 1 });
       let sum = 0;
       let lastAddress;
       addressStream.on('data', walletAddress => {
@@ -1792,16 +1908,18 @@ export class Storage {
           sum = (sum + addressSum) % Number.MAX_SAFE_INTEGER;
         }
       });
+      addressStream.on('error', reject);
       addressStream.on('end', () => {
         resolve({ lastAddress, sum });
       });
     });
   };
 
-  acquireLock(key, expireTs, cb) {
+  acquireLock(key: string, owner: string, expireTs: number, cb) {
     this.db.collection(collections.LOCKS).insertOne(
       {
         _id: key,
+        owner,
         expireOn: expireTs
       },
       {},
@@ -1809,28 +1927,35 @@ export class Storage {
     );
   }
 
-  releaseLock(key, cb) {
-    this.db.collection(collections.LOCKS).deleteMany(
+  /** Releases the lock, unless it expired and someone else has it now. */
+  releaseLock(key: string, owner: string, cb) {
+    this.db.collection(collections.LOCKS).deleteOne(
       {
-        _id: key
+        _id: key,
+        owner
       },
       {},
       cb
     );
   }
 
-  clearExpiredLock(key, cb) {
-    this.db.collection(collections.LOCKS).findOne(
-      {
-        _id: key
-      },
-      (err, ret) => {
-        if (err || !ret) return;
+  /** Never shortens the lock, so calls can overlap. Resolves to whether the owner still had it. */
+  async extendLock(key: string, owner: string, expireTs: number): Promise<boolean> {
+    const result = await this.db.collection(collections.LOCKS).updateOne({ _id: key, owner }, { $max: { expireOn: expireTs } }, { w: 1 });
+    return result.matchedCount === 1;
+  }
 
-        if (ret.expireOn < Date.now()) {
-          logger.info('Releasing expired lock : ' + key);
-          return this.releaseLock(key, cb);
-        }
+  clearExpiredLock(key: string, cb) {
+    // In one operation, so it can't remove a lock that was extended or taken by someone else meanwhile
+    this.db.collection(collections.LOCKS).deleteOne(
+      {
+        _id: key,
+        expireOn: { $lt: Date.now() }
+      },
+      {},
+      (err, result) => {
+        if (err) return cb(err);
+        if (result.deletedCount) logger.info('Released expired lock : ' + key);
         return cb();
       }
     );

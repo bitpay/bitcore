@@ -376,6 +376,16 @@ export const Defaults = {
 
   LOCK_WAIT_TIME: 5 * 1000, // wait time 5s
   LOCK_EXE_TIME: 40 * 1000, // max lock time 40s
+  // Wait before the next full wallet address check, after one that passed or a resync that did not fix the mismatch
+  WALLET_SYNC_CHECK_INTERVAL: 60 * 60 * 1000,
+  // The same, after a check that addresses were added during, or a resync that did not finish
+  WALLET_SYNC_RETRY_INTERVAL: 5 * 60 * 1000,
+  // A wallet resync extends its lock while it runs, so this is how long the wallet waits if the process dies
+  WALLET_RESYNC_LOCK_TIME: 10 * 60 * 1000,
+  // For how long it does so: requests to bitcore-node have no timeout, and one that hangs must not block resyncs for good
+  WALLET_RESYNC_MAX_TIME: 60 * 60 * 1000,
+  // Addresses marked as sent to bitcore-node in one update
+  MARK_SYNCED_ADDRESSES_BATCH_SIZE: 10 * 1000,
   SERVER_EXE_TIME: 40 * 1000 * 1.5,
 
   BE_KEY_SALT: 'bws-auth-keysalt',

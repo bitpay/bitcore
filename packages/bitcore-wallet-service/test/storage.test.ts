@@ -5,12 +5,15 @@ import 'chai/register-should';
 import mongodb from 'mongodb';
 import sinon from 'sinon';
 import util from 'util';
+import { EventEmitter } from 'events';
+import { Common } from '../src/lib/common';
 import { Storage } from '../src/lib/storage';
 import * as Model from '../src/lib/model';
 import config from './test-config';
 import helpers from './integration/helpers';
 
 const should = chai.should();
+const { Defaults } = Common;
 
 describe('Storage', function() {
   let client: mongodb.MongoClient;
@@ -517,6 +520,201 @@ describe('Storage', function() {
     });
 
 
+  });
+
+  describe('Wallet address check', function() {
+    it('should reject when the address cursor fails', async function() {
+      // a cursor stand-in: find() and project() return it, and it emits like the driver's cursor
+      const cursor = Object.assign(new EventEmitter(), { project: () => cursor });
+      const collection = sinon.stub(storage.db, 'collection').returns({ find: () => cursor } as any);
+      try {
+        const check = storage.walletCheck({ walletId: 'w1' });
+        cursor.emit('error', new Error('cursor killed'));
+        let error;
+        await check.catch(e => { error = e; });
+        should.exist(error);
+        error.message.should.equal('cursor killed');
+      } finally {
+        collection.restore();
+      }
+    });
+
+    it('should read a wallet\'s address count', async function() {
+      await storage.db.collection('wallets').insertOne({ id: 'w1', addressManager: { receiveAddressIndex: 3, changeAddressIndex: 2 } });
+      (await storage.fetchWalletAddressCount('w1'))!.should.equal(5);
+      // a wallet without an address manager has no count
+      should.not.exist(await storage.fetchWalletAddressCount('w2'));
+    });
+
+    it('should tell whether any of the wallet\'s addresses is not sent yet', async function() {
+      await storage.db.collection('addresses').insertMany([
+        { walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: true },
+        { walletId: 'w2', address: 'a2', coin: 'btc', beRegistered: null }
+      ]);
+      (await storage.hasUnsyncedAddresses('w1')).should.equal(false);
+      (await storage.hasUnsyncedAddresses('w2')).should.equal(true);
+    });
+
+    it('should clear a wallet\'s registration and cache, but not its addresses\' registration', async function() {
+      await storage.db.collection('wallets').insertOne({ id: 'w1', beRegistered: true });
+      await storage.db.collection('addresses').insertOne({ walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: true });
+      await util.promisify(storage.setWalletAddressChecked).call(storage, 'w1', 1, 0);
+      await util.promisify(storage.clearWalletRegistration).call(storage, 'w1');
+      should.not.exist((await storage.db.collection('wallets').findOne({ id: 'w1' }))!.beRegistered);
+      (await storage.db.collection('addresses').findOne({ walletId: 'w1' }))!.beRegistered.should.equal(true);
+      should.not.exist(await util.promisify(storage.getWalletAddressChecked).call(storage, 'w1'));
+    });
+
+    it('should pass on an error clearing a wallet\'s registration', async function() {
+      const stub = sinon.stub(storage.db, 'collection').returns({ updateOne: (q, u, o, cb) => cb(new Error('write failed')) } as any);
+      try {
+        let error;
+        await util.promisify(storage.clearWalletRegistration).call(storage, 'w1').catch(e => { error = e; });
+        should.exist(error);
+        error.message.should.equal('write failed');
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('should set the next check without changing the checked count', async function() {
+      const getChecked = () => util.promisify(storage.getWalletAddressChecked).call(storage, 'w1');
+      await util.promisify(storage.setWalletNextCheck).call(storage, 'w1', 5);
+      const nextOnly = await getChecked();
+      should.not.exist(nextOnly.totalAddresses);
+      nextOnly.nextCheckOn.should.equal(5);
+
+      await util.promisify(storage.setWalletAddressChecked).call(storage, 'w1', 7, 6);
+      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 6 });
+      await util.promisify(storage.setWalletNextCheck).call(storage, 'w1', 8);
+      (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 8 });
+    });
+
+    it('should keep the mark of an unfinished resync when the cache is cleared and the wallet is stored', async function() {
+      await storage.setWalletResyncPending('w1', 'first', 1, null);
+      await storage.setWalletResyncPending('w1', 'second', 2, { owner: 'first', retryOn: 1 });
+      await util.promisify(storage.clearWalletCache).call(storage, 'w1');
+      await util.promisify(storage.deregisterWallet).call(storage, 'w1');
+      await util.promisify(storage.storeWallet).call(storage, { id: 'w1', toObject: () => ({ id: 'w1' }) });
+      (await storage.getWalletResyncPending('w1'))!.should.deep.equal({ owner: 'second', retryOn: 2 });
+      should.not.exist(await storage.getWalletResyncPending('w2'));
+    });
+
+    it('should only let the last resync change or remove the mark', async function() {
+      await storage.setWalletResyncPending('w1', 'first', 1, null);
+      await storage.setWalletResyncPending('w1', 'second', 2, { owner: 'first', retryOn: 1 });
+      await storage.setWalletResyncPending('w2', 'second', 2, null);
+      await storage.setWalletResyncRetry('w1', 'first', 3);
+      await storage.clearWalletResyncPending('w1', 'first');
+      (await storage.getWalletResyncPending('w1'))!.should.deep.equal({ owner: 'second', retryOn: 2 });
+
+      await storage.setWalletResyncRetry('w1', 'second', 4);
+      (await storage.getWalletResyncPending('w1'))!.should.deep.equal({ owner: 'second', retryOn: 4 });
+      await storage.clearWalletResyncPending('w1', 'second');
+      should.not.exist(await storage.getWalletResyncPending('w1'));
+      await storage.setWalletResyncRetry('w1', 'second', 5); // does not bring it back
+      should.not.exist(await storage.getWalletResyncPending('w1'));
+      (await storage.getWalletResyncPending('w2'))!.should.deep.equal({ owner: 'second', retryOn: 2 });
+    });
+
+    it('should only mark a resync if the mark is still the previous one', async function() {
+      const read = () => storage.getWalletResyncPending('w1');
+      (await storage.setWalletResyncPending('w1', 'late', 9, { owner: 'first', retryOn: 1 })).should.equal(false); // removed
+      should.not.exist(await read());
+
+      (await storage.setWalletResyncPending('w1', 'first', 1, null)).should.equal(true);
+      for (const previous of [null, { owner: 'other', retryOn: 1 }, { owner: 'first', retryOn: 2 }]) {
+        (await storage.setWalletResyncPending('w1', 'late', 9, previous)).should.equal(false);
+        (await read())!.should.deep.equal({ owner: 'first', retryOn: 1 });
+      }
+      (await storage.setWalletResyncPending('w1', 'second', 2, await read())).should.equal(true);
+      (await read())!.should.deep.equal({ owner: 'second', retryOn: 2 });
+    });
+
+    it('should tell a mark inserted at the same time from an error', async function() {
+      const mark = async error => {
+        const stub = sinon.stub(storage.db, 'collection').returns({ updateOne: () => Promise.reject(error) } as any);
+        try {
+          return await storage.setWalletResyncPending('w1', 'first', 1, null);
+        } catch (err) {
+          return err;
+        } finally {
+          stub.restore();
+        }
+      };
+      (await mark(Object.assign(new Error('duplicate key'), { code: 11000 }))).should.equal(false);
+      (await mark(new Error('write failed'))).message.should.equal('write failed');
+    });
+
+    it('should remove the mark of an unfinished resync with the wallet', async function() {
+      await storage.setWalletResyncPending('w1', 'first', 1, null);
+      await util.promisify(storage.removeWallet).call(storage, 'w1');
+      should.not.exist(await storage.getWalletResyncPending('w1'));
+    });
+
+    it('should mark addresses as registered in batches', async function() {
+      const size = Defaults.MARK_SYNCED_ADDRESSES_BATCH_SIZE;
+      const ids = Array.from({ length: 2 * size + 1 }, () => new mongodb.ObjectID());
+      const batches: mongodb.ObjectID[][] = [];
+      let failOn = 2;
+      const collection = sinon.stub(storage.db, 'collection').returns({
+        updateMany: (query, update, opts, cb) => {
+          Object.keys(query).should.deep.equal(['_id']); // reads only the batch
+          batches.push(query._id.$in);
+          cb(batches.length === failOn ? new Error('write failed') : null);
+        }
+      } as any);
+      const mark = () => util.promisify(storage.markSyncedAddresses).call(storage, ids);
+      try {
+        // stops at a batch that fails
+        let error;
+        await mark().catch(e => { error = e; });
+        error.message.should.equal('write failed');
+        batches.length.should.equal(2);
+
+        failOn = 0;
+        batches.length = 0;
+        await mark();
+        batches.map(b => b.length).should.deep.equal([size, size, 1]);
+        batches.flat().should.deep.equal(ids);
+      } finally {
+        collection.restore();
+      }
+    });
+
+    it('should mark only the given addresses as registered', async function() {
+      const addresses = storage.db.collection('addresses');
+      const { insertedIds } = await addresses.insertMany([
+        { walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: null },
+        { walletId: 'w2', address: 'a1', coin: 'bch', beRegistered: null }
+      ]);
+      await util.promisify(storage.markSyncedAddresses).call(storage, [insertedIds[0]]);
+      (await addresses.findOne({ walletId: 'w1' }))!.beRegistered.should.equal(true);
+      should.not.exist((await addresses.findOne({ walletId: 'w2' }))!.beRegistered);
+      await util.promisify(storage.markSyncedAddresses).call(storage, []);
+    });
+
+    it('should read the addresses to sync with their _id', async function() {
+      await storage.db.collection('addresses').insertMany([
+        { walletId: 'w1', address: 'a1', coin: 'btc', beRegistered: true },
+        { walletId: 'w1', address: 'a2', coin: 'btc', beRegistered: null },
+        { walletId: 'w2', address: 'a3', coin: 'btc', beRegistered: null }
+      ]);
+      const all = await util.promisify(storage.fetchAddressesToSync).call(storage, 'w1');
+      all.map(a => a.address).should.have.members(['a1', 'a2']);
+      all.every(a => !!a._id).should.equal(true);
+      const unsynced = await util.promisify(storage.fetchUnsyncAddresses).call(storage, 'w1');
+      unsynced.map(a => a.address).should.deep.equal(['a2']);
+      should.exist(unsynced[0]._id);
+    });
+
+    it('should index the unfinished resyncs by wallet', function() {
+      const indexes: any[] = [];
+      const db = { collection: name => ({ createIndex: (keys, opts) => { indexes.push({ name, keys, opts }); return Promise.resolve(); } }) };
+      Storage.createIndexes(db);
+      indexes.filter(x => x.name === 'wallet_resyncs')
+        .should.deep.equal([{ name: 'wallet_resyncs', keys: { walletId: 1 }, opts: { unique: true } }]);
+    });
   });
 
   describe('Onramp webhook events', function() {

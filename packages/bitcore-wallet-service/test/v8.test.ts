@@ -627,4 +627,16 @@ describe('V8', () => {
       });
     });
   });
+
+  describe('#addAddresses', function() {
+    it('should send the addresses when called without options', function(done) {
+      const importAddresses = sinon.stub().resolves({});
+      const client = Object.assign(Object.create(V8.prototype), { _getAuthClient: () => ({ importAddresses }) });
+      client.addAddresses({ beAuthPublicKey2: 'pub' }, ['a1'], err => {
+        should.not.exist(err);
+        importAddresses.getCall(0).args[0].should.deep.equal({ payload: [{ address: 'a1' }], pubKey: 'pub', reprocess: undefined });
+        done();
+      });
+    });
+  });
 });
