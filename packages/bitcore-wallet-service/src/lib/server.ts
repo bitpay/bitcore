@@ -57,6 +57,7 @@ import {
   Wallet
 } from './model';
 import { Storage } from './storage';
+import type { AdvertRef, AdvertsByCountryOpts, CreateAdvertOpts } from '../types/advertisements';
 import type { ExternalServicesConfig } from '../types/externalservices';
 import type { GetAddressesOpts, UpgradeCheckOpts } from '../types/server';
 import type {
@@ -4463,13 +4464,7 @@ export class WalletService implements IWalletService {
    * @param opts
    * @param cb
    */
-  createAdvert(opts, cb) {
-    opts = opts ? _.clone(opts) : {};
-
-    // Usually do error checking on preconditions
-    if (!checkRequired(opts, ['title'], cb)) {
-      return;
-    }
+  createAdvert(opts: CreateAdvertOpts, cb) {
     // Check if ad exists already
 
     const checkIfAdvertExistsAlready = (adId, cb) => {
@@ -4523,7 +4518,7 @@ export class WalletService implements IWalletService {
    * @param opts.adId - adId of advert to get
    * @param cb
    */
-  getAdvert(opts, cb) {
+  getAdvert(opts: AdvertRef, cb) {
     this.storage.fetchAdvert(opts.adId, (err, advert) => {
       if (err) return cb(err);
       return cb(null, advert);
@@ -4547,7 +4542,7 @@ export class WalletService implements IWalletService {
    * @param opts.country
    * @param cb
    */
-  getAdvertsByCountry(opts, cb) {
+  getAdvertsByCountry(opts: AdvertsByCountryOpts, cb) {
     this.storage.fetchAdvertsByCountry(opts.country, (err, adverts) => {
       if (err) return cb(err);
       return cb(null, adverts);
@@ -4577,13 +4572,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  removeAdvert(opts, cb) {
-    opts = opts ? _.clone(opts) : {};
-
-    // Usually do error checking on preconditions
-    if (!checkRequired(opts, ['adId'], cb)) {
-      throw new Error('adId is missing');
-    }
+  removeAdvert(opts: AdvertRef, cb) {
     // Check if ad exists already
 
     const checkIfAdvertExistsAlready = (adId, cb) => {
@@ -4613,26 +4602,14 @@ export class WalletService implements IWalletService {
     );
   }
 
-  activateAdvert(opts, cb) {
-    opts = opts ? _.clone(opts) : {};
-    // Usually do error checking on preconditions
-    if (!checkRequired(opts, ['adId'], cb)) {
-      throw new Error('adId is missing');
-    }
-
+  activateAdvert(opts: AdvertRef, cb) {
     this.storage.activateAdvert(opts.adId, (err, result) => {
       if (err) return cb(err);
       return cb(null, result);
     });
   }
 
-  deactivateAdvert(opts, cb) {
-    opts = opts ? _.clone(opts) : {};
-    // Usually do error checking on preconditions
-    if (!checkRequired(opts, ['adId'], cb)) {
-      throw new Error('adId is missing');
-    }
-
+  deactivateAdvert(opts: AdvertRef, cb) {
     this.storage.deactivateAdvert(opts.adId, (err, result) => {
       if (err) return cb(err);
       return cb(null, result);

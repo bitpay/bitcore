@@ -4,6 +4,7 @@ import * as chai from 'chai';
 import 'chai/register-should';
 import util from 'util';
 import assert from 'assert';
+import crypto from 'crypto';
 import sinon from 'sinon';
 import http from 'http';
 import request from 'request';
@@ -324,6 +325,72 @@ describe('Wallet service', function() {
       ad.isAdActive.should.equal(true);
       ad.isTesting.should.equal(false);
     });
+
+    it('should store fields the creator omitted as null and ignore appVersion', async function() {
+      const { linkUrl: _omitted, ...opts } = adOpts;
+      await util.promisify(server.createAdvert).call(server, { ...opts, appVersion: '1.0.0' });
+
+      const doc = await server.storage.db.collection(Storage.collections.ADVERTISEMENTS).findOne({ advertisementId: '123' });
+      should.equal(doc.linkUrl, null);
+      should.equal(doc.appVersion, null);
+      doc.title.should.equal('title');
+    });
+
+    it('should refuse an advert whose adId already exists with AD_ALREADY_EXISTS', async function() {
+      await util.promisify(server.createAdvert).call(server, adOpts);
+
+      const fetchAdvert = server.storage.fetchAdvert.bind(server.storage);
+      const lookup = sinon.stub(server.storage, 'fetchAdvert');
+      const storeAdvert = sinon.spy(server.storage, 'storeAdvert');
+      let error;
+      try {
+        // The refusal reaches the createAdvert callback or is thrown from the lookup's callback. Both
+        // settle this promise; the first error wins.
+        error = await new Promise(resolve => {
+          lookup.callsFake((adId, cb) =>
+            fetchAdvert(adId, (...args) => {
+              try {
+                cb(...args);
+              } catch (err) {
+                resolve(err);
+              }
+            })
+          );
+          server.createAdvert({ ...adOpts, adId: '123', advertisementId: '456', title: 'duplicate' }, err => resolve(err));
+        });
+      } finally {
+        lookup.restore();
+        storeAdvert.restore();
+      }
+
+      should.exist(error);
+      error.code.should.equal('AD_ALREADY_EXISTS');
+      lookup.calledOnceWith('123').should.equal(true);
+      storeAdvert.called.should.equal(false);
+      should.not.exist(await util.promisify(server.getAdvert).call(server, { adId: '456' }));
+      const ad = await util.promisify(server.getAdvert).call(server, { adId: '123' });
+      ad.should.deep.include({ advertisementId: '123', title: 'title', name: 'name' });
+    });
+
+    for (const action of ['activateAdvert', 'deactivateAdvert']) {
+      it(`should retrieve the untitled advert that ${action} stores for an unknown id`, async function() {
+        // The test cleanup leaves the advertisements collection alone, so a fixed id could already exist.
+        const adId = `unknown-${crypto.randomUUID()}`;
+        const adverts = server.storage.db.collection(Storage.collections.ADVERTISEMENTS);
+        should.not.exist(await adverts.findOne({ advertisementId: adId }));
+
+        await util.promisify(server[action]).call(server, { adId });
+
+        const doc = await adverts.findOne({ advertisementId: adId });
+        should.exist(doc);
+        doc.should.not.have.property('title');
+        const ad = await util.promisify(server.getAdvert).call(server, { adId });
+        ad.advertisementId.should.equal(adId);
+        should.equal(ad.title, undefined);
+        ad.isAdActive.should.equal(action === 'activateAdvert');
+        ad.isTesting.should.equal(action !== 'activateAdvert');
+      });
+    }
   });
 
   describe('Session management (#login, #logout, #authenticate)', function() {
