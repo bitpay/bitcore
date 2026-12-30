@@ -1,8 +1,83 @@
 import { expect } from 'chai';
 import crypto from 'crypto';
-import { Deriver } from '../src';
+import { BitcoreLib, Deriver } from '../src';
 
 describe('IDeriver', function () {
+  describe('UTXO address derivation', function () {
+    // Account xpubs (m/48'/0'/0') of the 32-byte seeds 0x01.., 0x02.. and 0x03..
+    const xPubKeys = [
+      'xpub6D5S97NfK28qiTX8zGeibqeGaqV1a74dKXKJJakLjQmMudWNyXhGgfEJ9tkz4rYUKjt6ioEE7q2qU96bsGTxBWy87EdmEs7nrpWTAkNk14v',
+      'xpub6D578BKbrw2YQMrZ2hTR7ucTT5WktuBWfVbpaHX5C4JcU7ZzQGEj4eTKQiPBgJSWnJ6K6KcDarhKCuEZvNv7M4KfcVpLUt2y4T19hntvLNp',
+      'xpub6Bu5NA7eJ1UZEYQRDUtSyccq8L4U6uvo9er7KJeuFHvDJpKvK3PghwCxgH68F8KhWYaszWPFqFZpVkvDPJP54R8AJXPBpAK51T6kn8TuTbm'
+    ];
+    const path = 'm/0/1';
+
+    // Expected values were generated with bitcore-wallet-service's Address model (2-of-3).
+    // The CLI must show the same address that BWS registers for the wallet.
+    const multisigVectors = [
+      { chain: 'BTC', addressType: 'P2SH', expected: '37Soh8tDZFUsAuC6FVMStwCfzaXWf7CgDp' },
+      { chain: 'BTC', addressType: 'P2WSH', expected: 'bc1q2crj60u048zvapdkw9gl8wyszrh6edzjp8kdcs7tn5q8zg57ek4sjv75rw' },
+      { chain: 'LTC', addressType: 'P2SH', expected: 'MDex12JBWNLHyQTzMNLniaT5KH7xZD25Np' },
+      { chain: 'LTC', addressType: 'P2WSH', expected: 'ltc1q2crj60u048zvapdkw9gl8wyszrh6edzjp8kdcs7tn5q8zg57ek4s3gsyet' },
+      { chain: 'DOGE', addressType: 'P2SH', expected: '9xC4Ryx7dKMm5GZZfd1s94q3h9uYgpgYMS' },
+      { chain: 'BCH', addressType: 'P2SH', expected: 'pqljpwylw5dt662dtn8p89ppaq6fp40hc5lsrdafjg' }
+    ];
+
+    for (const { chain, addressType, expected } of multisigVectors) {
+      describe(`${chain} ${addressType} multisig`, function () {
+        it('deriveAddressWithPath should derive the wallet address', function () {
+          expect(Deriver.deriveAddressWithPath(chain, 'livenet', xPubKeys, path, addressType, 2)).to.equal(expected);
+        });
+
+        it('deriveAddress should derive the wallet address', function () {
+          expect(Deriver.deriveAddress(chain, 'livenet', xPubKeys, 1, false, addressType, 2)).to.equal(expected);
+        });
+
+        it('getAddress should build the wallet address from public keys', function () {
+          const pubKeys = xPubKeys.map(xpub => new BitcoreLib.HDPublicKey(xpub).deriveChild(path).publicKey.toString());
+          expect((Deriver as any).getAddress(chain, 'livenet', pubKeys, addressType, 2)).to.equal(expected);
+        });
+      });
+    }
+
+    it('should not depend on the order of the xpubs', function () {
+      const reversed = [...xPubKeys].reverse();
+      expect(Deriver.deriveAddressWithPath('BTC', 'livenet', reversed, path, 'P2WSH', 2)).to.equal(multisigVectors[1].expected);
+    });
+
+    it('should derive a different address for a different minSigners', function () {
+      expect(Deriver.deriveAddressWithPath('BTC', 'livenet', xPubKeys, path, 'P2WSH', 3)).to.not.equal(multisigVectors[1].expected);
+    });
+
+    for (const minSigners of [undefined, 0, -1, 4]) {
+      it(`should reject minSigners=${minSigners} for 3 xpubs`, function () {
+        expect(() => Deriver.deriveAddressWithPath('BTC', 'livenet', xPubKeys, path, 'P2SH', minSigners)).to.throw('Invalid Argument');
+      });
+    }
+
+    it('should reject a single-sig address type for multiple xpubs', function () {
+      expect(() => Deriver.deriveAddressWithPath('BTC', 'livenet', xPubKeys, path, 'P2PKH', 2)).to.throw('Type must be either scripthash or witnessscripthash');
+    });
+
+    for (const chain of ['BTC', 'BCH', 'LTC', 'DOGE']) {
+      describe(`${chain} single key`, function () {
+        const xPrivKey = BitcoreLib.HDPrivateKey.fromSeed(Buffer.alloc(32, 1), 'livenet');
+        const pubKey = xPrivKey.deriveChild(path).publicKey.toString();
+
+        it('should derive the same address from an xpub, a one-item xpub array, an xpriv and a public key', function () {
+          const xPubKey = xPrivKey.xpubkey;
+          const address = Deriver.getAddress(chain, 'livenet', pubKey, 'P2PKH');
+          expect(address).to.be.a('string').and.not.include(':');
+          expect(Deriver.deriveAddressWithPath(chain, 'livenet', xPubKey, path, 'P2PKH')).to.equal(address);
+          expect(Deriver.deriveAddressWithPath(chain, 'livenet', [xPubKey], path, 'P2PKH', 1)).to.equal(address);
+          const derived = Deriver.derivePrivateKeyWithPath(chain, 'livenet', xPrivKey.toString(), path, 'P2PKH');
+          expect(derived.address).to.equal(address);
+          expect(derived.pubKey).to.equal(pubKey);
+        });
+      });
+    }
+  });
+
   describe('getPublicKey (Buffer-first)', () => {
     it('BTC: should derive the compressed secp256k1 public key', () => {
       // Well-known secp256k1 test vector: private key 1 maps to generator point G.

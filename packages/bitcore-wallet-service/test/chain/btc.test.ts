@@ -15,6 +15,37 @@ const { Constants } = Common;
 const segWitToAddress = 'BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4'; // 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
 
 describe('Chain BTC', function() { 
+  describe('#getWalletBalance', function() {
+    const getBalance = utxos => {
+      const server = { getUtxosForCurrentWallet: (_opts, cb) => cb(null, utxos) };
+      return new Promise<any>((resolve, reject) => {
+        ChainService.get('btc').getWalletBalance(server as any, {} as any, {}, (err, balance) => err ? reject(err) : resolve(balance));
+      });
+    };
+
+    for (const utxos of [undefined, null, []]) {
+      it(`should return a zero balance when utxos is ${JSON.stringify(utxos)}`, async function() {
+        const balance = await getBalance(utxos);
+        balance.totalAmount.should.equal(0);
+        balance.availableAmount.should.equal(0);
+        balance.byAddress.should.deep.equal([]);
+      });
+    }
+
+    it('should sum utxos by address', async function() {
+      const balance = await getBalance([
+        { address: 'a', path: 'm/0/0', satoshis: 1, confirmations: 1 },
+        { address: 'b', path: 'm/0/1', satoshis: 2, confirmations: 1 },
+        { address: 'a', path: 'm/0/0', satoshis: 4, confirmations: 0 }
+      ]);
+      balance.totalAmount.should.equal(7);
+      balance.byAddress.should.deep.equal([
+        { address: 'a', path: 'm/0/0', amount: 5 },
+        { address: 'b', path: 'm/0/1', amount: 2 }
+      ]);
+    });
+  });
+
   describe('#getEstimatedFee', function() {
     const btcChain = ChainService.get('btc') as BtcChain;
     const readyTxp = (satoshis, amounts) => ({

@@ -1,13 +1,13 @@
-import {
+import { type Types as CWCTypes, type xrpl } from '@bitpay-labs/crypto-wallet-core';
+import type {
   API,
   Credentials,
   Key,
-  type Network,
+  Network,
   TssKey,
   TssSign,
   Txp
 } from '@bitpay-labs/bitcore-wallet-client';
-import { type Types as CWCTypes, type xrpl } from '@bitpay-labs/crypto-wallet-core';
 
 export type KeyType = Key;
 export type ClientType = API;
@@ -85,6 +85,7 @@ export interface IWallet {
   }): Promise<CWCTypes.Message.ISignedMessage>;
   getXPrivKey(password?: string): Promise<string>;
   getXPubKey(): string;
+  getPublicKeyRing(): Credentials['publicKeyRing'];
   getScheme(): { m: number; n: number };
   isMultiSig(): boolean;
   isTss(): boolean;

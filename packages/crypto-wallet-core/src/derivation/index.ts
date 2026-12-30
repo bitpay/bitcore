@@ -41,10 +41,11 @@ export class DeriverProxy {
    * @param addressIndex
    * @param isChange
    * @param addressType
+   * @param publicKeyRing
    * @returns
    */
-  deriveAddress(chain, network, xpubKey, addressIndex, isChange, addressType?) {
-    return this.get(chain).deriveAddress(network, xpubKey, addressIndex, isChange, addressType);
+  deriveAddress(chain, network, xpubKey, addressIndex, isChange, addressType?, publicKeyRing?) {
+    return this.get(chain).deriveAddress(network, xpubKey, addressIndex, isChange, addressType, publicKeyRing);
   }
 
   /**
@@ -71,10 +72,11 @@ export class DeriverProxy {
    * @param xpubKey
    * @param path
    * @param addressType
+   * @param publicKeyRing
    * @returns
    */
-  deriveAddressWithPath(chain, network, xpubKey, path, addressType) {
-    return this.get(chain).deriveAddressWithPath(network, xpubKey, path, addressType);
+  deriveAddressWithPath(chain, network, xpubKey, path, addressType, publicKeyRing?) {
+    return this.get(chain).deriveAddressWithPath(network, xpubKey, path, addressType, publicKeyRing);
   }
 
   /**

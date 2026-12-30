@@ -1,24 +1,33 @@
 import BitcoreLib from '@bitpay-labs/bitcore-lib';
+import $ from 'preconditions';
 import type { IDeriver } from '../../types/derivation';
+
+const $ = BitcoreLib.util.preconditions;
 
 export abstract class AbstractBitcoreLibDeriver implements IDeriver {
   public abstract bitcoreLib;
 
-  deriveAddress(network, pubKey, addressIndex, isChange, addressType) {
+  deriveAddress(network, xpubKey, addressIndex, isChange, addressType, minSigners) {
     const changeNum = isChange ? 1 : 0;
     const path = `m/${changeNum}/${addressIndex}`;
-    return this.deriveAddressWithPath(network, pubKey, path, addressType);
+    return this.deriveAddressWithPath(network, xpubKey, path, addressType, minSigners);
   }
 
-  derivePrivateKey(network, xPriv, addressIndex, isChange, addressType) {
+  derivePrivateKey(network, xprivKey, addressIndex, isChange, addressType) {
     const changeNum = isChange ? 1 : 0;
     const path = `m/${changeNum}/${addressIndex}`;
-    return this.derivePrivateKeyWithPath(network, xPriv, path, addressType);
+    return this.derivePrivateKeyWithPath(network, xprivKey, path, addressType);
   }
 
-  deriveAddressWithPath(network: string, xpubKey: string, path: string, addressType: string) {
-    const xpub = new this.bitcoreLib.HDPublicKey(xpubKey, network);
-    return this.getAddress(network, xpub.derive(path).publicKey, addressType);
+  deriveAddressWithPath(network: string, xpubKey: string | string[], path: string, addressType: string, minSigners?: number) {
+    if (!Array.isArray(xpubKey)) {
+      xpubKey = [xpubKey];
+      minSigners = 1;
+    }
+    $.checkArgument(minSigners == null || (minSigners > 0 && minSigners <= xpubKey.length), `minSigners must be >0 and <= the number of xpub keys (${xpubKey.length}). Got: ${minSigners}`);
+
+    const publicKeys = xpubKey.map(xpub => new this.bitcoreLib.HDPublicKey(xpub, network).derive(path).publicKey);
+    return this.getAddress(network, publicKeys, addressType, minSigners);
   }
 
   derivePrivateKeyWithPath(network: string, xprivKey: string, path: string, addressType: string) {
@@ -29,7 +38,11 @@ export abstract class AbstractBitcoreLibDeriver implements IDeriver {
     return { address, privKey: privKey.toString(), pubKey: pubKey.toString(), path };
   }
 
-  getAddress(network: string, pubKey, addressType: string) {
+  getAddress(network: string, pubKey: string | string[], addressType: string, minSigners?: number) {
+    pubKey = Array.isArray(pubKey) ? pubKey : [pubKey];
+    if (pubKey.length > 1) {
+      return this.bitcoreLib.Address.createMultisig(pubKey, minSigners, network, null, addressType).toString();
+    }
     pubKey = new this.bitcoreLib.PublicKey(pubKey);
     return new this.bitcoreLib.Address(pubKey, network, addressType).toString();
   }

@@ -1727,7 +1727,7 @@ export class WalletService implements IWalletService {
   createAddress(opts, cb) {
     opts = opts || {};
 
-    const createNewAddress = (wallet, cb) => {
+    const createNewAddress = (wallet: Wallet, cb) => {
       let address;
       try {
         address = wallet.createAddress(!!opts.isChange);
@@ -1761,7 +1761,7 @@ export class WalletService implements IWalletService {
       );
     };
 
-    const getFirstAddress = (wallet, cb) => {
+    const getFirstAddress = (wallet: Wallet, cb) => {
       this.storage.fetchAddressesPage(this.walletId, { limit: 1 }, (err, addresses) => {
         if (err) return cb(err);
         if (addresses?.length) {
