@@ -4,7 +4,20 @@ import { Common } from '../common';
 import { ClientError } from '../errors/clienterror';
 import logger from '../logger';
 import { WalletService } from '../server';
+import {
+  parseAddAccess,
+  parseAllWalletsStatusQuery,
+  parseCopayerStatusQuery,
+  parseCreateWallet,
+  parseFlagsQuery,
+  parseJoinWallet,
+  parseSavePreferences,
+  parseWalletByIdentifierQuery,
+  parseWalletStatusV2Query,
+  parseWalletStatusV3Query
+} from '../validators';
 import type * as Types from '../../types/expressapp';
+import type { GetStatusOpts } from '../../types/wallets';
 
 const { Utils } = Common;
 
@@ -36,10 +49,12 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
   });
 
   router.post('/v2/wallets/', createWalletLimiter, (req, res) => {
+    const parsed = parseCreateWallet(req.body);
+    if (!parsed.success) return returnError(parsed.error, res, req);
     const server = getServerOrReturnError(req, res, context);
     if (!server) return;
 
-    server.createWallet(req.body, (err, walletId) => {
+    server.createWallet(parsed.data, (err, walletId) => {
       if (err) return returnError(err, res, req);
       res.json({ walletId });
     }).catch(err => {
@@ -50,11 +65,12 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
   });
 
   router.put('/v1/copayers/:id/', (req, res) => {
-    req.body.copayerId = req.params['id'];
+    const parsed = parseAddAccess({ ...req.body, copayerId: req.params['id'] });
+    if (!parsed.success) return returnError(parsed.error, res, req);
     const server = getServerOrReturnError(req, res, context);
     if (!server) return;
 
-    server.addAccess(req.body, (err, result) => {
+    server.addAccess(parsed.data, (err, result) => {
       if (err) return returnError(err, res, req);
       res.json(result);
     });
@@ -66,11 +82,12 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
   });
 
   router.post('/v2/wallets/:id/copayers/', (req, res) => {
-    req.body.walletId = req.params['id'];
+    const parsed = parseJoinWallet({ ...req.body, walletId: req.params['id'] });
+    if (!parsed.success) return returnError(parsed.error, res, req);
     const server = getServerOrReturnError(req, res, context);
     if (!server) return;
 
-    server.joinWallet(req.body, (err, result) => {
+    server.joinWallet(parsed.data, (err, result) => {
       if (err) return returnError(err, res, req);
       res.json(result);
     });
@@ -88,9 +105,13 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
 
   router.get('/v2/wallets/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      const opts = { includeExtendedInfo: false, twoStep: false };
-      if (req.query.includeExtendedInfo == '1') opts.includeExtendedInfo = true;
-      if (req.query.twoStep == '1') opts.twoStep = true;
+      const parsed = parseWalletStatusV2Query(req.query);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      const query = parsed.data;
+      const opts: GetStatusOpts = {
+        includeExtendedInfo: query.includeExtendedInfo === '1',
+        twoStep: query.twoStep === '1'
+      };
 
       server.getStatus(opts, (err, status) => {
         if (err) return returnError(err, res, req);
@@ -101,19 +122,19 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
 
   router.get('/v3/wallets/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      if (!checkNumberFormat(req.query.numberFormat as string, res)) return;
-      const opts = {
-        includeExtendedInfo: false,
-        twoStep: false,
-        includeServerMessages: false,
-        tokenAddress: req.query.tokenAddress,
-        multisigContractAddress: req.query.multisigContractAddress,
-        network: req.query.network,
-        numberFormat: req.query.numberFormat
+      const parsed = parseWalletStatusV3Query(req.query);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      const query = parsed.data;
+      if (!checkNumberFormat(query.numberFormat, res)) return;
+      const opts: GetStatusOpts = {
+        includeExtendedInfo: query.includeExtendedInfo === '1',
+        twoStep: query.twoStep === '1',
+        includeServerMessages: query.serverMessageArray === '1',
+        tokenAddress: query.tokenAddress,
+        multisigContractAddress: query.multisigContractAddress,
+        network: query.network,
+        numberFormat: query.numberFormat
       };
-      if (req.query.includeExtendedInfo == '1') opts.includeExtendedInfo = true;
-      if (req.query.twoStep == '1') opts.twoStep = true;
-      if (req.query.serverMessageArray == '1') opts.includeServerMessages = true;
 
       server.getStatus(opts, (err, status) => {
         if (err) return returnError(err, res, req);
@@ -124,32 +145,31 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
 
   router.get('/v1/wallets/all/', async (req, res) => {
     let responses;
-    const includeExtendedInfo = req.query.includeExtendedInfo == '1';
-    const twoStep = req.query.twoStep == '1';
-    const silentFailure = req.query.silentFailure == '1';
-    const includeServerMessages = req.query.serverMessageArray == '1';
-    const numberFormat = req.query.numberFormat as string;
+    const parsed = parseAllWalletsStatusQuery(req.query);
+    if (!parsed.success) return returnError(parsed.error, res, req);
+    const query = parsed.data;
+    const includeExtendedInfo = query.includeExtendedInfo === '1';
+    const twoStep = query.twoStep === '1';
+    const silentFailure = query.silentFailure === '1';
+    const includeServerMessages = query.serverMessageArray === '1';
+    const numberFormat = query.numberFormat;
     if (!checkNumberFormat(numberFormat, res)) return;
 
-    const buildOpts = (request, copayerId) => {
-      const getParam = (param, returnArray = false) => {
-        const value = request.query[`${copayerId}:${param}`] || request.query[copayerId]?.[param];
-        if (returnArray) {
-          return Array.isArray(value) ? value : value ? [value] : null;
-        }
-        return value ? value : null;
-      };
+    const buildOpts = (copayerId: string) => {
+      const nested = query[copayerId];
+      const getParam = (param: string) => query[`${copayerId}:${param}`] ||
+        (typeof nested === 'object' && !Array.isArray(nested) ? nested[param] : undefined);
 
-      return {
-        includeExtendedInfo,
-        twoStep,
-        silentFailure,
-        includeServerMessages,
-        numberFormat,
-        tokenAddresses: getParam('tokenAddress', true) as (string | null)[] | null,
-        multisigContractAddress: getParam('multisigContractAddress') as string | null,
-        network: getParam('network') as string | null
-      };
+      const copayer = parseCopayerStatusQuery({
+        tokenAddress: getParam('tokenAddress') || undefined,
+        multisigContractAddress: getParam('multisigContractAddress') || null,
+        network: getParam('network') || null
+      });
+      // Let the per-copayer catch handle silentFailure before sending a response.
+      if (!copayer.success) throw copayer.error;
+      const { tokenAddress: tokens, ...rest } = copayer.data;
+      const options: GetStatusOpts = { includeExtendedInfo, twoStep, includeServerMessages, numberFormat, ...rest };
+      return { options, tokens };
     };
 
     try {
@@ -159,26 +179,23 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
             .then(
               (server: WalletService) =>
                 new Promise(resolve => {
-                  const options = buildOpts(req, server.copayerId);
-                  if (options.tokenAddresses) {
-                    options.tokenAddresses.unshift(null);
+                  const { options, tokens } = buildOpts(server.copayerId);
+                  if (tokens) {
+                    const tokenAddresses = [null, ...(Array.isArray(tokens) ? tokens : [tokens])];
                     return async.concat(
-                      options.tokenAddresses,
-                      (tokenAddress, cb) => {
-                        const optsClone = JSON.parse(JSON.stringify(options));
-                        optsClone.tokenAddresses = null;
-                        optsClone.tokenAddress = tokenAddress;
-                        return server.getStatus(optsClone, (err, status) => {
+                      tokenAddresses,
+                      (tokenAddress: string | null, cb) => {
+                        return server.getStatus({ ...options, tokenAddress }, (err, status) => {
                           const result = {
                             walletId: server.walletId,
-                            tokenAddress: optsClone.tokenAddress,
+                            tokenAddress,
                             success: true,
                             ...(err ? { success: false, message: err.message } : {}),
                             status
                           };
                           if (err && err.message) {
                             logger.error(
-                              `An error occurred retrieving wallet status - id: ${server.walletId} - token address: ${optsClone.tokenAddress} - err: ${err.message}`
+                              `An error occurred retrieving wallet status - id: ${server.walletId} - token address: ${tokenAddress} - err: ${err.message}`
                             );
                           }
                           cb(null, [result]);
@@ -206,7 +223,6 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
               if (silentFailure) {
                 return [];
               }
-              returnError(err, res, req);
               throw err;
             })
         )
@@ -257,9 +273,12 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
         onlySupportStaff: true
       },
       server => {
+        const parsed = parseWalletByIdentifierQuery(req.query);
+        if (!parsed.success) return returnError(parsed.error, res, req);
+        const query = parsed.data;
         const opts = {
           identifier: req.params['identifier'],
-          walletCheck: ['1', 'true'].includes(req.query['walletCheck'] as string)
+          walletCheck: query.walletCheck === '1' || query.walletCheck === 'true'
         };
 
         server.getWalletFromIdentifier(opts, (err, wallet) => {
@@ -267,8 +286,7 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
           if (!wallet) return res.end();
 
           server.walletId = wallet.id;
-          const statusOpts = { includeExtendedInfo: false };
-          if (req.query.includeExtendedInfo == '1') statusOpts.includeExtendedInfo = true;
+          const statusOpts = { includeExtendedInfo: query.includeExtendedInfo === '1' };
 
           server.getStatus(statusOpts, (statusErr, status) => {
             if (statusErr) return returnError(statusErr, res, req);
@@ -290,7 +308,9 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
 
   router.put('/v1/preferences', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.savePreferences(req.body, (err, result) => {
+      const parsed = parseSavePreferences(req.body);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.savePreferences(parsed.data, (err, result) => {
         if (err) return returnError(err, res, req);
         res.json(result);
       });
@@ -300,9 +320,12 @@ export function registerWalletRoutes(router: express.Router, context: RouteConte
   router.get('/v1/flags', (req, res) => {
     getServerWithAuth(req, res, async server => {
       try {
+        const parsed = parseFlagsQuery(req.query);
+        if (!parsed.success) return returnError(parsed.error, res, req);
+        const query = parsed.data;
         const opts = { account: 0 };
-        if (req.query.account) {
-          opts.account = parseInt(req.query.account as string);
+        if (query.account) {
+          opts.account = parseInt(query.account);
         }
         const flags = await server.getFlags(opts);
         res.json(flags);
