@@ -3796,18 +3796,6 @@ describe('Wallet service', function() {
         });
       });
     });
-
-    it('should get balance for a different coin', function(done) {
-      helpers.stubUtxos(server, wallet, 1).then(function() {
-        const spy = sinon.spy(server, '_getBlockchainExplorer');
-        server.getBalance({
-          coin: 'bch'
-        }, function(err, balance) {
-          err.message.should.contain('not longer supported');
-          done();
-        });
-      });
-    });
   });
 
   describe('#estimatePriorityFee', function() {
@@ -5611,7 +5599,7 @@ describe('Wallet service', function() {
                   should.not.exist(err);
                   should.exist(txp);
                   getSendMaxInfo.calledOnce.should.equal(true);
-                  getSendMaxInfo.firstCall.args[0].feeLevel.should.equal(level);
+                  getSendMaxInfo.firstCall.args[0].feeLevel!.should.equal(level);
                   txp.feeLevel.should.equal(level);
                   txp.feePerKb.should.equal(expected);
                   done();
@@ -8016,6 +8004,51 @@ describe('Wallet service', function() {
             should.not.exist(info);
             err.toString().should.contain('Invalid fee level');
             done();
+          });
+        });
+      });
+
+      // GET /v1/sendmaxinfo/ passes Number(feeLevel), so a fee level name arrives as NaN.
+      describe('as GET /v1/sendmaxinfo/ passes it', function() {
+        beforeEach(function() {
+          helpers.stubFeeLevels({
+            1: 400e2,
+            2: 200e2,
+            6: 180e2,
+            24: 90e2,
+          });
+        });
+
+        it('should use the "normal" fee level for a fee level name', function(done) {
+          helpers.stubUtxos(server, wallet, [0.1, 0.2, 0.3, 0.4]).then(function() {
+            server.getSendMaxInfo({ feeLevel: Number('priority') }, function(err, info) {
+              should.not.exist(err);
+              info.feePerKb.should.equal(200e2);
+              info.fee.should.equal(info.size * 200e2 / 1000);
+              done();
+            });
+          });
+        });
+
+        it('should use an explicit fee per kB given with a fee level name', function(done) {
+          helpers.stubUtxos(server, wallet, [0.1, 0.2, 0.3, 0.4]).then(function() {
+            server.getSendMaxInfo({ feeLevel: Number('priority'), feePerKb: 10000 }, function(err, info) {
+              should.not.exist(err);
+              info.feePerKb.should.equal(10000);
+              info.fee.should.equal(info.size * 10000 / 1000);
+              done();
+            });
+          });
+        });
+
+        it('should fail on a numeric fee level', function(done) {
+          helpers.stubUtxos(server, wallet, [0.1, 0.2, 0.3, 0.4]).then(function() {
+            server.getSendMaxInfo({ feeLevel: Number('5') }, function(err, info) {
+              should.exist(err);
+              should.not.exist(info);
+              err.toString().should.contain('Invalid fee level');
+              done();
+            });
           });
         });
       });

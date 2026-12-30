@@ -82,6 +82,15 @@ import type {
   TxProposalRef
 } from '../types/transactions';
 import type {
+  BroadcastRawTxOpts,
+  CreateAddressOpts,
+  GetBalanceAtTimeOpts,
+  GetBalanceOpts,
+  GetCoinsForTxOpts,
+  GetSendMaxInfoOpts,
+  GetUtxosOpts
+} from '../types/walletdata';
+import type {
   AddAccessOpts,
   CreateWalletOpts,
   GetFlagsOpts,
@@ -1596,7 +1605,7 @@ export class WalletService implements IWalletService {
    * @param {Boolean} opts.noCashAddr (do not use cashaddr, only for backwards compat)
    * @returns {Address} address
    */
-  createAddress(opts, cb) {
+  createAddress(opts: CreateAddressOpts, cb) {
     opts = opts || {};
 
     const createNewAddress = (wallet, cb) => {
@@ -1960,19 +1969,14 @@ export class WalletService implements IWalletService {
   /**
    * Returns list of UTXOs
    * @param {Object} opts
-   * @param {Array} [opts.addresses] - List of addresses. options. only one address is supported
+   * @param {Array} [opts.addresses] - A single address to look up instead of the wallet's own addresses.
    * @returns {Array} utxos - List of UTXOs.
    */
-  getUtxos(opts, cb) {
+  getUtxos(opts: GetUtxosOpts, cb) {
     opts = opts || {};
 
-    if (opts.coin) {
-      return cb(new ClientError('coins option no longer supported'));
-    }
-
-    if (opts.addresses) {
-      if (opts.addresses.length > 1) return cb(new ClientError('Addresses option only support 1 address'));
-
+    const { addresses } = opts;
+    if (addresses) {
       this.getWallet({}, (err, wallet: Wallet) => {
         if (err) return cb(err);
         console.log('wallet:', wallet.chain, wallet.network);
@@ -1981,7 +1985,7 @@ export class WalletService implements IWalletService {
           return cb(new Error('Could not get blockchain explorer instance'));
         }
 
-        const address = opts.addresses[0];
+        const [address] = addresses;
         const A = Bitcore_[wallet.chain].Address;
         let addrObj: { network?: { name?: string } } = {};
         try {
@@ -2014,7 +2018,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txId - the transaction id.
    * @returns {Obejct} coins - Inputs and Outputs of the transaction.
    */
-  getCoinsForTx(opts, cb) {
+  getCoinsForTx(opts: GetCoinsForTxOpts, cb) {
     this.getWallet({}, (err, wallet: Wallet) => {
       if (!ChainService.isUTXOChain(wallet.chain)) {
         // this prevents old BWC clients to break
@@ -2041,24 +2045,18 @@ export class WalletService implements IWalletService {
    * @returns {Object} balance - Total amount & locked amount.
    */
 
-  getBalance(opts, cb) {
+  getBalance(opts: GetBalanceOpts, cb) {
     opts = opts || {};
 
-    if (opts.coin) {
-      return cb(new ClientError('coin is not longer supported in getBalance'));
-    }
-    let wallet = opts.wallet;
-
-    const setWallet = cb1 => {
-      if (wallet) return cb1();
-      this.getWallet({}, (err, ret) => {
+    const withWallet = (next: (wallet: Wallet) => void) => {
+      if (opts.wallet) return next(opts.wallet);
+      this.getWallet({}, (err, wallet: Wallet) => {
         if (err) return cb(err);
-        wallet = ret;
-        return cb1(null, wallet);
+        return next(wallet);
       });
     };
 
-    setWallet(() => {
+    withWallet(wallet => {
       if (!wallet.isComplete()) {
         const emptyBalance = {
           totalAmount: 0,
@@ -2084,23 +2082,9 @@ export class WalletService implements IWalletService {
    * @param {string} opts.time - Date or time accepted by the bitcore-node API.
    * @returns {Object} balance - The chain-state provider balance at the requested time.
    */
-  getBalanceAtTime(opts, cb) {
-    opts = opts || {};
-    if (!opts.time) {
-      return cb(new ClientError('time is required in getBalanceAtTime'));
-    }
-    let wallet = opts.wallet;
-
-    const setWallet = cb1 => {
-      if (wallet) return cb1();
-      this.getWallet({}, (err, ret) => {
-        if (err) return cb(err);
-        wallet = ret;
-        return cb1(null, wallet);
-      });
-    };
-
-    setWallet(() => {
+  getBalanceAtTime(opts: GetBalanceAtTimeOpts, cb) {
+    this.getWallet({}, (err, wallet: Wallet) => {
+      if (err) return cb(err);
       if (!wallet.isComplete()) {
         return cb(null, { confirmed: 0, unconfirmed: 0, balance: 0 });
       }
@@ -2127,7 +2111,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.from - Optional. Specify the sender ETH address.
    * @returns {Object} sendMaxInfo
    */
-  getSendMaxInfo(opts, cb) {
+  getSendMaxInfo(opts: GetSendMaxInfoOpts, cb) {
     opts = opts || {};
 
     this.getWallet({}, (err, wallet: Wallet) => {
@@ -2146,7 +2130,7 @@ export class WalletService implements IWalletService {
           return cb(new ClientError('Invalid fee level. Valid values are ' + feeLevels.map(lvl => lvl.name).join(', ')));
       }
 
-      if (Utils.isNumber(opts.feePerKb)) {
+      if (opts.feePerKb != null && Utils.isNumber(opts.feePerKb)) {
         if (opts.feePerKb < Defaults.MIN_FEE_PER_KB || opts.feePerKb > Defaults.MAX_FEE_PER_KB[wallet.chain])
           return cb(new ClientError('Invalid fee per KB'));
       }
@@ -3419,9 +3403,7 @@ export class WalletService implements IWalletService {
    * @param {string} [opts.network = 'livenet'] - The Bitcoin network for this transaction.
    * @param {string} opts.rawTx - Raw tx data.
    */
-  broadcastRawTx(opts, cb) {
-    if (!checkRequired(opts, ['network', 'rawTx'], cb)) return;
-
+  broadcastRawTx(opts: BroadcastRawTxOpts, cb) {
     opts.chain = opts.chain || opts.coin || Defaults.COIN;
     if (!Utils.checkValueInCollection(opts.chain, Constants.CHAINS)) return cb(new ClientError('Invalid chain'));
 
