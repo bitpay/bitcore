@@ -50,7 +50,7 @@ const PARTNER_TOKEN_REJECTED_STATUSES = [401, 403];
 const PARTNER_TOKEN_EXPIRY_MARGIN = 30 * 1000;
 const PARTNER_TOKEN_REQUEST_TIMEOUT = 10 * 1000;
 // Lock time is well above the request timeout so a holder never outlives its
-// lock (Lock.release is not owner-checked).
+// lock, which would let two refreshes run at once.
 const PARTNER_TOKEN_LOCK_TIME = 30 * 1000;
 const PARTNER_TOKEN_LOCK_WAIT = 15 * 1000;
 // After a failed refresh, don't retry for this long (shared across instances),

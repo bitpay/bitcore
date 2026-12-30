@@ -838,8 +838,8 @@ export class WalletService implements IWalletService {
 
     const end = (err, ret) => {
       if (opts.walletCheck && !err && ret) {
-        // asked for explicitly, so check even if the address count is unchanged or the last check was recent
-        return this.storage.clearWalletAddressChecked(ret.id, () => this.syncWallet(ret, cb));
+        // asked for explicitly, so check now
+        return this.syncWallet(ret, cb, false, 0, false, true);
       } else {
         return cb(err, ret);
       }
@@ -4376,7 +4376,15 @@ export class WalletService implements IWalletService {
     });
   }
 
-  checkWalletSync(bc, wallet, simpleRun, cb) {
+  /**
+   * Checks whether the wallet's addresses are in sync with bitcore-node
+   * @param {Object} bc
+   * @param {Wallet} wallet
+   * @param {Boolean} simpleRun Only compare the address count with the one last checked
+   * @param {Function} cb
+   * @param {Boolean} checkNow (optional) check even if the address count is unchanged or the last check or resync was recent
+   */
+  checkWalletSync(bc, wallet, simpleRun, cb, checkNow?) {
     if (!wallet.addressManager) return cb(null, true);
 
     // check cache
@@ -4384,13 +4392,12 @@ export class WalletService implements IWalletService {
 
     this.storage.getWalletAddressChecked(wallet.id, (err, checked) => {
       const isCountUnchanged = checked?.totalAddresses == totalAddresses;
-      const isWaiting = checked?.nextCheckOn > Date.now();
 
       // only check total number of addreses
       if (!isCountUnchanged && simpleRun) return cb();
 
-      this.storage.isWalletResyncPending(wallet.id).then(isPending => {
-        if (isCountUnchanged && !isPending) {
+      this.storage.getWalletResyncPending(wallet.id).then(pending => {
+        if (isCountUnchanged && !pending && !checkNow) {
           logger.debug('addresses checked already');
           return cb(null, true);
         }
@@ -4398,14 +4405,15 @@ export class WalletService implements IWalletService {
 
         // The full check reads every address of the wallet, here and on bitcore-node, so it is not repeated until
         // nextCheckOn. True here means there is nothing to do now, not that the wallet is known to be in sync.
-        if (isWaiting) {
+        // An unfinished resync has its own time: a check that was running when it started can still set nextCheckOn.
+        if (!checkNow && (pending ? pending.retryOn : checked?.nextCheckOn) > Date.now()) {
           logger.debug('wallet checked recently');
           return cb(null, true);
         }
 
         // A resync that did not finish may have left addresses on bitcore-node without their coins. The sums can match
         // then, so resync again without comparing them.
-        if (isPending) return cb(null, false);
+        if (pending) return cb(null, false);
 
         this._compareAddresses(bc, wallet).then(isOK => cb(null, isOK), err => {
           this.logw('Could not check the wallet addresses, ignoring:', err);
@@ -4440,8 +4448,6 @@ export class WalletService implements IWalletService {
 
     if (serverCheck.sum == localCheck.sum) {
       logger.debug('Wallet Sync Check OK');
-      // A resync started meanwhile: recording this check would put off the next resync if that one does not finish
-      if (await this.storage.isWalletResyncPending(wallet.id)) return true;
       // Don't count an address that is not marked as sent: if sending it fails, it would not be sent again. Read after
       // the check, because a scan can clear the marks during it.
       if (await this.storage.hasUnsyncedAddresses(wallet.id)) {
@@ -4479,9 +4485,10 @@ export class WalletService implements IWalletService {
    * @param {Boolean} skipCheck (optional) skip verification step
    * @param {Number} count (optional) counter for recursive calls
    * @param {Boolean} force (optional) force a re-sync
+   * @param {Boolean} checkNow (optional) check even if the address count is unchanged or the last check or resync was recent
    * @returns 
    */
-  syncWallet(wallet, cb, skipCheck?, count?, force?) {
+  syncWallet(wallet, cb, skipCheck?, count?, force?, checkNow?) {
     count = count || 0;
     const bc = this._getBlockchainExplorer(wallet.chain, wallet.network);
     if (!bc) {
@@ -4536,11 +4543,11 @@ export class WalletService implements IWalletService {
                 logger.warn('## ERROR: TRIED TO SYNC WALLET AND FAILED. GIVING UP');
                 return this._setWalletNextCheck(wallet.id, Defaults.WALLET_SYNC_CHECK_INTERVAL).then(() => cb(), () => cb());
               }
-              this._resyncWallet(bc, wallet, count, cb);
-            });
+              this._resyncWallet(bc, wallet, count, cb, checkNow);
+            }, checkNow);
           });
         });
-      });
+      }, checkNow);
     });
   }
 
@@ -4548,44 +4555,47 @@ export class WalletService implements IWalletService {
    * Registers the wallet with bitcore-node again, sends it every address of the wallet, then syncs and checks again.
    * One resync at a time per wallet: other requests (on any server) that find the same mismatch meanwhile skip it.
    */
-  _resyncWallet(bc, wallet, count, cb) {
+  _resyncWallet(bc, wallet, count, cb, checkNow?) {
     const token = 'resync-' + wallet.id;
-    this.lock.acquire(token, { waitTime: 0, lockTime: Defaults.WALLET_RESYNC_LOCK_TIME }, (err, release) => {
+    const lockOpts = { waitTime: 0, lockTime: Defaults.WALLET_RESYNC_LOCK_TIME, keepAliveTime: Defaults.WALLET_RESYNC_MAX_TIME };
+    this.lock.acquire(token, lockOpts, (err, release) => {
       if (err) {
         this.logw('Wallet resync skipped, could not get its lock:', err);
         return cb();
       }
       const done = (...args) => release!(() => cb(...args));
 
-      this._sendAllAddresses(bc, wallet, count).then(sent => {
+      const owner = uuidv4();
+      this._sendAllAddresses(bc, wallet, count, owner, checkNow).then(sent => {
         if (!sent) return done();
         // Then the usual sync: it sends what was stored meanwhile and checks the wallet again.
-        this.syncWallet(wallet, done, false, count);
+        this.syncWallet(wallet, done, false, count, false, checkNow);
       }, err => {
-        this._setWalletNextCheck(wallet.id, Defaults.WALLET_SYNC_RETRY_INTERVAL).then(() => done(err), () => done(err));
+        this.storage.setWalletResyncRetry(wallet.id, owner, Date.now() + Defaults.WALLET_SYNC_RETRY_INTERVAL)
+          .then(() => done(err), () => done(err));
       });
     });
   }
 
   /**
-   * The resync itself. Resolves to false, without sending anything, if another request resynced or checked the wallet
-   * since this one found the mismatch.
+   * The resync itself. Resolves to false, without sending anything, if another request checked the wallet or tried a
+   * resync since this one found the mismatch, unless checkNow is set. The owner tells this resync from one that starts if this one loses its lock.
    */
-  async _sendAllAddresses(bc, wallet, count): Promise<boolean> {
+  async _sendAllAddresses(bc, wallet, count, owner: string, checkNow?): Promise<boolean> {
     const storage = this.storage;
     const checked = await util.promisify(storage.getWalletAddressChecked).call(storage, wallet.id) as { nextCheckOn?: number } | undefined;
-    if ((checked?.nextCheckOn ?? 0) > Date.now()) {
-      this.logi('Wallet resync skipped, the wallet was checked meanwhile');
+    const pending = await storage.getWalletResyncPending(wallet.id);
+    if (!checkNow && ((pending ? pending.retryOn : checked?.nextCheckOn) ?? 0) > Date.now()) {
+      this.logi('Wallet resync skipped, another request checked or resynced the wallet meanwhile');
       return false;
     }
 
     logger.info('Trying to RESYNC wallet... count:' + count);
     wallet.beRegistered = false;
-    await storage.setWalletResyncPending(wallet.id); // before any step that can fail, so a resync that stops is always marked
+    // Before any step that can fail, so a resync that stops is always marked. Other requests don't try one before
+    // retryOn. If this one takes longer, they try and only find its lock.
+    await storage.setWalletResyncPending(wallet.id, owner, Date.now() + Defaults.WALLET_RESYNC_LOCK_TIME);
     await util.promisify(storage.clearWalletRegistration).call(storage, wallet.id);
-    // Keeps other requests from trying a resync during this one. If this process dies, the next one can start once the
-    // lock is over.
-    await this._setWalletNextCheck(wallet.id, Defaults.WALLET_RESYNC_LOCK_TIME);
     await util.promisify(this.registerWalletV8).call(this, wallet);
 
     const addresses = await util.promisify(storage.fetchAddresses).call(storage, wallet.id) as { address: string }[];
@@ -4600,7 +4610,7 @@ export class WalletService implements IWalletService {
 
     // Drops what was cached from bitcore-node during the resync, and lets the check after this one run
     await util.promisify(storage.clearWalletCache).call(storage, wallet.id);
-    await storage.clearWalletResyncPending(wallet.id);
+    await storage.clearWalletResyncPending(wallet.id, owner);
     return true;
   }
 

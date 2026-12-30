@@ -1,5 +1,7 @@
+import { randomUUID } from 'crypto';
 import { Common } from './common';
 import { Errors } from './errors/errordefinitions';
+import logger from './logger';
 import { Storage } from './storage';
 
 const Defaults = Common.Defaults;
@@ -16,6 +18,11 @@ interface ILockOptions {
    * Default: 50
    */
   waitTime?: number;
+  /**
+   * Keep extending the lock by lockTime until it is released, for at most this time (in ms).
+   * Default: the lock is not extended
+   */
+  keepAliveTime?: number;
 };
 
 type LockOpts = ILockOptions | null | undefined;
@@ -49,7 +56,10 @@ export class Lock {
 
     opts.lockTime = opts.lockTime || Defaults.LOCK_EXE_TIME;
 
-    this.storage.acquireLock(token, Date.now() + opts.lockTime, err => {
+    // Tells this lock from a later one with the same token, taken after this one expired
+    const owner = randomUUID();
+
+    this.storage.acquireLock(token, owner, Date.now() + opts.lockTime, err => {
       if (err) {
         // Lock already exists?
         if (err.message?.indexOf('E11000 ') !== -1) {
@@ -70,11 +80,33 @@ export class Lock {
         return cb(err);
       }
       // Lock available
+      const stopKeepAlive = this._keepAlive(token, owner, opts);
       return cb(null, /* release function: */ icb => {
         if (!icb) icb = () => {};
-        this.storage.releaseLock(token, icb);
+        stopKeepAlive();
+        this.storage.releaseLock(token, owner, icb);
       });
     });
+  }
+
+  /** Extends the lock periodically if opts.keepAliveTime is set. Returns a function that stops it. */
+  _keepAlive(token: string, owner: string, opts: ILockOptions): () => void {
+    if (!opts.keepAliveTime) return () => {};
+    const lockTime = opts.lockTime!;
+    const keepUntil = Date.now() + opts.keepAliveTime;
+    const timer = setInterval(() => {
+      if (Date.now() >= keepUntil) {
+        logger.warn('Lock held for too long, not extending it: ' + token);
+        return clearInterval(timer);
+      }
+      this.storage.extendLock(token, owner, Date.now() + lockTime).then(isOwner => {
+        if (isOwner) return;
+        logger.warn('Lock expired and was lost: ' + token);
+        clearInterval(timer);
+      }, err => logger.warn('Could not extend lock, trying again: %o %o', token, err));
+    }, lockTime / 3);
+    timer.unref();
+    return () => clearInterval(timer);
   }
 
   /**

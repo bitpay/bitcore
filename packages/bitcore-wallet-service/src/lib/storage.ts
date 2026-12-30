@@ -1221,28 +1221,29 @@ export class Storage {
     );
   }
 
-  /** Forgets the last address check, so the next sync does not skip the full one. */
-  clearWalletAddressChecked(walletId, cb) {
-    this.db.collection(collections.CACHE).deleteMany({ walletId, type: 'addressChecked', key: null }, {}, cb);
-  }
-
   /**
    * Marks a resync as started. The mark is not in the cache, which can be cleared at any time, nor in the wallet's
-   * document, which storeWallet replaces with a copy that was read earlier. startedOn is only for diagnosis.
+   * document, which storeWallet replaces with a copy that was read earlier.
+   * It holds when to try again if the resync does not finish, so a check that ends meanwhile can't change that.
    */
-  async setWalletResyncPending(walletId: string): Promise<void> {
+  async setWalletResyncPending(walletId: string, owner: string, retryOn: number): Promise<void> {
     await this.db.collection(collections.WALLET_RESYNCS)
-      .updateOne({ walletId }, { $set: { startedOn: Date.now() } }, { w: 1, upsert: true });
+      .updateOne({ walletId }, { $set: { owner, retryOn } }, { w: 1, upsert: true });
   }
 
-  /** Whether a resync of the wallet started and did not finish. */
-  async isWalletResyncPending(walletId: string): Promise<boolean> {
-    return !!await this.db.collection(collections.WALLET_RESYNCS).findOne({ walletId });
+  /** The mark of a resync of the wallet that started and did not finish, if there is one. */
+  async getWalletResyncPending(walletId: string): Promise<{ owner: string; retryOn: number } | null> {
+    return this.db.collection(collections.WALLET_RESYNCS).findOne({ walletId }, { projection: { _id: 0, owner: 1, retryOn: 1 } });
   }
 
-  /** Only for when every address of the wallet was sent to bitcore-node. */
-  async clearWalletResyncPending(walletId: string): Promise<void> {
-    await this.db.collection(collections.WALLET_RESYNCS).deleteOne({ walletId }, { w: 1 });
+  /** Sets when to try the resync again, unless another one started since. */
+  async setWalletResyncRetry(walletId: string, owner: string, retryOn: number): Promise<void> {
+    await this.db.collection(collections.WALLET_RESYNCS).updateOne({ walletId, owner }, { $set: { retryOn } }, { w: 1 });
+  }
+
+  /** Only for when every address of the wallet was sent to bitcore-node. Keeps the mark if another resync started since. */
+  async clearWalletResyncPending(walletId: string, owner: string): Promise<void> {
+    await this.db.collection(collections.WALLET_RESYNCS).deleteOne({ walletId, owner }, { w: 1 });
   }
 
   /** Sets when the wallet's next full address check may run (ms). The checked address count is left as it was. */
@@ -1894,10 +1895,11 @@ export class Storage {
     });
   };
 
-  acquireLock(key, expireTs, cb) {
+  acquireLock(key: string, owner: string, expireTs: number, cb) {
     this.db.collection(collections.LOCKS).insertOne(
       {
         _id: key,
+        owner,
         expireOn: expireTs
       },
       {},
@@ -1905,28 +1907,35 @@ export class Storage {
     );
   }
 
-  releaseLock(key, cb) {
-    this.db.collection(collections.LOCKS).deleteMany(
+  /** Releases the lock, unless it expired and someone else has it now. */
+  releaseLock(key: string, owner: string, cb) {
+    this.db.collection(collections.LOCKS).deleteOne(
       {
-        _id: key
+        _id: key,
+        owner
       },
       {},
       cb
     );
   }
 
-  clearExpiredLock(key, cb) {
-    this.db.collection(collections.LOCKS).findOne(
-      {
-        _id: key
-      },
-      (err, ret) => {
-        if (err || !ret) return;
+  /** Never shortens the lock, so calls can overlap. Resolves to whether the owner still had it. */
+  async extendLock(key: string, owner: string, expireTs: number): Promise<boolean> {
+    const result = await this.db.collection(collections.LOCKS).updateOne({ _id: key, owner }, { $max: { expireOn: expireTs } }, { w: 1 });
+    return result.matchedCount === 1;
+  }
 
-        if (ret.expireOn < Date.now()) {
-          logger.info('Releasing expired lock : ' + key);
-          return this.releaseLock(key, cb);
-        }
+  clearExpiredLock(key: string, cb) {
+    // In one operation, so it can't remove a lock that was extended or taken by someone else meanwhile
+    this.db.collection(collections.LOCKS).deleteOne(
+      {
+        _id: key,
+        expireOn: { $lt: Date.now() }
+      },
+      {},
+      (err, result) => {
+        if (err) return cb(err);
+        if (result.deletedCount) logger.info('Released expired lock : ' + key);
         return cb();
       }
     );

@@ -588,33 +588,39 @@ describe('Storage', function() {
       (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 6 });
       await util.promisify(storage.setWalletNextCheck).call(storage, 'w1', 8);
       (await getChecked()).should.deep.equal({ totalAddresses: 7, nextCheckOn: 8 });
-
-      await util.promisify(storage.setWalletAddressChecked).call(storage, 'w2', 3, 4);
-      await util.promisify(storage.storeTxHistoryCacheV8).call(storage, 'w1', 0, [{ txid: 'aa', blockheight: 1 }], 10);
-      await util.promisify(storage.clearWalletAddressChecked).call(storage, 'w1');
-      should.not.exist(await getChecked());
-      // only that
-      (await util.promisify(storage.getWalletAddressChecked).call(storage, 'w2')).totalAddresses.should.equal(3);
-      (await util.promisify(storage.getTxHistoryCacheStatusV8).call(storage, 'w1')).tipIndex.should.equal(1);
     });
 
     it('should keep the mark of an unfinished resync when the cache is cleared and the wallet is stored', async function() {
-      await storage.setWalletResyncPending('w1');
-      await storage.setWalletResyncPending('w1'); // a second try
+      await storage.setWalletResyncPending('w1', 'first', 1);
+      await storage.setWalletResyncPending('w1', 'second', 2);
       await util.promisify(storage.clearWalletCache).call(storage, 'w1');
       await util.promisify(storage.deregisterWallet).call(storage, 'w1');
       await util.promisify(storage.storeWallet).call(storage, { id: 'w1', toObject: () => ({ id: 'w1' }) });
-      (await storage.isWalletResyncPending('w1')).should.equal(true);
-      (await storage.isWalletResyncPending('w2')).should.equal(false);
+      (await storage.getWalletResyncPending('w1'))!.should.deep.equal({ owner: 'second', retryOn: 2 });
+      should.not.exist(await storage.getWalletResyncPending('w2'));
+    });
 
-      await storage.clearWalletResyncPending('w1');
-      (await storage.isWalletResyncPending('w1')).should.equal(false);
+    it('should only let the last resync change or remove the mark', async function() {
+      await storage.setWalletResyncPending('w1', 'first', 1);
+      await storage.setWalletResyncPending('w1', 'second', 2);
+      await storage.setWalletResyncPending('w2', 'second', 2);
+      await storage.setWalletResyncRetry('w1', 'first', 3);
+      await storage.clearWalletResyncPending('w1', 'first');
+      (await storage.getWalletResyncPending('w1'))!.should.deep.equal({ owner: 'second', retryOn: 2 });
+
+      await storage.setWalletResyncRetry('w1', 'second', 4);
+      (await storage.getWalletResyncPending('w1'))!.should.deep.equal({ owner: 'second', retryOn: 4 });
+      await storage.clearWalletResyncPending('w1', 'second');
+      should.not.exist(await storage.getWalletResyncPending('w1'));
+      await storage.setWalletResyncRetry('w1', 'second', 5); // does not bring it back
+      should.not.exist(await storage.getWalletResyncPending('w1'));
+      (await storage.getWalletResyncPending('w2'))!.should.deep.equal({ owner: 'second', retryOn: 2 });
     });
 
     it('should remove the mark of an unfinished resync with the wallet', async function() {
-      await storage.setWalletResyncPending('w1');
+      await storage.setWalletResyncPending('w1', 'first', 1);
       await util.promisify(storage.removeWallet).call(storage, 'w1');
-      (await storage.isWalletResyncPending('w1')).should.equal(false);
+      should.not.exist(await storage.getWalletResyncPending('w1'));
     });
 
     it('should mark addresses as registered in batches', async function() {
