@@ -50,6 +50,9 @@ describe('Derive', function() {
     keystrokes: string[] = []
   ) {
     let output = '';
+    // clack wraps output to process.stdout.columns, which is 0 in CI. Pin it so rendering is deterministic.
+    const origColumns = Object.getOwnPropertyDescriptor(process.stdout, 'columns');
+    Object.defineProperty(process.stdout, 'columns', { value: 120, configurable: true, writable: true });
     const write = sandbox.stub(process.stdout, 'write').callsFake((chunk: any) => {
       output += chunk.toString();
       return true;
@@ -63,6 +66,11 @@ describe('Derive', function() {
       return { result, output: normalize(output) };
     } finally {
       write.restore();
+      if (origColumns) {
+        Object.defineProperty(process.stdout, 'columns', origColumns);
+      } else {
+        delete (process.stdout as any).columns;
+      }
     }
   }
 
