@@ -1174,7 +1174,7 @@ describe('ExpressApp', function() {
 
         it('/v1/token/allowance should fail with missing arguments', function(done) {
           const server = {
-            getTokenAllowance: sinon.stub().rejects(new ClientError('getTokenAllowance request missing arguments')),
+            getTokenAllowance: sinon.stub().resolves(5000000),
           };
           sandbox.stub(WalletService, 'initialize').callsArg(1);
           sandbox.stub(WalletService, 'getInstance').returns(server as any);
@@ -1184,9 +1184,11 @@ describe('ExpressApp', function() {
               method: 'post',
               json: {}
             };
-            request(requestOptions, function(err, res) {
+            request(requestOptions, function(err, res, body) {
               should.not.exist(err);
               res.statusCode.should.equal(400);
+              body.should.deep.equal({ code: 'BADREQUEST', message: 'getTokenAllowance request missing arguments' });
+              server.getTokenAllowance.called.should.equal(false);
               done();
             });
           });

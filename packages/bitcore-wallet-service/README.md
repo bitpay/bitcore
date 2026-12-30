@@ -42,8 +42,9 @@ BWS uses by default a Request Rate Limitation to CreateWallet endpoint. If you n
 
 ### Request validation
 
-The [wallet](src/lib/routes/wallets.ts), [transaction](src/lib/routes/transactions.ts) and
-[advertisement](src/lib/routes/advertisements.ts) routes validate and normalize request data before passing options to `WalletService`.
+The [wallet](src/lib/routes/wallets.ts), [transaction](src/lib/routes/transactions.ts),
+[advertisement](src/lib/routes/advertisements.ts) and [blockchain](src/lib/routes/blockchain.ts) routes
+validate and normalize request data before passing options to `WalletService`.
 Parsers return a `ParseResult<T>`. The route sends the error response on failure and
 uses the validated data on success.
 
@@ -58,7 +59,7 @@ copayer limits, wallet state, and chain-specific address, amount and fee checks.
 
 Tests can call the service directly with fixtures that satisfy the shared options types
 ([wallets](src/types/wallets.d.ts), [transactions](src/types/transactions.d.ts),
-[advertisements](src/types/advertisements.d.ts)). If another
+[advertisements](src/types/advertisements.d.ts), [blockchain](src/types/blockchain.d.ts)). If another
 entry point accepts untrusted data, run the corresponding [validator](src/lib/validators)
 before calling the service. A TypeScript annotation or cast alone provides
 only a compile-time contract.

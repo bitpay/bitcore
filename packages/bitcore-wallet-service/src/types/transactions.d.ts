@@ -1,9 +1,6 @@
-import type { ApiNumberFormat, UnsignedIntString } from './common';
+import type { ApiNumberFormat, Numeric, UnsignedIntString } from './common';
 import type { Wallet } from '../lib/model/wallet';
 import type { tags } from 'typia';
-
-/** A number, or its string form. Clients serialize bigint values as strings. */
-type Numeric = number | string;
 
 /**
  * One output of a new proposal. The parser also requires a toAddress unless the output has a
