@@ -35,6 +35,12 @@ describe('Transaction number format routes', function() {
     ['get', '/v3/wallets/', 'getStatus'],
     ['get', '/v1/wallets/all/', 'getStatus']
   ];
+  // The smallest valid body for each route, so only the number format decides the outcome.
+  const bodies: Record<string, object> = {
+    createTx: { outputs: [{ toAddress: 'address', amount: 1 }] },
+    signTx: { signatures: ['signature'] },
+    publishTx: { proposalSignature: 'signature' }
+  };
 
   function setup() {
     const router = express.Router();
@@ -67,7 +73,8 @@ describe('Transaction number format routes', function() {
       it(`should accept ${format ?? 'unspecified'} on ${method.toUpperCase()} ${path}`, async function() {
         const { router, server, response } = setup();
         const route = findRoute(router, method, path);
-        const request: any = { query: { numberFormat: format }, body: {}, params: { id: 'proposal' }, headers: {} };
+        const body = bodies[serverMethod] ?? {};
+        const request: any = { query: { numberFormat: format }, body, params: { id: 'proposal' }, headers: {} };
 
         await route!.route!.stack[0].handle(request, response);
 
@@ -82,7 +89,8 @@ describe('Transaction number format routes', function() {
       it(`should return 400 without executing ${method.toUpperCase()} ${path} for ${format}`, async function() {
         const { router, server, response, context } = setup();
         const route = findRoute(router, method, path);
-        const request: any = { query: { numberFormat: format }, body: {}, params: { id: 'proposal' }, headers: {} };
+        const body = bodies[serverMethod] ?? {};
+        const request: any = { query: { numberFormat: format }, body, params: { id: 'proposal' }, headers: {} };
 
         await route!.route!.stack[0].handle(request, response);
 

@@ -9,5 +9,8 @@ export type NonEmptyString = string & tags.MinLength<1>;
 /** A non-negative integer written as digits, e.g. a numeric query parameter. */
 export type UnsignedIntString = string & tags.Pattern<'^\\d+$'>;
 
+/** The formats the API returns proposal numbers in. bigint can't be serialized to JSON. */
+export type ApiNumberFormat = 'hex' | 'number' | 'string';
+
 /** A query parameter's value: a string, or an array when the parameter is repeated. */
 export type QueryParam = string | string[];

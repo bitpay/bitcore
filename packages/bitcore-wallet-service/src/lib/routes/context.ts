@@ -3,6 +3,7 @@ import * as Types from '../../types/expressapp';
 import { Errors } from '../errors/errordefinitions';
 import { logger } from '../logger';
 import { WalletService } from '../server';
+import type { ApiNumberFormat } from '../../types/common';
 
 interface RouteHelpers {
   getServer: Types.GetServerFn;
@@ -140,7 +141,7 @@ export function createRouteHelpers(returnError: Types.ReturnErrorFn): RouteHelpe
     res.setHeader('Cache-Control', `public, max-age=${seconds}, stale-if-error=${10 * seconds}`);
   };
 
-  const checkNumberFormat = (numberFormat: string | undefined, res: express.Response) => {
+  const checkNumberFormat: Types.CheckNumberFormatFn = (numberFormat, res): numberFormat is ApiNumberFormat | undefined => {
     const validFormats = ['hex', 'string', 'number']; // bigint cannot be serialized to JSON, so it's not supported in the API response
     if (numberFormat && !validFormats.includes(numberFormat)) {
       returnError(Errors.INVALID_NUMBER_FORMAT, res, null);

@@ -66,8 +66,7 @@ export class ExpressApp {
 
     registerTransactionRoutes(router, {
       getServerWithAuth,
-      returnError,
-      checkNumberFormat
+      returnError
     });
 
     registerAdvertisementRoutes(router, {

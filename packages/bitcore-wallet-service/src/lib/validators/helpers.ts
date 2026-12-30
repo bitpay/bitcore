@@ -9,9 +9,18 @@ function invalidFieldError(field: string): ClientError {
   return new ClientError(`Invalid ${field}`);
 }
 
+function missingFieldError(field: string): ClientError {
+  return new ClientError(`Required argument: ${field} missing.`);
+}
+
 /** Give custom field checks the same failure result as a Typia type mismatch. */
 export function invalid(field: string) {
   return { success: false, error: invalidFieldError(field) } as const;
+}
+
+/** Give custom field checks the same failure result as a missing required field. */
+export function missing(field: string) {
+  return { success: false, error: missingFieldError(field) } as const;
 }
 
 /**
@@ -22,7 +31,7 @@ export function toClientError(failure: IValidation.IFailure): ClientError {
   const [error] = failure.errors;
   const field = error.path.replace(/^\$input\.?/, '') || 'request';
   if (error.value === undefined) {
-    return new ClientError(`Required argument: ${field} missing.`);
+    return missingFieldError(field);
   }
   return invalidFieldError(field);
 }

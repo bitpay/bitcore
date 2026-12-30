@@ -1,9 +1,11 @@
+import type { TxSignature } from '../../types/transactions';
+
 export interface ITxProposalAction {
   version: string;
   createdOn: number;
   copayerId: string;
   type: string;
-  signatures: string[];
+  signatures: TxSignature[];
   xpub: string;
   comment: string;
 
@@ -15,7 +17,7 @@ export class TxProposalAction {
   createdOn: number;
   copayerId: string;
   type: string;
-  signatures: string[];
+  signatures: TxSignature[];
   xpub: string;
   comment: string;
 

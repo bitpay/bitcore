@@ -1,4 +1,4 @@
-import type { NonEmptyString, QueryParam, UnsignedIntString } from './common';
+import type { ApiNumberFormat, NonEmptyString, QueryParam, UnsignedIntString } from './common';
 import type { MULTISIG_PREFERENCES, TOKEN_ADDRESS_PREFERENCES } from '../lib/model/preferences';
 
 export interface CreateWalletOpts {
@@ -74,7 +74,7 @@ export interface GetStatusOpts {
   tokenAddress?: string | null;
   multisigContractAddress?: string | null;
   network?: string | null;
-  numberFormat?: string;
+  numberFormat?: ApiNumberFormat;
 }
 
 export interface GetWalletFromIdentifierOpts {
