@@ -3,6 +3,7 @@ import config from '../config';
 import { LoggifyClass } from '../decorators/Loggify';
 import logger from '../logger';
 import app from '../routes';
+import { buildApiReadPreference } from './apiReadPreference';
 import { Config, ConfigService } from './config';
 import { Socket, SocketService } from './socket';
 import { Storage, StorageService } from './storage';
@@ -39,6 +40,8 @@ export class ApiService {
       logger.info('Disabled API Service');
       return;
     }
+    // fail fast on read preference settings the driver would only reject once lookups run
+    buildApiReadPreference(this.configService.for('api'));
     if (!this.storageService.connected) {
       await this.storageService.start({});
     }

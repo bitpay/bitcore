@@ -140,6 +140,12 @@ export function streamJsonArray(
     });
     // unlistened res 'error' (e.g. EPIPE) would throw; treat as an abort
     res.on('error', onAbort);
+    // the client may have left while the route awaited its source (e.g. a cursor's first batch):
+    // its 'close' has already fired, and writes would stall forever waiting for 'drain'. The
+    // listeners below still attach, inert once closed, so a late source 'error' stays handled.
+    if (res.destroyed) {
+      onAbort();
+    }
 
     // Named so the 'data' handler can route serialization failures through the same path
     // instead of throwing out of an event handler (which becomes an uncaughtException).

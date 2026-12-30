@@ -18,6 +18,7 @@ import { AdapterError, AdapterErrorCode, AllProvidersUnavailableError } from '..
 import { ChainStateProvider } from '../../../src/providers/chain-state';
 import { txRoute } from '../../../src/routes/api/tx';
 import { CacheTimes } from '../../../src/routes/middleware';
+import { Config } from '../../../src/services/config';
 
 
 describe('Tx Routes', function() {
@@ -542,6 +543,27 @@ describe('Tx Routes', function() {
         }
         done();
       });
+  });
+
+  it('fails the tx coins of an unknown txid', async function() {
+    await request.get(`/api/BTC/regtest/tx/${'f'.repeat(64)}/coins`).expect(500);
+  });
+
+  it('fails the tx coins of a txid known only on another chain', async function() {
+    const txid = '0e62f0e3f97a410a8c362cdaf2d7ab5dda9ab10e628b2f7d18184d50269c4b5d'; // a BTC regtest tx
+    await request.get(`/api/BCH/regtest/tx/${txid}/coins`).expect(500);
+  });
+
+  it('returns the same tx coins when services.api sets a read preference', async function() {
+    const txid = '517dc566fb3a82121840eecdcce4636fb776b6b64ccc4f29f74b870e6bcc44b0'; // spends one seeded coin and mints two
+    const fetchCoins = () => request.get(`/api/BTC/regtest/tx/${txid}/coins`).expect(200).then(res => res.body);
+    const withDefault = await fetchCoins();
+    expect(withDefault.inputs.length).to.equal(1);
+    expect(withDefault.outputs.length).to.equal(2);
+    const api = Config.for('api');
+    sandbox.stub(Config, 'for').callThrough()
+      .withArgs('api').returns({ ...api, readPreference: 'secondaryPreferred', maxStalenessSeconds: 90 } as any);
+    expect(await fetchCoins()).to.deep.equal(withDefault);
   });
 
   describe('error mapping', function() {

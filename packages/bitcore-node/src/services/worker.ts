@@ -5,6 +5,8 @@ import { LoggifyClass } from '../decorators/Loggify';
 import logger from '../logger';
 import { CallbackType } from '../types/Callback';
 import parseArgv from '../utils/parseArgv';
+import { buildApiReadPreference } from './apiReadPreference';
+import { Config } from './config';
 
 const args = parseArgv([], [{ arg: 'DEBUG', type: 'bool' }]);
 
@@ -22,6 +24,10 @@ export class WorkerService extends EventEmitter {
 
   async start() {
     if (cluster.isPrimary) {
+      // the forked workers serve the API: reject bad read settings here rather than restart workers on them forever
+      if (!Config.isDisabled('api')) {
+        buildApiReadPreference(Config.for('api'));
+      }
       logger.verbose(`Master ${process.pid} is running`);
       if (!args.DEBUG) {
         for (let worker = 0; worker < config.numWorkers; worker++) {
