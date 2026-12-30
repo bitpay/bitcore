@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { BitcoinBlockStorage } from '../build/src/models/block';
+import { BitcoinBlockStorage, calcFeeData } from '../build/src/models/block';
+import { TransactionStorage } from '../build/src/models/transaction';
 import { Storage } from '../build/src/services/storage';
 
 function usage(errMsg) {
@@ -93,7 +94,11 @@ Storage.start()
 
     for await (const doc of stream) {
       const height = doc.height;
-      const fee = await BitcoinBlockStorage.getBlockFee({ chain, network, blockId: height });
+      const txs = await TransactionStorage.collection
+        .find({ chain, network, blockHeight: height })
+        .project({ coinbase: 1, fee: 1, size: 1 })
+        .toArray();
+      const fee = calcFeeData(txs);
       feeDataAddedCount++;
       if (feeDataAddedCount < prevBlocksWithoutFeesCount) {
         BitcoinBlockStorage.collection.updateOne({ chain, network, height }, { $set: { feeData: fee } });

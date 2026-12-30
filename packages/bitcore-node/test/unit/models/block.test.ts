@@ -39,7 +39,7 @@ describe('Block Model', function() {
 
       mockStorage(newBlock);
       sandbox.stub(BitcoinBlockStorage, 'handleReorg').resolves();
-      sandbox.stub(TransactionStorage, 'batchImport').resolves();
+      sandbox.stub(TransactionStorage, 'batchImport').resolves([]);
 
       const result = await BitcoinBlockStorage.addBlock(addBlockParams);
       expect(result);
