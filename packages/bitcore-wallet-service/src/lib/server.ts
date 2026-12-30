@@ -58,6 +58,16 @@ import {
 } from './model';
 import { Storage } from './storage';
 import type { AdvertRef, AdvertsByCountryOpts, CreateAdvertOpts } from '../types/advertisements';
+import type {
+  EstimateGasOpts,
+  EstimatePriorityFeeOpts,
+  GetFeeLevelsOpts,
+  GetNonceOpts,
+  MultisigContractInfoOpts,
+  MultisigInstantiationInfoOpts,
+  TokenAllowanceOpts,
+  TokenContractInfoOpts
+} from '../types/blockchain';
 import type { ExternalServicesConfig } from '../types/externalservices';
 import type { GetAddressesOpts, UpgradeCheckOpts } from '../types/server';
 import type {
@@ -2195,7 +2205,7 @@ export class WalletService implements IWalletService {
     }
   }
 
-  async estimatePriorityFee(opts: { chain: string; network: string; percentile?: number }) {
+  async estimatePriorityFee(opts: EstimatePriorityFeeOpts) {
     try {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
       if (!bc) throw new Error('Could not get blockchain explorer instance');
@@ -2213,19 +2223,7 @@ export class WalletService implements IWalletService {
    * Returns fee levels for the current state of the network.
    * @returns {Object} feeLevels - A list of fee levels & associated amount per kB in satoshi.
    */
-  getFeeLevels(opts: {
-    /**
-     * @deprecated Use chain instead. Legacy wallets use coin
-     * The coin to estimate fee levels from.
-     */
-    coin?: string;
-    /** The chain to estimate fee levels from. Optional because legacy wallets don't have chain */
-    chain?: string;
-    /** Network to estimate fee levels from. */
-    network?: string;
-    /** The transaction type for fee calculation (EVM only) */
-    txType?: string;
-  }, cb) {
+  getFeeLevels(opts: GetFeeLevelsOpts, cb) {
     opts = opts || {};
 
     opts.chain = opts.chain || Defaults.CHAIN;
@@ -2595,7 +2593,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  getNonce(opts) {
+  getNonce(opts: GetNonceOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || opts.coin || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2609,7 +2607,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  estimateGas(opts) {
+  estimateGas(opts: EstimateGasOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || opts.coin || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2623,7 +2621,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  getMultisigContractInstantiationInfo(opts) {
+  getMultisigContractInstantiationInfo(opts: MultisigInstantiationInfoOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2637,7 +2635,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  getMultisigContractInfo(opts) {
+  getMultisigContractInfo(opts: MultisigContractInfoOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2651,7 +2649,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  getTokenContractInfo(opts) {
+  getTokenContractInfo(opts: TokenContractInfoOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2675,10 +2673,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.spenderAddress - Spender contract address
    * @returns {Promise<number>} Token allowance amount
    */
-  getTokenAllowance(opts) {
-    if (!checkRequired(opts, ['chain', 'network', 'tokenAddress', 'ownerAddress', 'spenderAddress'])) {
-      return Promise.reject(new ClientError('getTokenAllowance request missing arguments'));
-    }
+  getTokenAllowance(opts: TokenAllowanceOpts) {
     const bc = this._getBlockchainExplorer(opts.chain, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
