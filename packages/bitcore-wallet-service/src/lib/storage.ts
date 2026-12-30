@@ -82,6 +82,13 @@ const isDuplicateKeyError = (err: any) => err && err.code === 11000;
 const objectIdDate = function(date) {
   return Math.floor(date / 1000).toString(16) + '0000000000000000';
 };
+
+/** The mark of a wallet resync that did not finish: which resync it was and when to try again (ms) */
+export interface IWalletResync {
+  owner: string;
+  retryOn: number;
+}
+
 export class Storage {
   static BCHEIGHT_KEY = 'bcheight';
   static collections = collections;
@@ -1225,14 +1232,27 @@ export class Storage {
    * Marks a resync as started. The mark is not in the cache, which can be cleared at any time, nor in the wallet's
    * document, which storeWallet replaces with a copy that was read earlier.
    * It holds when to try again if the resync does not finish, so a check that ends meanwhile can't change that.
+   * Resolves to false, without changing anything, if the mark is not the previous one (null for none) anymore.
    */
-  async setWalletResyncPending(walletId: string, owner: string, retryOn: number): Promise<void> {
-    await this.db.collection(collections.WALLET_RESYNCS)
-      .updateOne({ walletId }, { $set: { owner, retryOn } }, { w: 1, upsert: true });
+  async setWalletResyncPending(walletId: string, owner: string, retryOn: number, previous: IWalletResync | null): Promise<boolean> {
+    const collection = this.db.collection(collections.WALLET_RESYNCS);
+    if (previous) {
+      const { owner: previousOwner, retryOn: previousRetryOn } = previous;
+      const result = await collection
+        .updateOne({ walletId, owner: previousOwner, retryOn: previousRetryOn }, { $set: { owner, retryOn } }, { w: 1 });
+      return result.matchedCount === 1;
+    }
+    try {
+      const result = await collection.updateOne({ walletId }, { $setOnInsert: { owner, retryOn } }, { w: 1, upsert: true });
+      return result.upsertedCount === 1;
+    } catch (err: any) {
+      if (isDuplicateKeyError(err)) return false; // another one was inserted at the same time
+      throw err;
+    }
   }
 
   /** The mark of a resync of the wallet that started and did not finish, if there is one. */
-  async getWalletResyncPending(walletId: string): Promise<{ owner: string; retryOn: number } | null> {
+  async getWalletResyncPending(walletId: string): Promise<IWalletResync | null> {
     return this.db.collection(collections.WALLET_RESYNCS).findOne({ walletId }, { projection: { _id: 0, owner: 1, retryOn: 1 } });
   }
 

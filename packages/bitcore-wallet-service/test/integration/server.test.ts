@@ -12690,6 +12690,10 @@ describe('Wallet service', function() {
 
       const lock = () => (server as unknown as { lock: Lock }).lock;
 
+      // As if another resync started and did not finish
+      const setMark = (owner: string, retryOn: number) =>
+        server.storage.db.collection('wallet_resyncs').updateOne({ walletId: wallet.id }, { $set: { owner, retryOn } }, { upsert: true });
+
       // As if the wait after an unfinished resync was over
       const letResyncRetry = () => server.storage.db.collection('wallet_resyncs').updateOne({ walletId: wallet.id }, { $set: { retryOn: 0 } });
 
@@ -13000,7 +13004,7 @@ describe('Wallet service', function() {
         it('should not try again when another try failed since the mismatch was found', async function() {
           await createAddress();
           blockchainExplorer.getCheckData = sinon.spy((w, cb) => {
-            server.storage.setWalletResyncPending(wallet.id, 'other', Date.now() + 60 * 1000).then(() => cb(null, { sum: -1 }), cb);
+            setMark('other', Date.now() + 60 * 1000).then(() => cb(null, { sum: -1 }), cb);
           });
           blockchainExplorer.addAddresses.resetHistory();
           await getBalance();
@@ -13051,11 +13055,96 @@ describe('Wallet service', function() {
           });
         }
 
+        // An explicit check does not wait for retryOn, so for it reading the mark after getting the lock would be too late
+        for (const [request, explicit, pausedAt] of [
+          ['a balance request', false, 'before writing its own'],
+          ['an explicit check', true, 'before writing its own'],
+          ['an explicit check', true, 'right after getting it']
+        ] as [string, boolean, string][]) {
+          for (const [previous, hasMark] of [['no mark', false], ['the mark of an earlier resync', true]] as [string, boolean][]) {
+            it(`should keep the mark of a newer resync when ${request} lost its lock ${pausedAt}, with ${previous}`, async function() {
+              await createAddress();
+              blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+              if (hasMark) await setMark('earlier', 0);
+              let failImport;
+              let importStarted;
+              const started = new Promise<void>(resolve => { importStarted = resolve; });
+              blockchainExplorer.addAddresses = sinon.spy((w, addresses, cb) => {
+                if (failImport) return cb(); // the first resync should not get here
+                failImport = () => cb(new Error('step failed'));
+                importStarted();
+              });
+
+              // The first resync stops until its lock expired and a second one is sending the addresses
+              let second;
+              const pause = async () => {
+                await server.storage.db.collection('locks').updateOne({ _id: 'resync-' + wallet.id } as any, { $set: { expireOn: 0 } });
+                second = getBalance().catch(e => e);
+                await Promise.race([started, second]);
+                if (!failImport) throw new Error('the second resync did not start');
+              };
+              let stub;
+              if (pausedAt === 'before writing its own') {
+                const original = server.storage.setWalletResyncPending;
+                stub = sinon.stub(server.storage, 'setWalletResyncPending');
+                stub.callThrough();
+                stub.onFirstCall().callsFake(async (...args) => {
+                  await pause();
+                  return original.apply(server.storage, args);
+                });
+              } else {
+                const original = lock().acquire;
+                stub = sinon.stub(lock(), 'acquire');
+                stub.callThrough();
+                stub.onFirstCall().callsFake((token, opts, cb) => {
+                  original.call(lock(), token, opts, (err, release) => { pause().then(() => cb(err, release), cb); });
+                });
+              }
+              try {
+                if (explicit) {
+                  await util.promisify(server.getWalletFromIdentifier).call(server, { identifier: wallet.id, walletCheck: true });
+                } else {
+                  await getBalance();
+                }
+              } finally {
+                stub.restore();
+              }
+              blockchainExplorer.addAddresses.calledOnce.should.equal(true); // only by the second
+
+              failImport();
+              (await second).message.should.equal('step failed');
+              const mark = (await server.storage.getWalletResyncPending(wallet.id))!;
+              mark.owner.should.not.equal('earlier');
+              Math.round((mark.retryOn - Date.now()) / 60000).should.equal(5);
+            });
+          }
+        }
+
+        it('should return the error and not resync when the mark cannot be read before it', async function() {
+          await createAddress();
+          blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
+          blockchainExplorer.addAddresses.resetHistory();
+          const stub = sinon.stub(server.storage, 'getWalletResyncPending');
+          stub.callThrough();
+          stub.onSecondCall().rejects(new Error('read failed')); // the first is in the check
+          const acquire = sinon.spy(lock(), 'acquire');
+          let error;
+          try {
+            await getBalance().catch(e => { error = e; });
+          } finally {
+            stub.restore();
+            acquire.restore();
+          }
+          acquire.called.should.equal(false);
+          error.message.should.equal('read failed');
+          blockchainExplorer.addAddresses.called.should.equal(false);
+        });
+
         it('should not change when a newer resync is tried again when an older one fails', async function() {
           await createAddress();
           blockchainExplorer.getCheckData = sinon.stub().callsArgWith(1, null, { sum: -1 });
           blockchainExplorer.addAddresses = sinon.spy((w, addresses, cb) => {
-            server.storage.setWalletResyncPending(wallet.id, 'newer', 123).then(() => cb(new Error('step failed')), cb);
+            setMark('newer', 123).then(() => cb(new Error('step failed')), cb);
           });
           await getBalance().catch(() => {});
           blockchainExplorer.addAddresses.calledOnce.should.equal(true);
@@ -13270,7 +13359,7 @@ describe('Wallet service', function() {
         const { address } = await createAddress();
         await getBalance();
         // another request marked its resync and stopped before it cleared the last check
-        await server.storage.setWalletResyncPending(wallet.id, 'other', Date.now() + 60 * 1000);
+        await setMark('other', Date.now() + 60 * 1000);
         blockchainExplorer.addAddresses.resetHistory();
         await getBalance();
         blockchainExplorer.addAddresses.called.should.equal(false); // waits for the next try
@@ -13356,7 +13445,7 @@ describe('Wallet service', function() {
       it('should try an unfinished resync again when asked to explicitly, unless one is running', async function() {
         const { address } = await createAddress();
         const check = () => util.promisify(server.getWalletFromIdentifier).call(server, { identifier: wallet.id, walletCheck: true });
-        await server.storage.setWalletResyncPending(wallet.id, 'other', Date.now() + 60 * 1000);
+        await setMark('other', Date.now() + 60 * 1000);
         blockchainExplorer.addAddresses.resetHistory();
         const release = await new Promise<(cb?: () => void) => void>((resolve, reject) =>
           lock().acquire('resync-' + wallet.id, { waitTime: 0 }, (err, r) => (err ? reject(err) : resolve(r!))));

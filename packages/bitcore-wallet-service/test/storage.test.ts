@@ -591,8 +591,8 @@ describe('Storage', function() {
     });
 
     it('should keep the mark of an unfinished resync when the cache is cleared and the wallet is stored', async function() {
-      await storage.setWalletResyncPending('w1', 'first', 1);
-      await storage.setWalletResyncPending('w1', 'second', 2);
+      await storage.setWalletResyncPending('w1', 'first', 1, null);
+      await storage.setWalletResyncPending('w1', 'second', 2, { owner: 'first', retryOn: 1 });
       await util.promisify(storage.clearWalletCache).call(storage, 'w1');
       await util.promisify(storage.deregisterWallet).call(storage, 'w1');
       await util.promisify(storage.storeWallet).call(storage, { id: 'w1', toObject: () => ({ id: 'w1' }) });
@@ -601,9 +601,9 @@ describe('Storage', function() {
     });
 
     it('should only let the last resync change or remove the mark', async function() {
-      await storage.setWalletResyncPending('w1', 'first', 1);
-      await storage.setWalletResyncPending('w1', 'second', 2);
-      await storage.setWalletResyncPending('w2', 'second', 2);
+      await storage.setWalletResyncPending('w1', 'first', 1, null);
+      await storage.setWalletResyncPending('w1', 'second', 2, { owner: 'first', retryOn: 1 });
+      await storage.setWalletResyncPending('w2', 'second', 2, null);
       await storage.setWalletResyncRetry('w1', 'first', 3);
       await storage.clearWalletResyncPending('w1', 'first');
       (await storage.getWalletResyncPending('w1'))!.should.deep.equal({ owner: 'second', retryOn: 2 });
@@ -617,8 +617,37 @@ describe('Storage', function() {
       (await storage.getWalletResyncPending('w2'))!.should.deep.equal({ owner: 'second', retryOn: 2 });
     });
 
+    it('should only mark a resync if the mark is still the previous one', async function() {
+      const read = () => storage.getWalletResyncPending('w1');
+      (await storage.setWalletResyncPending('w1', 'late', 9, { owner: 'first', retryOn: 1 })).should.equal(false); // removed
+      should.not.exist(await read());
+
+      (await storage.setWalletResyncPending('w1', 'first', 1, null)).should.equal(true);
+      for (const previous of [null, { owner: 'other', retryOn: 1 }, { owner: 'first', retryOn: 2 }]) {
+        (await storage.setWalletResyncPending('w1', 'late', 9, previous)).should.equal(false);
+        (await read())!.should.deep.equal({ owner: 'first', retryOn: 1 });
+      }
+      (await storage.setWalletResyncPending('w1', 'second', 2, await read())).should.equal(true);
+      (await read())!.should.deep.equal({ owner: 'second', retryOn: 2 });
+    });
+
+    it('should tell a mark inserted at the same time from an error', async function() {
+      const mark = async error => {
+        const stub = sinon.stub(storage.db, 'collection').returns({ updateOne: () => Promise.reject(error) } as any);
+        try {
+          return await storage.setWalletResyncPending('w1', 'first', 1, null);
+        } catch (err) {
+          return err;
+        } finally {
+          stub.restore();
+        }
+      };
+      (await mark(Object.assign(new Error('duplicate key'), { code: 11000 }))).should.equal(false);
+      (await mark(new Error('write failed'))).message.should.equal('write failed');
+    });
+
     it('should remove the mark of an unfinished resync with the wallet', async function() {
-      await storage.setWalletResyncPending('w1', 'first', 1);
+      await storage.setWalletResyncPending('w1', 'first', 1, null);
       await util.promisify(storage.removeWallet).call(storage, 'w1');
       should.not.exist(await storage.getWalletResyncPending('w1'));
     });

@@ -57,7 +57,7 @@ import {
   TxProposal,
   Wallet
 } from './model';
-import { Storage } from './storage';
+import { type IWalletResync, Storage } from './storage';
 import type { ExternalServicesConfig } from '../types/externalservices';
 import type { GetAddressesOpts, UpgradeCheckOpts } from '../types/server';
 
@@ -4556,6 +4556,14 @@ export class WalletService implements IWalletService {
    * One resync at a time per wallet: other requests (on any server) that find the same mismatch meanwhile skip it.
    */
   _resyncWallet(bc, wallet, count, cb, checkNow?) {
+    // Read before getting the lock: a resync that starts after this one got it, because this one lost it, changes the
+    // mark, and this one then stops instead of replacing the newer mark. If the newer one already finished and removed
+    // its mark, this one can go on, which only repeats the work.
+    this.storage.getWalletResyncPending(wallet.id)
+      .then(pending => this._resyncWalletLocked(bc, wallet, count, cb, pending, checkNow), cb);
+  }
+
+  _resyncWalletLocked(bc, wallet, count, cb, pending: IWalletResync | null, checkNow?) {
     const token = 'resync-' + wallet.id;
     const lockOpts = { waitTime: 0, lockTime: Defaults.WALLET_RESYNC_LOCK_TIME, keepAliveTime: Defaults.WALLET_RESYNC_MAX_TIME };
     this.lock.acquire(token, lockOpts, (err, release) => {
@@ -4566,7 +4574,7 @@ export class WalletService implements IWalletService {
       const done = (...args) => release!(() => cb(...args));
 
       const owner = uuidv4();
-      this._sendAllAddresses(bc, wallet, count, owner, checkNow).then(sent => {
+      this._sendAllAddresses(bc, wallet, count, owner, pending, checkNow).then(sent => {
         if (!sent) return done();
         // Then the usual sync: it sends what was stored meanwhile and checks the wallet again.
         this.syncWallet(wallet, done, false, count, false, checkNow);
@@ -4579,22 +4587,27 @@ export class WalletService implements IWalletService {
 
   /**
    * The resync itself. Resolves to false, without sending anything, if another request checked the wallet or tried a
-   * resync since this one found the mismatch, unless checkNow is set. The owner tells this resync from one that starts if this one loses its lock.
+   * resync since this one found the mismatch. With checkNow it only stops if the mark changed since then.
+   * The owner tells this resync from one that starts if this one loses its lock.
+   * Pending is the mark of an unfinished resync, as it was before this one got the lock.
    */
-  async _sendAllAddresses(bc, wallet, count, owner: string, checkNow?): Promise<boolean> {
+  async _sendAllAddresses(bc, wallet, count, owner: string, pending: IWalletResync | null, checkNow?): Promise<boolean> {
     const storage = this.storage;
     const checked = await util.promisify(storage.getWalletAddressChecked).call(storage, wallet.id) as { nextCheckOn?: number } | undefined;
-    const pending = await storage.getWalletResyncPending(wallet.id);
     if (!checkNow && ((pending ? pending.retryOn : checked?.nextCheckOn) ?? 0) > Date.now()) {
       this.logi('Wallet resync skipped, another request checked or resynced the wallet meanwhile');
       return false;
     }
 
-    logger.info('Trying to RESYNC wallet... count:' + count);
-    wallet.beRegistered = false;
     // Before any step that can fail, so a resync that stops is always marked. Other requests don't try one before
     // retryOn. If this one takes longer, they try and only find its lock.
-    await storage.setWalletResyncPending(wallet.id, owner, Date.now() + Defaults.WALLET_RESYNC_LOCK_TIME);
+    if (!await storage.setWalletResyncPending(wallet.id, owner, Date.now() + Defaults.WALLET_RESYNC_LOCK_TIME, pending)) {
+      this.logi('Wallet resync skipped, another request tried one meanwhile');
+      return false;
+    }
+
+    logger.info('Trying to RESYNC wallet... count:' + count);
+    wallet.beRegistered = false;
     await util.promisify(storage.clearWalletRegistration).call(storage, wallet.id);
     await util.promisify(this.registerWalletV8).call(this, wallet);
 
