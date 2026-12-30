@@ -632,7 +632,6 @@ describe('ExpressApp', function() {
               should.not.exist(err);
               res.statusCode.should.equal(200);
               server.getNotifications.calledWith({
-                notificationId: undefined,
                 minTs: +Date.now() - 30000,
               }).should.be.true;
               done();
@@ -654,7 +653,6 @@ describe('ExpressApp', function() {
               res.statusCode.should.equal(200);
               body.should.equal('{}');
               server.getNotifications.calledWith({
-                notificationId: undefined,
                 minTs: Date.now() - Defaults.MAX_NOTIFICATIONS_TIMESPAN * 1000, // override minTs argument
               }).should.be.true;
               done();
