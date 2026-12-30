@@ -7,6 +7,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { redactUrl } from './utils/redact';
 import { queryParam } from './utils/urlsafety';
 
 export class SimplexService {
@@ -68,12 +69,12 @@ export class SimplexService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Simplex request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Simplex request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Simplex supported currencies'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Simplex did not return supported currencies'));
@@ -117,12 +118,12 @@ export class SimplexService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Simplex request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Simplex request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Simplex quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Simplex did not return a quote'));
@@ -170,12 +171,12 @@ export class SimplexService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Simplex request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Simplex request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Simplex sell quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Simplex did not return a sell quote'));
@@ -257,12 +258,12 @@ export class SimplexService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Simplex request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Simplex request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Simplex payment data'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Simplex did not return payment data'));
@@ -313,12 +314,12 @@ export class SimplexService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Simplex request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Simplex request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to initiate Simplex sell payment'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Simplex request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Simplex did not return sell data'));

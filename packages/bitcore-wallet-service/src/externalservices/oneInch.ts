@@ -8,6 +8,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { checkRequired } from '../lib/server';
 import { Storage } from '../lib/storage';
+import { redactUrl } from './utils/redact';
 import { queryParam } from './utils/urlsafety';
 
 export class OneInchService {
@@ -88,12 +89,12 @@ export class OneInchService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`1Inch request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`1Inch request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get 1Inch swap data'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`1Inch request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`1Inch request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('1Inch did not return swap data'));

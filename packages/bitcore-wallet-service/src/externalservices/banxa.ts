@@ -6,6 +6,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { redactUrl } from './utils/redact';
 import { isSafeId, isSafeRawQueryValue } from './utils/urlsafety';
 
 export class BanxaService {
@@ -89,12 +90,12 @@ export class BanxaService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Banxa request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Banxa request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to fetch Banxa coins'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Banxa did not return coins'));
@@ -140,12 +141,12 @@ export class BanxaService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Banxa request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Banxa request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to fetch Banxa payment methods'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Banxa did not return payment methods'));
@@ -202,12 +203,12 @@ export class BanxaService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Banxa request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Banxa request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to fetch Banxa quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Banxa did not return quote'));
@@ -262,12 +263,12 @@ export class BanxaService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Banxa request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Banxa request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to create Banxa order'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Banxa did not return order'));
@@ -318,12 +319,12 @@ export class BanxaService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Banxa request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Banxa request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Banxa order'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Banxa request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Banxa did not return order'));

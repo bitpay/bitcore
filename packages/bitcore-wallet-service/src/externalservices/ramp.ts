@@ -6,6 +6,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { redactUrl } from './utils/redact';
 import { isSafeId, queryParam } from './utils/urlsafety';
 
 export class RampService {
@@ -62,12 +63,12 @@ export class RampService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Ramp request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Ramp request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Ramp quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Ramp request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Ramp request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Ramp did not return quote data'));
@@ -110,12 +111,12 @@ export class RampService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Ramp request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Ramp request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Ramp sell quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Ramp request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Ramp request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Ramp did not return sell quote data'));
@@ -265,12 +266,12 @@ export class RampService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Ramp request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Ramp request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Ramp assets'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Ramp request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Ramp request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Ramp did not return assets data'));
@@ -300,7 +301,6 @@ export class RampService {
 
       const salePath = API + `/host-api/v3/offramp/sale/${req.body.id}`;
       const URL = `${salePath}?${queryParam('secret', req.body.saleViewToken)}`;
-      const safeURL = `${salePath}?secret=***`;
 
       this.request.get(
         URL,
@@ -310,12 +310,12 @@ export class RampService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Ramp request failed with error (${safeURL}): ${err.stack || err}`);
+            logger.error(`Ramp request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Ramp sell transaction details'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Ramp request failed with status code ${data.statusCode}: ${safeURL}`);
+              logger.warn(`Ramp request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Ramp did not return sell transaction details'));

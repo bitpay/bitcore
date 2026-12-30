@@ -817,4 +817,17 @@ describe('Simplex integration', () => {
       }
     });
   });
+
+  describe('credential redaction in logs', () => {
+    it('should not log the public key when a request fails', async () => {
+      const loggerWarn = logger.warn as sinon.SinonStub;
+      server.externalServices.simplex.request = {
+        get: (_url, _opts, cb) => cb(null, { statusCode: 400, body: {} }),
+      };
+      req = { headers: {}, body: { env: 'sandbox' } };
+      await server.externalServices.simplex.simplexGetCurrencies(req);
+      loggerWarn.callCount.should.equal(1);
+      loggerWarn.args[0][0].should.equal('Simplex request failed with status code 400: api1/v2/supported_crypto_currencies?public_key=***');
+    });
+  });
 });

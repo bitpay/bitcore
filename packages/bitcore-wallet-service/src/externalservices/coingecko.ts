@@ -5,6 +5,7 @@ import { Constants } from '../lib/common/constants';
 import { Defaults } from '../lib/common/defaults';
 import logger from '../lib/logger';
 import { Storage } from '../lib/storage';
+import { redactUrl } from './utils/redact';
 import { isSafeId } from './utils/urlsafety';
 import type { Request } from 'express';
 
@@ -243,12 +244,12 @@ export class CoinGeckoService {
         const coinGeckoErrorCode = status?.error_code;
 
         if (err) {
-          logger.error('CoinGecko request failed: %o', { url, httpStatusCode, coinGeckoErrorCode, err, body });
+          logger.error('CoinGecko request failed: %o', { url: redactUrl(url), httpStatusCode, coinGeckoErrorCode, err, body });
           return reject(err.body ?? err);
         }
 
         if (httpStatusCode === 429 || coinGeckoErrorCode === 429) {
-          logger.warn('CoinGecko rate limit: %o', { url, httpStatusCode, coinGeckoErrorCode, body });
+          logger.warn('CoinGecko rate limit: %o', { url: redactUrl(url), httpStatusCode, coinGeckoErrorCode, body });
           const rateLimitErr: any = new Error('coinGecko rate limit');
           rateLimitErr.statusCode = 429;
           rateLimitErr.coinGeckoErrorCode = coinGeckoErrorCode;
@@ -258,7 +259,7 @@ export class CoinGeckoService {
 
         const hasCoinGeckoError = !!(status?.error_code || status?.error_message);
         if ((httpStatusCode && httpStatusCode >= 400) || hasCoinGeckoError) {
-          logger.error('CoinGecko request failed: %o', { url, httpStatusCode, coinGeckoErrorCode, body });
+          logger.error('CoinGecko request failed: %o', { url: redactUrl(url), httpStatusCode, coinGeckoErrorCode, body });
           const cgErr: any = new Error(status?.error_message || body?.status || 'coinGecko error');
           cgErr.statusCode = httpStatusCode || coinGeckoErrorCode;
           cgErr.coinGeckoErrorCode = coinGeckoErrorCode;

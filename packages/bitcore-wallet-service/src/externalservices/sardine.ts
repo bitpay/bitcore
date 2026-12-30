@@ -5,6 +5,7 @@ import { ClientError } from '../lib/errors/clienterror';
 import logger from '../lib/logger';
 import { OnrampWebhookEvent } from '../lib/model/onrampWebhookEvent';
 import { checkRequired } from '../lib/server';
+import { redactUrl } from './utils/redact';
 import { isSafeId, queryParam } from './utils/urlsafety';
 
 export class SardineService {
@@ -72,12 +73,12 @@ export class SardineService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Sardine request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Sardine request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Sardine quote'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Sardine did not return a quote'));
@@ -114,12 +115,12 @@ export class SardineService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Sardine request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Sardine request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Sardine currency limits'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Sardine did not return currency limits'));
@@ -161,12 +162,12 @@ export class SardineService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Sardine request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Sardine request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Sardine token'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Sardine did not return a token'));
@@ -203,12 +204,12 @@ export class SardineService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Sardine request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Sardine request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Sardine supported tokens'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Sardine did not return supported tokens'));
@@ -265,12 +266,12 @@ export class SardineService {
         },
         (err, data) => {
           if (err) {
-            logger.error(`Sardine request failed with error (${URL}): ${err.stack || err}`);
+            logger.error(`Sardine request failed with error (${redactUrl(URL)}): ${redactUrl(err.stack || err)}`);
             return reject(new ClientError('Failed to get Sardine order details'));
           } else {
             const success = data.statusCode >= 200 && data.statusCode < 300;
             if (!success) {
-              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${URL}`);
+              logger.warn(`Sardine request failed with status code ${data.statusCode}: ${redactUrl(URL)}`);
             }
             if (!data.body) {
               return reject(new ClientError('Sardine did not return order details'));
