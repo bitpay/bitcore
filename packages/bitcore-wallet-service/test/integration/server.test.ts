@@ -27,6 +27,7 @@ import { TxProposal } from '../../src/lib/model/txproposal';
 import { ExpressApp } from '../../src/lib/expressapp';
 import { ApiErrorHelper } from '../../src/lib/routes/helpers/error';
 import { registerTransactionRoutes } from '../../src/lib/routes/transactions';
+import { MAX_SCAN_START_INDEX } from '../../src/lib/validators/maintenance';
 import { ERC20Abi } from '../../src/lib/chain/eth/abi-erc20';
 import { type JoinWalletOpts } from '../../src/types/wallets';
 
@@ -11845,6 +11846,57 @@ describe('Wallet service', function() {
           });
         });
       });
+    });
+
+    describe('start index range', function() {
+      // Uses the default scan gap: the start index cap leaves room for the power scan's 3 inactive addresses.
+      beforeEach(async function() {
+        ({ server, wallet } = await helpers.createAndJoinWallet(1, 1));
+      });
+
+      it('should scan a wallet with no activity from the highest start index the API accepts', async function() {
+        helpers.stubAddressActivity([]);
+        const derive = sinon.spy(Model.Address, 'derive');
+        await util.promisify(server.scan).call(server, { startIdx: MAX_SCAN_START_INDEX });
+        const scanned = await util.promisify(server.getWallet).call(server, {});
+        scanned.scanStatus.should.equal('success');
+        const indexes = derive.args.map(args => Number(args[3].split('/').pop()));
+        Math.min(...indexes).should.equal(MAX_SCAN_START_INDEX);
+        Math.max(...indexes).should.equal(2 ** 31 - 1);
+      });
+
+      const explorers: Array<[string, (cb: (err: any, active?: boolean) => void, active: boolean) => void]> = [
+        ['an explorer that answers synchronously', (cb, active) => cb(null, active)],
+        // As V8 does: an error thrown by the callback would reach catch and call it again.
+        ['an explorer that answers from a promise', (cb, active) => {
+          Promise.resolve().then(() => cb(null, active)).catch(err => cb(err));
+        }]
+      ];
+
+      for (const [explorer, respond] of explorers) {
+        it(`should fail the scan once when activity moves it past the last non-hardened index, with ${explorer}`, async function() {
+          // Only the first address is active, so the scan derives 3 more, 1000 apart, the last past the range.
+          let checks = 0;
+          sinon.stub(blockchainExplorer, 'getAddressActivity').callsFake((_address: string, cb: (err: any, active?: boolean) => void) => respond(cb, checks++ === 0));
+          const callback = sinon.spy();
+
+          const err = await new Promise<Error>(resolve => {
+            server.scan({ startIdx: MAX_SCAN_START_INDEX }, e => {
+              callback(e);
+              resolve(e);
+            });
+          });
+          err.message.should.contain(`m/0/${2 ** 31 - 1 + 1000}`);
+          await new Promise(resolve => setTimeout(resolve, 50));
+          callback.calledOnce.should.equal(true);
+
+          const scanned = await util.promisify(server.getWallet).call(server, {});
+          scanned.scanStatus.should.equal('error');
+          // The wallet lock was released: another scan runs and succeeds.
+          await util.promisify(server.scan).call(server, {});
+          (await util.promisify(server.getWallet).call(server, {})).scanStatus.should.equal('success');
+        });
+      }
     });
   });
 

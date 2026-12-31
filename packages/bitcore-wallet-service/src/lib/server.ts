@@ -70,6 +70,13 @@ import type {
 } from '../types/blockchain';
 import type { ExternalServicesConfig } from '../types/externalservices';
 import type {
+  ClearWalletCacheOpts,
+  EditTxNoteOpts,
+  GetTxNotesOpts,
+  StartScanOpts,
+  TxNoteRef
+} from '../types/maintenance';
+import type {
   GetNotificationsOpts,
   PushNotificationsBrazeSubscribeOpts,
   PushNotificationsBrazeUnsubscribeOpts,
@@ -3277,11 +3284,9 @@ export class WalletService implements IWalletService {
    * Edit note associated to a txid.
    * @param {Object} opts
    * @param {string} opts.txid - The txid of the tx on the blockchain.
-   * @param {string} opts.body - The contents of the note.
+   * @param {string|null} [opts.body] - The contents of the note. Null or absent clears it.
    */
-  editTxNote(opts, cb) {
-    if (!checkRequired(opts, 'txid', cb)) return;
-
+  editTxNote(opts: EditTxNoteOpts, cb) {
     this._runLocked(cb, cb => {
       this.storage.fetchTxNote(this.walletId, opts.txid, (err, note) => {
         if (err) return cb(err);
@@ -3309,17 +3314,16 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.txid - The txid associated with the note.
    */
-  getTxNote(opts, cb) {
-    if (!checkRequired(opts, 'txid', cb)) return;
+  getTxNote(opts: TxNoteRef, cb) {
     this.storage.fetchTxNote(this.walletId, opts.txid, cb);
   }
 
   /**
    * Get tx notes.
    * @param {Object} opts
-   * @param {string} opts.minTs[=0] - The start date used to filter notes.
+   * @param {number} [opts.minTs] - Return only notes edited at or after this time, in seconds.
    */
-  getTxNotes(opts, cb) {
+  getTxNotes(opts: GetTxNotesOpts, cb) {
     opts = opts || {};
     this.storage.fetchTxNotes(this.walletId, opts, cb);
   }
@@ -5060,7 +5064,14 @@ export class WalletService implements IWalletService {
           return inactiveCounter < gap;
         },
         next => {
-          const address = derivator.derive();
+          // Deriving past the last non-hardened index throws. Activity can move the scan there from any
+          // start index, so the error ends the scan like any other instead of escaping the callbacks.
+          let address: Address;
+          try {
+            address = derivator.derive();
+          } catch (err) {
+            return next(err);
+          }
 
           opts.bc.getAddressActivity(address.address, (err, activity) => {
             if (err) return next(err);
@@ -5112,9 +5123,15 @@ export class WalletService implements IWalletService {
           if (step > 1) {
             this.logd('Deriving addresses for scan steps gaps DERIVATOR:' + derivator.id);
 
-            let addr;
-            while ((addr = derivator.getSkippedAddress?.())) {
-              addresses.push(addr);
+            // Skipped paths lie below the last address derived, so they are in range, but a derivation
+            // error here would escape the callbacks just the same.
+            try {
+              let addr;
+              while ((addr = derivator.getSkippedAddress?.())) {
+                addresses.push(addr);
+              }
+            } catch (err) {
+              return next(err);
             }
             // this.logi(i + ' addresses were added.');
           }
@@ -5134,7 +5151,7 @@ export class WalletService implements IWalletService {
    * @param {Boolean} opts.includeCopayerBranches (defaults to false)
    * @param {Number} opts.startIdx (optional) address derivation path start index (support agents only)
    */
-  startScan(opts, cb) {
+  startScan(opts: StartScanOpts, cb) {
     const scanFinished = err => {
       const data = {
         result: err ? 'error' : 'success',
@@ -5419,7 +5436,7 @@ export class WalletService implements IWalletService {
    * @param {String} opts.tokenAddress (optional) - Token address
    * @returns {Boolean}
    */
-  clearWalletCache(opts): Promise<boolean> {
+  clearWalletCache(opts: ClearWalletCacheOpts): Promise<boolean> {
     return new Promise(resolve => {
       const cacheKey = this.walletId + (opts.tokenAddress ? '-' + opts.tokenAddress : '');
       this.storage.clearWalletCache(cacheKey, () => {
