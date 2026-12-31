@@ -19,17 +19,6 @@ export interface FeeLevelsV1Query {
   network?: string;
 }
 
-/**
- * The query of `GET /v2/feelevels/`. Empty values are treated as absent, and chain falls back to
- * coin.
- */
-export interface FeeLevelsQuery {
-  coin?: string;
-  chain?: string;
-  network?: string;
-  txType?: string;
-}
-
 export interface EstimatePriorityFeeOpts {
   chain: string;
   network: string;
@@ -62,9 +51,15 @@ export interface EstimateGasOpts {
   to?: string | null;
   value?: Numeric | null;
   /** Hex call data, or a multisend description that bitcore-node decodes. */
-  data?: unknown;
+  data?: string | {
+    type: string;
+    method: string;
+    addresses: string;
+    amounts: string;
+    tokenAddress?: string | null;
+  } | null;
   /** Sent by the service's own callers. bitcore-node's estimate does not read it. */
-  gasPrice?: unknown;
+  gasPrice?: Numeric | null;
 }
 
 /**
@@ -114,7 +109,7 @@ export interface GetNonceOpts {
 }
 
 /**
- * The address and query of `GET /v1/nonce/:address`. The route defaults coin to eth and network to
+ * The address and query of `GET /v1/nonce/:address`. The parser defaults coin to eth and network to
  * livenet when they are absent or empty.
  */
 export interface NonceRequest {

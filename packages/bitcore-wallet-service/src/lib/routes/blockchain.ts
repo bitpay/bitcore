@@ -10,7 +10,6 @@ import {
   parseTokenAllowance,
   parseTokenContractInfo
 } from '../validators';
-import type { GetFeeLevelsOpts } from '../../types/blockchain';
 import type * as Types from '../../types/expressapp';
 import type { WalletService } from '../server';
 
@@ -83,15 +82,10 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
     logDeprecated(req);
     const parsed = parseFeeLevelsV1Query(req.query);
     if (!parsed.success) return returnError(parsed.error, res, req);
-    const query = parsed.data;
     setPublicCache(res, .5 * ONE_MINUTE);
 
     respondWithPublicServer(req, res, context, server =>
-      callbackResult(resolve => {
-        const opts: GetFeeLevelsOpts = {};
-        if (query.network) opts.network = query.network;
-        server.getFeeLevels(opts, resolve);
-      }).then((feeLevels: any[]) => {
+      callbackResult(resolve => server.getFeeLevels(parsed.data, resolve)).then((feeLevels: any[]) => {
         for (const feeLevel of feeLevels) {
           feeLevel.feePerKB = feeLevel.feePerKb;
           delete feeLevel.feePerKb;
@@ -104,34 +98,19 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
   router.get('/v2/feelevels/', (req, res) => {
     const parsed = parseFeeLevelsQuery(req.query);
     if (!parsed.success) return returnError(parsed.error, res, req);
-    const query = parsed.data;
     setPublicCache(res, 1 * ONE_MINUTE);
 
     respondWithPublicServer(req, res, context, server =>
-      callbackResult(resolve => {
-        const opts: GetFeeLevelsOpts = {};
-        if (query.coin) opts.coin = query.coin;
-        if (query.chain || query.coin) opts.chain = query.chain || query.coin;
-        if (query.network) opts.network = query.network;
-        if (query.txType) opts.txType = query.txType;
-        server.getFeeLevels(opts, resolve);
-      })
+      callbackResult(resolve => server.getFeeLevels(parsed.data, resolve))
     );
   });
 
   router.get('/v1/priorityFee', (req, res) => {
     const parsed = parsePriorityFeeQuery(req.query);
     if (!parsed.success) return returnError(parsed.error, res, req);
-    const query = parsed.data;
     setPublicCache(res, 15); // 15 second cache for priority fee
 
-    respondWithPublicServer(req, res, context, server =>
-      server.estimatePriorityFee({
-        chain: query.chain,
-        network: query.network,
-        percentile: query.percentile ? Number(query.percentile) : undefined
-      })
-    );
+    respondWithPublicServer(req, res, context, server => server.estimatePriorityFee(parsed.data));
   });
 
   router.post('/v3/estimateGas/', (req, res) => {
@@ -191,20 +170,9 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
 
   router.get('/v1/nonce/:address', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      const parsed = parseNonceRequest({
-        address: req.params['address'],
-        coin: req.query.coin,
-        chain: req.query.chain,
-        network: req.query.network
-      });
+      const parsed = parseNonceRequest(req.query, req.params['address']);
       if (!parsed.success) throw parsed.error;
-      const { address, coin, chain, network } = parsed.data;
-      return server.getNonce({
-        coin: coin || 'eth',
-        chain,
-        network: network || 'livenet',
-        address
-      });
+      return server.getNonce(parsed.data);
     });
   });
 }

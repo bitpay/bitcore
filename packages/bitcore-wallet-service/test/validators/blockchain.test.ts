@@ -52,7 +52,7 @@ describe('Blockchain route validators', function() {
   describe('fee level queries', function() {
     it('should accept string and empty parameters', function() {
       dataOf(parseFeeLevelsV1Query({})).should.deep.equal({});
-      dataOf(parseFeeLevelsV1Query({ network: '' })).should.deep.equal({ network: '' });
+      dataOf(parseFeeLevelsV1Query({ network: '' })).should.deep.equal({});
       const query = { coin: 'btc', chain: 'btc', network: 'livenet', txType: '2' };
       dataOf(parseFeeLevelsQuery(query)).should.deep.equal(query);
     });
@@ -76,7 +76,8 @@ describe('Blockchain route validators', function() {
     it('should accept a chain and network, with or without a percentile', function() {
       dataOf(parsePriorityFeeQuery({ chain: 'eth', network: 'livenet' }));
       for (const percentile of ['0', '0.5', '25', '100', '']) {
-        dataOf(parsePriorityFeeQuery({ chain: 'eth', network: 'livenet', percentile })).percentile!.should.equal(percentile);
+        const opts = dataOf(parsePriorityFeeQuery({ chain: 'eth', network: 'livenet', percentile }));
+        chai.expect(opts.percentile).to.equal(percentile ? Number(percentile) : undefined);
       }
     });
 
@@ -103,18 +104,24 @@ describe('Blockchain route validators', function() {
   });
 
   describe('parseEstimateGas', function() {
-    it('should accept a client body with nulls, a multisend data object and unknown fields, as given', function() {
+    it('should preserve nulls and multisend data while omitting unknown fields', function() {
       const body = {
         ...gas,
         coin: null,
         value: 1000,
         to: null,
         data: { type: 'MULTISEND', method: 'sendEth', addresses: '0x', amounts: '0x' },
-        gasPrice: '20',
-        extra: true
+        gasPrice: '20'
       };
-      dataOf(parseEstimateGas(body)).should.deep.equal(body);
+      const input = { ...body, extra: true, data: { ...body.data, extra: true } };
+      dataOf(parseEstimateGas(input)).should.deep.equal(body);
+      input.data.extra.should.equal(true);
       dataOf(parseEstimateGas({}));
+    });
+
+    it('should reject malformed multisend data and gas prices', function() {
+      messageOf(parseEstimateGas({ ...gas, data: { type: 'MULTISEND' } })).should.contain('data');
+      messageOf(parseEstimateGas({ ...gas, gasPrice: {} })).should.equal('Invalid gasPrice');
     });
 
     for (const field of ['chain', 'coin', 'network', 'from', 'to']) {
@@ -173,8 +180,8 @@ describe('Blockchain route validators', function() {
   }
 
   describe('parseTokenAllowance', function() {
-    it('should accept the five lookup fields and unknown fields', function() {
-      dataOf(parseTokenAllowance({ ...allowance, extra: true })).should.deep.equal({ ...allowance, extra: true });
+    it('should select only the five lookup fields', function() {
+      dataOf(parseTokenAllowance({ ...allowance, extra: true })).should.deep.equal(allowance);
     });
 
     for (const field of Object.keys(allowance)) {
@@ -198,21 +205,21 @@ describe('Blockchain route validators', function() {
 
   describe('parseNonceRequest', function() {
     it('should accept an address with or without query parameters', function() {
-      dataOf(parseNonceRequest({ address: '0xaddress' }));
+      dataOf(parseNonceRequest({}, '0xaddress'));
       // bitcore-wallet-client sends coin=undefined when it has no coin.
       const request = { address: '0xaddress', coin: 'undefined', chain: 'eth', network: 'sepolia' };
-      dataOf(parseNonceRequest(request)).should.deep.equal(request);
+      dataOf(parseNonceRequest({ ...request, address: 'ignored' }, request.address)).should.deep.equal(request);
     });
 
     it('should require a non-empty address', function() {
-      messageOf(parseNonceRequest({})).should.equal('Required argument: address missing.');
-      messageOf(parseNonceRequest({ address: '' })).should.equal('Invalid address');
+      messageOf(parseNonceRequest({}, undefined)).should.equal('Required argument: address missing.');
+      messageOf(parseNonceRequest({}, '')).should.equal('Invalid address');
     });
 
     for (const field of ['coin', 'chain', 'network']) {
       it(`should reject a repeated or nested ${field}`, function() {
-        messageOf(parseNonceRequest({ address: '0xaddress', [field]: ['a', 'b'] })).should.equal(`Invalid ${field}`);
-        messageOf(parseNonceRequest({ address: '0xaddress', [field]: { a: 'b' } })).should.equal(`Invalid ${field}`);
+        messageOf(parseNonceRequest({ [field]: ['a', 'b'] }, '0xaddress')).should.equal(`Invalid ${field}`);
+        messageOf(parseNonceRequest({ [field]: { a: 'b' } }, '0xaddress')).should.equal(`Invalid ${field}`);
       });
     }
   });
@@ -361,10 +368,11 @@ describe('Blockchain routes validation', function() {
     });
   }
 
-  it('should forward the gas estimate body as given, nulls and unknown fields included', async function() {
+  it('should forward only supported gas estimate fields, including nulls', async function() {
     const body = { ...gas, to: null, gasPrice: '20', extra: true };
     const { server } = await call('post', '/v3/estimateGas/', { body });
-    server.estimateGas.firstCall.args[0].should.deep.equal(body);
+    server.estimateGas.firstCall.args[0].should.deep.equal({ ...gas, to: null, gasPrice: '20' });
+    body.extra.should.equal(true);
   });
 
   it('should drop null fields from the contract lookups without changing the request', async function() {
@@ -376,7 +384,7 @@ describe('Blockchain routes validation', function() {
       ['/v1/token/info', 'getTokenContractInfo', tokenInfo],
       ['/v1/token/allowance', 'getTokenAllowance', allowance]
     ] as const) {
-      const body = { ...valid, extraNull: null };
+      const body = { ...valid, extraNull: null, extra: true };
       const { server } = await call('post', path, { body });
       server[serviceMethod].firstCall.args[0].should.deep.equal(valid, path);
       chai.expect(body.extraNull).to.equal(null);
