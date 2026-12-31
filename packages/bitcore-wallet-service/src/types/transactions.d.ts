@@ -2,6 +2,23 @@ import type { ApiNumberFormat, Numeric, UnsignedIntString } from './common';
 import type { Wallet } from '../lib/model/wallet';
 import type { tags } from 'typia';
 
+/** Fields from a wallet UTXO that can be sent back as a proposal input. */
+interface TxInput {
+  address?: string;
+  txid?: string;
+  vout?: number;
+  outputIndex?: number;
+  scriptPubKey?: string;
+  satoshis?: Numeric;
+  amount?: Numeric;
+  confirmations?: number;
+  locked?: boolean;
+  spent?: boolean;
+  path?: string;
+  publicKeys?: string[];
+  isChange?: boolean;
+}
+
 /**
  * One output of a new proposal. The parser also requires a toAddress unless the output has a
  * script, and an amount unless the proposal uses sendMax. Address and amount formats depend on the
@@ -13,6 +30,16 @@ export interface TxOutput {
   /** Encrypted by the client. Clients send null for no message. */
   message?: string | null;
   script?: string | null;
+  sourceAddress?: string | null;
+  data?: string | null;
+  gasLimit?: Numeric | null;
+  tag?: Numeric | null;
+  /** Solana checks the account, token program and rent against the wallet. */
+  createAta?: {
+    owner?: unknown;
+    tokenProgram?: unknown;
+    rentLamports?: unknown;
+  } | null;
 }
 
 /**
@@ -23,7 +50,7 @@ type XrpFlags = string | (number & tags.Type<'uint32'>);
 
 /**
  * Options for a new proposal. Fees, inputs and chain-specific fields are checked against the wallet
- * by the service. The routes set `txpVersion` and `numberFormat`, and `POST /v2/txproposals/` sets `noCashAddr`.
+ * by the service. The parsers set `txpVersion` and `numberFormat`, and `POST /v2/txproposals/` sets `noCashAddr`.
  */
 export interface CreateTxOpts {
   outputs: TxOutput[] & tags.MinItems<1>;
@@ -40,7 +67,14 @@ export interface CreateTxOpts {
   payProUrl?: string;
   excludeUnconfirmedUtxos?: boolean;
   dryRun?: boolean;
-  inputs?: unknown[];
+  inputs?: TxInput[];
+  utxosToExclude?: string[];
+  instantAcceptanceEscrow?: Numeric | boolean;
+  /** Client-defined metadata stored on the proposal. */
+  customData?: unknown;
+  /** Legacy clients put call data on the proposal instead of its first output. */
+  data?: string;
+  invoiceID?: string;
   noShuffleOutputs?: boolean;
   signingMethod?: string;
   tokenAddress?: string;

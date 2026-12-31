@@ -46,7 +46,7 @@ describe('Transaction route validators', function() {
     const output = { toAddress: 'address', amount: 8000 };
     const valid = { outputs: [output] };
 
-    it('should accept the body a client sends, including nulls, string amounts and unknown fields', function() {
+    it('should accept the body a client sends, including nulls, string amounts and custom data', function() {
       const body = {
         outputs: [{ ...output, amount: '70000000000000010', message: null }, { script: '6a', amount: 0 }],
         txProposalId: 'proposal',
@@ -62,7 +62,32 @@ describe('Transaction route validators', function() {
         customData: { service: 'swap' },
         txpVersion: 3
       };
-      dataOf(parseCreateTx(body)).should.deep.equal(body);
+      dataOf(parseCreateTx({ ...body, network: 'ignored', extra: true })).should.deep.equal(body);
+    });
+
+    it('should keep supported chain fields and filter nested inputs and outputs without editing the request', function() {
+      const createAta = { owner: 'wallet', tokenProgram: 'spl', rentLamports: '2039280' };
+      const input = { txid: 'tx', vout: 0, satoshis: '10000', path: 'm/0/0', publicKeys: ['key'], isChange: false };
+      const fields = { ...output, gasLimit: 21000, data: '0x', tag: 0, sourceAddress: 'source' };
+      const options = {
+        utxosToExclude: ['tx:1'], instantAcceptanceEscrow: 500, data: '0x', invoiceID: 'invoice',
+        customData: { service: 'swap', details: { quote: 1 } }
+      };
+      const body = {
+        ...options, walletId: 'ignored', inputs: [{ ...input, extra: true }],
+        outputs: [{ ...fields, extra: true, createAta: { ...createAta, extra: true } }]
+      };
+      const original = structuredClone(body);
+      const parsed = dataOf(parseCreateTx(body));
+      parsed.should.deep.equal({ ...options, inputs: [input], outputs: [{ ...fields, createAta }] });
+      body.should.deep.equal(original);
+      parsed.outputs[0].should.not.equal(body.outputs[0]);
+    });
+
+    it('should validate the shape of proposal inputs and chain-specific fields before forwarding them', function() {
+      messageOf(parseCreateTx({ ...valid, inputs: [{ txid: ['txid'] }] })).should.equal('Invalid inputs[0].txid');
+      messageOf(parseCreateTx({ ...valid, utxosToExclude: 'tx:0' })).should.equal('Invalid utxosToExclude');
+      messageOf(parseCreateTx({ outputs: [{ ...output, gasLimit: {} }] })).should.equal('Invalid outputs[0].gasLimit');
     });
 
     it('should accept an output without a destination when it has a script', function() {
@@ -165,7 +190,7 @@ describe('Transaction route validators', function() {
         'refreshOnPublish', 'flags', 'destinationTag', 'txpVersion', 'noCashAddr', 'numberFormat'
       ];
 
-      it('should pass explicit nulls through, including unknown fields, without adding omitted ones', function() {
+      it('should preserve explicit nulls including custom data without adding omitted fields', function() {
         const nulls = Object.fromEntries([...nullable, 'customData'].map(field => [field, null]));
         const data = dataOf(parseCreateTx({ ...valid, ...nulls }));
         data.should.deep.equal({ ...valid, ...nulls });
@@ -182,7 +207,7 @@ describe('Transaction route validators', function() {
 
       it('should keep nulls inside outputs', function() {
         const outputs = [{ ...output, message: null, script: null }, { toAddress: null, script: '6a', amount: 0 }];
-        dataOf(parseCreateTx({ outputs })).outputs.should.equal(outputs);
+        dataOf(parseCreateTx({ outputs })).outputs.should.deep.equal(outputs);
       });
 
       it('should keep zero, false and empty values', function() {
@@ -197,7 +222,6 @@ describe('Transaction route validators', function() {
     describe('XRP flags', function() {
       const accountSet = {
         chain: 'xrp',
-        network: 'testnet',
         from: 'rMmUqMZRzKKnzrTnN3B6Zcz4qQQvmHowt8',
         fee: 10,
         nonce: 11876358,
@@ -234,7 +258,7 @@ describe('Transaction route validators', function() {
           [BOTH, BOTH_TX]
         ] as const) {
           // The fields getBitcoreTx reads from a stored proposal, built from the parsed request.
-          const txp: any = { ...dataOf(parseCreateTx({ ...accountSet, flags })), outputOrder: [0] };
+          const txp: any = { ...dataOf(parseCreateTx({ ...accountSet, flags })), network: 'testnet', outputOrder: [0] };
           ChainService.getBitcoreTx(txp, { signed: false }).uncheckedSerialize().should.deep.equal([expected]);
         }
       });
@@ -276,7 +300,7 @@ describe('Transaction route validators', function() {
       const s = '0x' + '2'.repeat(64);
       const yParityAndS = '0xa' + '2'.repeat(63);
 
-      it('should accept structured signatures and pass them on as sent', function() {
+      it('should keep structured signature fields and omit serialization metadata', function() {
         for (const signature of [
           { r, s, v: 27 },
           { r, s, v: '0x1c' },
@@ -286,7 +310,8 @@ describe('Transaction route validators', function() {
           // A serialized ethers Signature
           { _type: 'signature', networkV: null, r, s, v: 28 }
         ]) {
-          dataOf(parseSignTx({ ...valid, signatures: ['signature', signature] })).signatures[1].should.equal(signature);
+          const parsed = dataOf(parseSignTx({ ...valid, signatures: ['signature', signature] }));
+          parsed.signatures[1].should.deep.equal('_type' in signature ? { r, s, v: 28 } : signature);
         }
       });
 
@@ -356,13 +381,13 @@ describe('Transaction route validators', function() {
   describe('parseRejectTx', function() {
     it('should accept an encrypted, empty, null or missing reason', function() {
       for (const reason of ['{"iv":"..."}', '', null, undefined]) {
-        dataOf(parseRejectTx({ txProposalId: 'proposal', reason }));
+        dataOf(parseRejectTx({ reason }, 'proposal'));
       }
     });
 
     it('should reject a reason that is not a string', function() {
       for (const reason of [1, ['reason'], { $gt: '' }]) {
-        messageOf(parseRejectTx({ txProposalId: 'proposal', reason })).should.equal('Invalid reason');
+        messageOf(parseRejectTx({ reason }, 'proposal')).should.equal('Invalid reason');
       }
     });
   });
@@ -397,7 +422,7 @@ describe('Transaction route validators', function() {
     });
 
     it('should accept the history options the route reads', function() {
-      dataOf(parseTxHistoryQuery({}));
+      dataOf(parseTxHistoryQuery({ extra: true })).should.deep.equal({});
       dataOf(parseTxHistoryQuery({
         skip: '0',
         limit: '50',
@@ -500,11 +525,11 @@ describe('Transaction routes validation', function() {
   });
 
   it('should apply the route options over the body without changing the request', async function() {
-    const body = { outputs: [output], txpVersion: 4, noCashAddr: false };
+    const body = { outputs: [output], txpVersion: 4, noCashAddr: false, walletId: 'ignored' };
     const { server } = await call('post', '/v2/txproposals/', { body });
 
     server.createTx.firstCall.args[0].should.deep.equal({ outputs: [output], txpVersion: 3, noCashAddr: true });
-    body.should.deep.equal({ outputs: [output], txpVersion: 4, noCashAddr: false });
+    body.should.deep.equal({ outputs: [output], txpVersion: 4, noCashAddr: false, walletId: 'ignored' });
   });
 
   it('should pass the query number format to createTx', async function() {
@@ -541,7 +566,7 @@ describe('Transaction routes validation', function() {
       const { server, response } = await call('post', path, { params: { id: 'p' }, body: { signatures } });
 
       response.status.called.should.equal(false);
-      server.signTx.firstCall.args[0].signatures.should.equal(signatures);
+      server.signTx.firstCall.args[0].signatures.should.deep.equal(signatures);
     });
 
     it(`should answer an incomplete EVM signature with 400 before signTx on POST ${path}`, async function() {
@@ -554,13 +579,26 @@ describe('Transaction routes validation', function() {
   }
 
   it('should sign the proposal in the URL and drop a null nonce', async function() {
-    const body = { txProposalId: 'body-id', signatures: ['sig'], nonce: null };
+    const body = { txProposalId: 'body-id', signatures: ['sig'], nonce: null, extra: true };
     const { server } = await call('post', '/v2/txproposals/:id/signatures/', { params: { id: 'route-id' }, body });
 
     server.signTx.firstCall.args[0].should.deep.equal({
       txProposalId: 'route-id', signatures: ['sig'], maxTxpVersion: 3, supportBchSchnorr: true, numberFormat: undefined
     });
     body.txProposalId.should.equal('body-id');
+  });
+
+  it('should keep the URL and query authoritative on prepare and publish', async function() {
+    const req = {
+      params: { id: 'p' }, query: { numberFormat: 'hex', extra: 'ignored' },
+      body: { txProposalId: 'ignored', numberFormat: 'string', proposalSignature: 'sig', extra: true }
+    };
+    const prepare = await call('post', '/v1/txproposals/:id/prepare/', req);
+    prepare.server.prepareTx.firstCall.args[0].should.deep.equal({ txProposalId: 'p', numberFormat: 'hex' });
+    const publish = await call('post', '/v2/txproposals/:id/publish/', req);
+    publish.server.publishTx.firstCall.args[0].should.deep.equal({
+      txProposalId: 'p', numberFormat: 'hex', proposalSignature: 'sig'
+    });
   });
 
   it('should publish with legacy addresses on v1', async function() {
@@ -571,6 +609,7 @@ describe('Transaction routes validation', function() {
 
   it('should pass only the proposal id to the routes that read nothing else', async function() {
     for (const [method, path, serviceMethod] of [
+      ['post', '/v1/txproposals/:id/broadcast/', 'broadcastTx'],
       ['delete', '/v1/txproposals/:id/', 'removePendingTx'],
       ['get', '/v1/txproposals/:id/', 'getTx']
     ]) {
