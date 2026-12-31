@@ -50,8 +50,7 @@ export class ExpressApp {
       getServerWithAuth,
       getServerWithMultiAuth,
       logDeprecated,
-      setPublicCache,
-      checkNumberFormat
+      setPublicCache
     } = createRouteHelpers(returnError);
 
     registerWalletRoutes(router, {
@@ -60,8 +59,7 @@ export class ExpressApp {
       getServerWithAuth,
       getServerWithMultiAuth,
       logDeprecated,
-      returnError,
-      checkNumberFormat
+      returnError
     });
 
     registerTransactionRoutes(router, {

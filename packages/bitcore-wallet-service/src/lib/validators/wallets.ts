@@ -3,7 +3,8 @@ import EmailValidator from 'email-validator';
 import typia from 'typia';
 import { Common } from '../common';
 import { MULTISIG_PREFERENCES, TOKEN_ADDRESS_PREFERENCES } from '../model/preferences';
-import { type ParseResult, dropNulls, invalid, parser } from './helpers';
+import { type ParseResult, dropNulls, invalid, parser, pruneCopy, validator, withOverrides } from './helpers';
+import { parseNumberFormatQuery } from './transactions';
 import type { Entries } from '../../types/common';
 import type {
   AddAccessOpts,
@@ -11,9 +12,12 @@ import type {
   CopayerStatusQuery,
   CreateWalletOpts,
   FlagsQuery,
+  GetFlagsOpts,
+  GetStatusOpts,
+  GetWalletFromIdentifierOpts,
   JoinWalletOpts,
-  SavePreferencesOpts,
   WalletByIdentifierQuery,
+  WalletPreferences,
   WalletStatusV2Query,
   WalletStatusV3Query
 } from '../../types/wallets';
@@ -21,18 +25,26 @@ import type {
 const { Constants } = Common;
 
 /** Validates a create-wallet request body. Top-level null fields are removed. */
-export const parseCreateWallet = parser(typia.createValidate<CreateWalletOpts>(), dropNulls);
+export const parseCreateWallet = parser(
+  typia.createValidate<CreateWalletOpts>(),
+  pruneCopy(typia.misc.createPrune<CreateWalletOpts>()),
+  dropNulls
+);
 
 /**
  * Restriction keys must start with a letter and must not be toBSON: the BSON serializer throws on
  * _bsontype and toBSON keys, and by then the wallet's copayer lookups have already been deleted.
  */
 const RESTRICTION_KEY = /^(?!toBSON$)[A-Za-z]\w*$/;
-const validateAddAccess = parser(typia.createValidate<AddAccessOpts>(), dropNulls);
+const validateAddAccess = parser(
+  typia.createValidate<AddAccessOpts>(),
+  pruneCopy(typia.misc.createPrune<AddAccessOpts>()),
+  dropNulls
+);
 
 /** Validates an add-access request body, including its restriction keys. Top-level null fields are removed. */
-export function parseAddAccess(input: unknown): ParseResult<AddAccessOpts> {
-  const result = validateAddAccess(input);
+export function parseAddAccess(input: unknown, copayerId: unknown): ParseResult<AddAccessOpts> {
+  const result = validateAddAccess(withOverrides(input, { copayerId }));
   if (!result.success) return result;
 
   const { restrictions } = result.data;
@@ -43,35 +55,117 @@ export function parseAddAccess(input: unknown): ParseResult<AddAccessOpts> {
 }
 
 /** Validates a join-wallet request body. Top-level null fields are removed. */
-export const parseJoinWallet = parser(typia.createValidate<JoinWalletOpts>(), dropNulls);
+const validateJoinWallet = parser(
+  typia.createValidate<JoinWalletOpts>(),
+  pruneCopy(typia.misc.createPrune<JoinWalletOpts>()),
+  dropNulls
+);
 
-/** Validates the query of `GET /v2/wallets/`. */
-export const parseWalletStatusV2Query = parser(typia.createValidate<WalletStatusV2Query>());
+export function parseJoinWallet(body: unknown, walletId: unknown) {
+  return validateJoinWallet(withOverrides(body, { walletId }));
+}
 
-/** Validates the query of `GET /v3/wallets/`. */
-export const parseWalletStatusV3Query = parser(typia.createValidate<WalletStatusV3Query>());
+function statusFlags(query: WalletStatusV2Query): GetStatusOpts {
+  return {
+    includeExtendedInfo: query.includeExtendedInfo === '1',
+    twoStep: query.twoStep === '1'
+  };
+}
 
-/** Validates the query of `GET /v1/wallets/all/`, including its per-copayer parameters. */
-export const parseAllWalletsStatusQuery = parser(typia.createValidate<AllWalletsStatusQuery>());
+export const parseWalletStatusV2Query = parser(typia.createValidate<WalletStatusV2Query>(), statusFlags);
 
-/** Validates one copayer's status options from `GET /v1/wallets/all/`. */
-export const parseCopayerStatusQuery = parser(typia.createValidate<CopayerStatusQuery>());
+const validateWalletStatusV3 = validator(typia.createValidate<WalletStatusV3Query>());
+const validateAllWalletsStatus = validator(typia.createValidate<AllWalletsStatusQuery>());
+const validateCopayerStatus = validator(typia.createValidate<CopayerStatusQuery>());
 
-/** Validates the query of `GET /v1/wallets/:identifier/`. */
-export const parseWalletByIdentifierQuery = parser(typia.createValidate<WalletByIdentifierQuery>());
+function statusOptions(query: WalletStatusV3Query | AllWalletsStatusQuery): ParseResult<GetStatusOpts> {
+  // Wallet queries have always treated an empty format as absent.
+  const format = parseNumberFormatQuery({ numberFormat: query.numberFormat || undefined });
+  if (!format.success) return format;
+  return {
+    success: true,
+    data: { ...statusFlags(query), includeServerMessages: query.serverMessageArray === '1', ...format.data }
+  };
+}
 
-/** Validates the query of `GET /v1/flags`. */
-export const parseFlagsQuery = parser(typia.createValidate<FlagsQuery>());
+export function parseWalletStatusV3Query(input: unknown): ParseResult<GetStatusOpts> {
+  const result = validateWalletStatusV3(input);
+  if (!result.success) return result;
+  const flags = statusOptions(result.data);
+  if (!flags.success) return flags;
+  const { tokenAddress, multisigContractAddress, network } = result.data;
+  return { success: true, data: { ...flags.data, tokenAddress, multisigContractAddress, network } };
+}
+
+/** Resolve only authenticated copayers. Each failure is subject to the route's silentFailure handling. */
+export function parseAllWalletsStatusQuery(input: unknown): ParseResult<{
+  silentFailure: boolean;
+  forCopayer: (copayerId: string) => ParseResult<GetStatusOpts[]>;
+}> {
+  const result = validateAllWalletsStatus(input);
+  if (!result.success) return result;
+  const query = result.data;
+  const flags = statusOptions(query);
+  if (!flags.success) return flags;
+
+  const forCopayer = (copayerId: string): ParseResult<GetStatusOpts[]> => {
+    const nested = query[copayerId];
+    const getParam = (param: string) => query[`${copayerId}:${param}`] ||
+      (typeof nested === 'object' && !Array.isArray(nested) ? nested[param] : undefined);
+
+    const copayer = validateCopayerStatus({
+      tokenAddress: getParam('tokenAddress') || undefined,
+      multisigContractAddress: getParam('multisigContractAddress') || null,
+      network: getParam('network') || null
+    });
+    if (!copayer.success) return copayer;
+    const { tokenAddress: tokens, multisigContractAddress, network } = copayer.data;
+    const options = { ...flags.data, multisigContractAddress, network };
+    if (!tokens) return { success: true, data: [options] };
+
+    const addresses = [null, ...(Array.isArray(tokens) ? tokens : [tokens])];
+    return { success: true, data: addresses.map(tokenAddress => ({ ...options, tokenAddress })) };
+  };
+
+  return { success: true, data: { silentFailure: query.silentFailure === '1', forCopayer } };
+}
+
+const validateWalletByIdentifierQuery = parser(typia.createValidate<WalletByIdentifierQuery>(), query => {
+  const lookup: GetWalletFromIdentifierOpts = {
+    identifier: query.identifier,
+    walletCheck: query.walletCheck === '1' || query.walletCheck === 'true'
+  };
+  const status: GetStatusOpts = { includeExtendedInfo: query.includeExtendedInfo === '1' };
+  return { lookup, status };
+});
+
+export function parseWalletByIdentifierQuery(query: unknown, identifier: unknown) {
+  return validateWalletByIdentifierQuery(withOverrides(query, { identifier }));
+}
+
+export const parseFlagsQuery = parser(typia.createValidate<FlagsQuery>(), ({ account }): GetFlagsOpts => ({
+  account: account ? parseInt(account) : 0
+}));
+
+const isCopayerLookup = typia.createIs<{ copayerId: string; signature?: unknown }>();
+
+/** Skip malformed entries without rejecting the whole list. The route verifies each signature. */
+export const parseWalletsExist = parser(typia.createValidate<{ copayers: unknown[] }>(), ({ copayers }) =>
+  copayers.filter(isCopayerLookup).map(({ copayerId, signature }) => ({ copayerId, signature }))
+);
 
 // Typia checks the shape. Formats that depend on runtime libraries (email syntax, per-chain address
 // encoding) can't be written as a Typia type, so they are checked here on the values that are set.
-const validatePreferencesShape = parser(typia.createValidate<SavePreferencesOpts>());
+const validatePreferencesShape = parser(
+  typia.createValidate<WalletPreferences>(),
+  pruneCopy(typia.misc.createPrune<WalletPreferences>())
+);
 
 /**
  * Validates a save-preferences request body, including email, language, unit and address formats.
  * Null and empty values are accepted.
  */
-export function parseSavePreferences(input: unknown): ParseResult<SavePreferencesOpts> {
+export function parseSavePreferences(input: unknown): ParseResult<WalletPreferences> {
   const result = validatePreferencesShape(input);
   if (!result.success) return result;
 

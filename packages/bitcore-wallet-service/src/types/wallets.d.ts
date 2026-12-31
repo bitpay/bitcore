@@ -55,9 +55,7 @@ interface MultisigInfo {
   maticTokenAddresses?: string[];
 }
 
-export type SavePreferencesOpts = {
-  /** Callers may supply extra preferences. Only recognized keys are stored. */
-  [key: string]: unknown;
+export type WalletPreferences = {
   email?: string | null;
   language?: string | null;
   unit?: string | null;
@@ -66,6 +64,9 @@ export type SavePreferencesOpts = {
 } & {
   -readonly [K in keyof typeof MULTISIG_PREFERENCES]?: MultisigInfo[] | null;
 };
+
+/** Direct service callers may supply additional preferences. Only recognized keys are stored. */
+export type SavePreferencesOpts = WalletPreferences & Record<string, unknown>;
 
 export interface GetStatusOpts {
   includeExtendedInfo?: boolean;
@@ -118,6 +119,7 @@ export type CopayerStatusQuery = Pick<GetStatusOpts, 'multisigContractAddress' |
 };
 
 export interface WalletByIdentifierQuery {
+  identifier: string;
   walletCheck?: string;
   includeExtendedInfo?: string;
 }

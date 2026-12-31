@@ -17,6 +17,7 @@ import {
   parseJoinWallet,
   parseSavePreferences,
   parseWalletByIdentifierQuery,
+  parseWalletsExist,
   parseWalletStatusV2Query,
   parseWalletStatusV3Query
 } from '../../src/lib/validators/wallets';
@@ -43,7 +44,7 @@ describe('Wallet route validators', function() {
     const valid = { name: 'my wallet', m: 1, n: 1, pubKey: 'pub' };
 
     it('should accept optional and unknown fields', function() {
-      dataOf(parseCreateWallet({ ...valid, chain: 'btc', extra: true }));
+      dataOf(parseCreateWallet({ ...valid, chain: 'btc', extra: true })).should.deep.equal({ ...valid, chain: 'btc' });
       dataOf(parseCreateWallet({ ...valid, id: '', coin: '', chain: '', network: '' }));
     });
 
@@ -98,14 +99,14 @@ describe('Wallet route validators', function() {
 
     it('should accept optional restrictions as a string or a flat object of primitives', function() {
       for (const restrictions of [undefined, 'cannotProposeTXs', { cannotProposeTXs: true, limit: 1, tag: 'a' }]) {
-        dataOf(parseAddAccess({ ...valid, name: 'access', restrictions }));
+        dataOf(parseAddAccess({ ...valid, name: 'access', restrictions }, valid.copayerId));
       }
     });
 
     for (const field of ['copayerId', 'requestPubKey', 'signature']) {
       it(`should require ${field}`, function() {
         const { [field]: _omitted, ...rest } = valid as any;
-        messageOf(parseAddAccess(rest)).should.equal(`Required argument: ${field} missing.`);
+        messageOf(parseAddAccess(rest, rest.copayerId)).should.equal(`Required argument: ${field} missing.`);
       });
     }
 
@@ -121,7 +122,7 @@ describe('Wallet route validators', function() {
         ['restrictions', ['a']],
         ['restrictions', { cannotProposeTXs: { $gt: '' } }]
       ] as const) {
-        messageOf(parseAddAccess({ ...valid, [field]: value })).should.match(new RegExp(`^Invalid ${field}`));
+        messageOf(parseAddAccess({ ...valid, [field]: value }, valid.copayerId)).should.match(new RegExp(`^Invalid ${field}`));
       }
     });
 
@@ -134,7 +135,7 @@ describe('Wallet route validators', function() {
         { '': true },
         JSON.parse('{"__proto__": true}')
       ]) {
-        messageOf(parseAddAccess({ ...valid, restrictions })).should.equal('Invalid restrictions');
+        messageOf(parseAddAccess({ ...valid, restrictions }, valid.copayerId)).should.equal('Invalid restrictions');
       }
     });
   });
@@ -146,18 +147,18 @@ describe('Wallet route validators', function() {
       dataOf(parseJoinWallet({
         ...valid, coin: 'btc', customData: 'data', dryRun: true, tssKeygenChain: 'eth',
         hardwareSourcePublicKey: 'hw', clientDerivedPublicKey: 'cd', extra: 1
-      }));
+      }, valid.walletId)).should.not.have.property('extra');
     });
 
     for (const field of ['walletId', 'name', 'xPubKey', 'requestPubKey', 'copayerSignature']) {
       it(`should require ${field}`, function() {
         const { [field]: _omitted, ...rest } = valid as any;
-        messageOf(parseJoinWallet(rest)).should.equal(`Required argument: ${field} missing.`);
+        messageOf(parseJoinWallet(rest, rest.walletId)).should.equal(`Required argument: ${field} missing.`);
       });
     }
 
     it('should reject an empty name', function() {
-      messageOf(parseJoinWallet({ ...valid, name: '' })).should.equal('Invalid name');
+      messageOf(parseJoinWallet({ ...valid, name: '' }, valid.walletId)).should.equal('Invalid name');
     });
 
     it('should reject wrongly typed fields', function() {
@@ -175,7 +176,7 @@ describe('Wallet route validators', function() {
         ['customData', { $gt: '' }],
         ['dryRun', 'yes']
       ] as const) {
-        messageOf(parseJoinWallet({ ...valid, [field]: value })).should.equal(`Invalid ${field}`);
+        messageOf(parseJoinWallet({ ...valid, [field]: value }, valid.walletId)).should.equal(`Invalid ${field}`);
       }
     });
   });
@@ -193,6 +194,13 @@ describe('Wallet route validators', function() {
       }));
       dataOf(parseSavePreferences({ email: null, language: '', unit: null, tokenAddresses: null }));
       dataOf(parseSavePreferences({}));
+    });
+
+    it('should omit unrecognized preferences and nested multisig fields without editing the request', function() {
+      const info = { multisigContractAddress: ETH_ADDRESS, walletName: 'w', m: 1, n: 2 };
+      const input = { multisigEthInfo: [{ ...info, extra: 'ignored' }], extra: true, language: null };
+      dataOf(parseSavePreferences(input)).should.deep.equal({ multisigEthInfo: [info], language: null });
+      input.multisigEthInfo[0].extra.should.equal('ignored');
     });
 
     it('should reject invalid entries', function() {
@@ -222,13 +230,20 @@ describe('Wallet route validators', function() {
     });
   });
 
+  it('should select only copayer identifiers and signatures from a wallet lookup', function() {
+    const copayer = { copayerId: 'id', signature: 'signature' };
+    const input = { copayers: [null, { copayerId: 1 }, { ...copayer, extra: 'ignored' }] };
+    dataOf(parseWalletsExist(input)).should.deep.equal([copayer]);
+  });
+
   describe('queries', function() {
     it('should accept the flags and options the routes read', function() {
       dataOf(parseWalletStatusV2Query({ includeExtendedInfo: '1', twoStep: '0' }));
       dataOf(parseWalletStatusV3Query({ includeExtendedInfo: '1', serverMessageArray: '1', tokenAddress: ETH_ADDRESS, numberFormat: 'hex' }));
-      dataOf(parseWalletByIdentifierQuery({ walletCheck: 'true', includeExtendedInfo: '1' }));
+      dataOf(parseWalletByIdentifierQuery({ walletCheck: 'true', includeExtendedInfo: '1', identifier: 'ignored' }, 'wallet'))
+        .should.deep.equal({ lookup: { identifier: 'wallet', walletCheck: true }, status: { includeExtendedInfo: true } });
       dataOf(parseFlagsQuery({}));
-      dataOf(parseFlagsQuery({ account: '12' }));
+      dataOf(parseFlagsQuery({ account: '12', extra: true })).should.deep.equal({ account: 12 });
       dataOf(parseAllWalletsStatusQuery({
         twoStep: '1',
         silentFailure: '1',
@@ -241,8 +256,14 @@ describe('Wallet route validators', function() {
     it('should reject repeated or nested values where a single value is read', function() {
       messageOf(parseWalletStatusV2Query({ twoStep: ['1', '1'] })).should.equal('Invalid twoStep');
       messageOf(parseWalletStatusV3Query({ tokenAddress: { a: 'b' } })).should.equal('Invalid tokenAddress');
-      messageOf(parseWalletByIdentifierQuery({ walletCheck: ['1'] })).should.equal('Invalid walletCheck');
+      messageOf(parseWalletByIdentifierQuery({ walletCheck: ['1'] }, 'wallet')).should.equal('Invalid walletCheck');
       messageOf(parseAllWalletsStatusQuery({ includeExtendedInfo: ['1'] })).should.equal('Invalid includeExtendedInfo');
+    });
+
+    it('should leave an empty number format at the wallet default', function() {
+      const opts = dataOf(parseWalletStatusV3Query({ numberFormat: '', wallet: 'ignored' }));
+      chai.expect(opts.numberFormat).to.equal(undefined);
+      opts.should.not.have.property('wallet');
     });
 
     it('should reject a flags account that is not a number', function() {
@@ -342,7 +363,7 @@ describe('Wallet routes validation', function() {
 
   it('should check the route parameter together with the body', async function() {
     const { router, server, response } = setup();
-    const body = { requestPubKey: 'k', signature: 's', restrictions: null };
+    const body = { requestPubKey: 'k', signature: 's', restrictions: null, extra: true };
     await handlerFor(router, 'put', '/v1/copayers/:id/')({ query: {}, params: { id: 'copayer-id' }, body, headers: {} }, response);
 
     server.addAccess.calledOnce.should.equal(true);
@@ -363,11 +384,11 @@ describe('Wallet routes validation', function() {
   it('should apply the route wallet id and drop nulls without changing the join request', async function() {
     const { router, server, response } = setup();
     const fields = { name: 'me', xPubKey: 'xpub', requestPubKey: 'key', copayerSignature: 'sig' };
-    const body = { ...fields, walletId: 'body-id', chain: null };
+    const body = { ...fields, walletId: 'body-id', chain: null, extra: true };
     await handlerFor(router, 'post', '/v2/wallets/:id/copayers/')({ params: { id: 'route-id' }, body }, response);
 
     server.joinWallet.firstCall.args[0].should.deep.equal({ ...fields, walletId: 'route-id' });
-    body.should.deep.equal({ ...fields, walletId: 'body-id', chain: null });
+    body.should.deep.equal({ ...fields, walletId: 'body-id', chain: null, extra: true });
   });
 
   it('should preserve nullable preferences', async function() {
@@ -375,7 +396,7 @@ describe('Wallet routes validation', function() {
     const body = { language: null, tokenAddresses: null };
     await handlerFor(router, 'put', '/v1/preferences')({ body }, response);
 
-    server.savePreferences.firstCall.args[0].should.equal(body);
+    server.savePreferences.firstCall.args[0].should.deep.equal(body);
   });
 
   it('should convert query flags to service options', async function() {
