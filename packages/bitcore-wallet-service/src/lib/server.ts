@@ -5,10 +5,8 @@ import {
   BitcoreLibDoge as BitcoreDoge,
   BitcoreLibLtc as BitcoreLtc,
   Utils as CWCUtils,
-  Validation,
 } from '@bitpay-labs/crypto-wallet-core';
 import * as async from 'async';
-import EmailValidator from 'email-validator';
 import * as _ from 'lodash';
 import Moralis from 'moralis';
 import { singleton } from 'preconditions';
@@ -49,6 +47,7 @@ import {
   ITxProposal,
   IWallet,
   Notification,
+  PREFERENCE_NAMES,
   Preferences,
   PushNotificationSub,
   Session,
@@ -58,8 +57,64 @@ import {
   Wallet
 } from './model';
 import { Storage } from './storage';
+import type { AdvertRef, AdvertsByCountryOpts, CreateAdvertOpts } from '../types/advertisements';
+import type {
+  EstimateGasOpts,
+  EstimatePriorityFeeOpts,
+  GetFeeLevelsOpts,
+  GetNonceOpts,
+  MultisigContractInfoOpts,
+  MultisigInstantiationInfoOpts,
+  TokenAllowanceOpts,
+  TokenContractInfoOpts
+} from '../types/blockchain';
 import type { ExternalServicesConfig } from '../types/externalservices';
+import type {
+  ClearWalletCacheOpts,
+  EditTxNoteOpts,
+  GetTxNotesOpts,
+  StartScanOpts,
+  TxNoteRef
+} from '../types/maintenance';
+import type {
+  GetNotificationsOpts,
+  PushNotificationsBrazeSubscribeOpts,
+  PushNotificationsBrazeUnsubscribeOpts,
+  PushNotificationsSubscribeOpts,
+  PushNotificationsUnsubscribeOpts,
+  TxConfirmationRef,
+  TxConfirmationSubscribeOpts
+} from '../types/notifications';
 import type { GetAddressesOpts, UpgradeCheckOpts } from '../types/server';
+import type {
+  CreateTxRequest,
+  GetPendingTxsOpts,
+  GetTxByHashOpts,
+  GetTxHistoryOpts,
+  PrepareTxOpts,
+  PublishTxOpts,
+  RejectTxOpts,
+  SignTxOpts,
+  TxProposalRef
+} from '../types/transactions';
+import type {
+  BroadcastRawTxOpts,
+  CreateAddressOpts,
+  GetBalanceAtTimeOpts,
+  GetBalanceOpts,
+  GetCoinsForTxOpts,
+  GetSendMaxInfoOpts,
+  GetUtxosOpts
+} from '../types/walletdata';
+import type {
+  AddAccessOpts,
+  CreateWalletOpts,
+  GetFlagsOpts,
+  GetStatusOpts,
+  GetWalletFromIdentifierOpts,
+  JoinWalletOpts,
+  SavePreferencesOpts
+} from '../types/wallets';
 
 type BwsLogger = typeof logger;
 
@@ -622,24 +677,8 @@ export class WalletService implements IWalletService {
    * @param {string} [opts.tssKeyId] TSS key session id. This is the id of the TSS key generation session that will be used to create the wallet.
    * @param {string} [opts.tssKeygenCopayerId] The ID of the copayer creating the wallet. Required for TSS version >= 1.3.
    */
-  async createWallet(opts, cb) {
+  async createWallet(opts: CreateWalletOpts, cb) {
     let pubKey;
-
-    // Validate before applying defaults or calling helpers that assume strings.
-    // Ids are also used in storage queries, where an object would act as a query operator,
-    // and the remaining fields are stored on the wallet as given.
-    for (const field of [
-      'chain', 'coin', 'network', 'id', 'tssKeyId', 'tssKeygenCopayerId',
-      'name', 'hardwareSourcePublicKey', 'clientDerivedPublicKey'
-    ]) {
-      if (opts[field] != null && typeof opts[field] !== 'string') {
-        return cb(new ClientError(`Invalid ${field}`));
-      }
-    }
-    // A string or array would pass the TSS version range check by coercion.
-    if (opts.tssVersion != null && typeof opts.tssVersion !== 'number') {
-      return cb(new ClientError('Invalid tssVersion'));
-    }
 
     opts.coin = opts.coin || Defaults.COIN;
     if (!opts.chain) {
@@ -649,14 +688,6 @@ export class WalletService implements IWalletService {
     const upgradeMessage = this._upgradeNeeded([UPGRADES.BCH_bwc_$lt_8_3_multisig, UPGRADES.SOL_bwc_$lt_10_10_12], opts);
     if (upgradeMessage) {
       return cb(Errors.UPGRADE_NEEDED.withMessageMaybe(upgradeMessage));
-    }
-
-    if (!checkRequired(opts, ['name', 'm', 'n', 'pubKey'], cb)) {
-      return;
-    }
-
-    if (!opts.name) {
-      return cb(new ClientError('Invalid wallet name'));
     }
 
     if (!Wallet.verifyCopayerLimits(opts.m, opts.n)) {
@@ -766,9 +797,9 @@ export class WalletService implements IWalletService {
             name: opts.name,
             m: opts.m,
             n: opts.n,
-            coin: opts.coin,
-            chain: opts.chain, // chain === coin for stored wallets
-            network: opts.network,
+            coin: opts.coin!,
+            chain: opts.chain!, // chain === coin for stored wallets
+            network: opts.network!,
             pubKey: pubKey.toString(),
             singleAddress: !!opts.singleAddress,
             derivationStrategy,
@@ -830,10 +861,10 @@ export class WalletService implements IWalletService {
    * Retrieves a wallet from storage.
    * @param {Object} opts
    * @param {string} opts.identifier - The identifier associated with the wallet (one of: walletId, address, txid).
-   * @param {string} opts.walletCheck - Check v8 wallet sync
+   * @param {boolean} opts.walletCheck - Check v8 wallet sync
    * @returns {Object} wallet
    */
-  getWalletFromIdentifier(opts, cb) {
+  getWalletFromIdentifier(opts: GetWalletFromIdentifierOpts, cb) {
     if (!opts.identifier) return cb();
 
     const end = (err, ret) => {
@@ -889,7 +920,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.numberFormat Returns txp tx-build values as 'string', 'hex', or 'number' (default)
    * @returns {Object} status
    */
-  getStatus(opts, cb) {
+  getStatus(opts: GetStatusOpts, cb) {
     opts = opts || {};
 
     const status: {
@@ -1185,19 +1216,9 @@ export class WalletService implements IWalletService {
    *    - cannotXXX TODO
    * @param {string} opts.name  (name for the new access)
    */
-  addAccess(opts, cb) {
+  addAccess(opts: AddAccessOpts, cb) {
     const reply = cb;
     cb = (err, result?) => reply(toClientError('adding access', err), result);
-
-    if (!checkRequired(opts, ['copayerId', 'requestPubKey', 'signature'], cb)) return;
-    // These are stored on the copayer's new request key as given.
-    for (const field of ['requestPubKey', 'signature']) {
-      if (typeof opts[field] !== 'string') return cb(new ClientError(`Invalid ${field}`));
-    }
-    if (opts.name != null && typeof opts.name !== 'string') return cb(new ClientError('Invalid name'));
-    if (opts.restrictions != null && !WalletService._isValidRestrictions(opts.restrictions)) {
-      return cb(new ClientError('Invalid restrictions'));
-    }
 
     this.storage.fetchCopayerLookup(opts.copayerId).then(copayer => {
       if (!copayer) return cb(Errors.NOT_AUTHORIZED);
@@ -1253,21 +1274,6 @@ export class WalletService implements IWalletService {
     return true;
   }
 
-  /**
-   * Restrictions on a request key are stored but not read. They are documented as a string,
-   * and default to an empty object, so accept a string or a flat object with plain keys and
-   * primitive values. Keys must start with a letter and must not be toBSON: the BSON serializer
-   * throws on _bsontype and toBSON keys, and by then storeWalletAndUpdateCopayersLookup has
-   * already deleted the wallet's copayer lookups.
-   */
-  static _isValidRestrictions(restrictions) {
-    if (typeof restrictions === 'string') return true;
-    if (!restrictions || typeof restrictions !== 'object' || Array.isArray(restrictions)) return false;
-    return Object.entries(restrictions).every(([key, value]) =>
-      /^[A-Za-z]\w*$/.test(key) && key !== 'toBSON' && ['boolean', 'number', 'string'].includes(typeof value)
-    );
-  }
-
   static _getCopayerHash(name, xPubKey, requestPubKey) {
     return [name, xPubKey, requestPubKey].join('|');
   }
@@ -1292,21 +1298,6 @@ export class WalletService implements IWalletService {
     // all. bitcore-wallet-client's only join path (_doJoinWallet) always sends a real
     // xPubKey regardless of these two fields, so this doesn't restrict any flow this repo's
     // own client exercises - see the TSS-participant comment below for how that was confirmed.
-    if (!checkRequired(opts, ['walletId', 'name', 'requestPubKey', 'copayerSignature', 'xPubKey'], cb)) return;
-    if (!opts.name || typeof opts.name !== 'string') return cb(new ClientError('Invalid copayer name'));
-    // These are stored on the copayer as given. The signed copayer hash joins name, xPubKey and
-    // requestPubKey into one string, so the signature does not prove they are strings.
-    for (const field of ['xPubKey', 'requestPubKey', 'copayerSignature']) {
-      if (typeof opts[field] !== 'string') {
-        return cb(new ClientError(`Invalid ${field}`));
-      }
-    }
-    for (const field of ['hardwareSourcePublicKey', 'clientDerivedPublicKey', 'customData']) {
-      if (opts[field] != null && typeof opts[field] !== 'string') {
-        return cb(new ClientError(`Invalid ${field}`));
-      }
-    }
-
     opts.coin = opts.coin || Defaults.COIN;
     if (!opts.chain) {
       opts.chain = opts.coin; // chain === coin for stored clients
@@ -1422,104 +1413,10 @@ export class WalletService implements IWalletService {
    * @param {string} opts.multisigMaticInfo - Linked multisig eth wallet info
    *
    */
-  savePreferences(opts, cb) {
-    opts = opts || {};
-
-    const preferences = [
-      {
-        name: 'email',
-        isValid(value) {
-          return EmailValidator.validate(value);
-        }
-      },
-      {
-        name: 'language',
-        isValid(value) {
-          return typeof value === 'string' && value.length == 2;
-        }
-      },
-      {
-        name: 'unit',
-        isValid(value) {
-          return typeof value === 'string' && ['btc', 'bit'].includes(value.toLowerCase());
-        }
-      },
-      {
-        name: 'tokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('eth', 'mainnet', x));
-        }
-      },
-      {
-        name: 'multisigEthInfo',
-        isValid(value) {
-          return (
-            Array.isArray(value) &&
-            value.every(x => Validation.validateAddress('eth', 'mainnet', x.multisigContractAddress))
-          );
-        }
-      },
-      {
-        name: 'maticTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('matic', 'mainnet', x));
-        }
-      },
-      {
-        name: 'multisigMaticInfo',
-        isValid(value) {
-          return (
-            Array.isArray(value) &&
-            value.every(x => Validation.validateAddress('matic', 'mainnet', x.multisigContractAddress))
-          );
-        }
-      },
-      {
-        name: 'opTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('op', 'mainnet', x));
-        }
-      },
-      {
-        name: 'baseTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('base', 'mainnet', x));
-        }
-      },
-      {
-        name: 'arbTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('arb', 'mainnet', x));
-        }
-      },
-      {
-        name: 'arcTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(address =>
-            Validation.validateAddress('arc', 'mainnet', address) &&
-            address.toLowerCase() !== Constants.ARC.USDC_CONTRACT_ADDRESS);
-        }
-      },
-      {
-        name: 'solTokenAddresses',
-        isValid(value) {
-          return Array.isArray(value) && value.every(x => Validation.validateAddress('sol', 'mainnet', x));
-        }
-      },
-    ];
-
-    opts = _.pick(opts, preferences.map(p => p.name));
-    try {
-      for (const preference of preferences) {
-        const value = opts[preference.name];
-        if (!value) continue;
-        if (!preference.isValid(value)) {
-          throw new Error('Invalid ' + preference.name);
-        }
-      }
-    } catch (ex) {
-      return cb(new ClientError(ex));
-    }
+  savePreferences(opts: SavePreferencesOpts, cb) {
+    // Unknown keys are dropped here rather than rejected, so callers may pass a wider object.
+    const input = opts || {};
+    opts = Object.fromEntries(PREFERENCE_NAMES.filter(name => name in input).map(name => [name, input[name]]));
 
     this.getWallet({}, (err, wallet: Wallet) => {
       if (err) return cb(err);
@@ -1724,7 +1621,7 @@ export class WalletService implements IWalletService {
    * @param {Boolean} opts.noCashAddr (do not use cashaddr, only for backwards compat)
    * @returns {Address} address
    */
-  createAddress(opts, cb) {
+  createAddress(opts: CreateAddressOpts, cb) {
     opts = opts || {};
 
     const createNewAddress = (wallet, cb) => {
@@ -2088,19 +1985,14 @@ export class WalletService implements IWalletService {
   /**
    * Returns list of UTXOs
    * @param {Object} opts
-   * @param {Array} [opts.addresses] - List of addresses. options. only one address is supported
+   * @param {Array} [opts.addresses] - A single address to look up instead of the wallet's own addresses.
    * @returns {Array} utxos - List of UTXOs.
    */
-  getUtxos(opts, cb) {
+  getUtxos(opts: GetUtxosOpts, cb) {
     opts = opts || {};
 
-    if (opts.coin) {
-      return cb(new ClientError('coins option no longer supported'));
-    }
-
-    if (opts.addresses) {
-      if (opts.addresses.length > 1) return cb(new ClientError('Addresses option only support 1 address'));
-
+    const { addresses } = opts;
+    if (addresses) {
       this.getWallet({}, (err, wallet: Wallet) => {
         if (err) return cb(err);
         console.log('wallet:', wallet.chain, wallet.network);
@@ -2109,7 +2001,7 @@ export class WalletService implements IWalletService {
           return cb(new Error('Could not get blockchain explorer instance'));
         }
 
-        const address = opts.addresses[0];
+        const [address] = addresses;
         const A = Bitcore_[wallet.chain].Address;
         let addrObj: { network?: { name?: string } } = {};
         try {
@@ -2142,7 +2034,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txId - the transaction id.
    * @returns {Obejct} coins - Inputs and Outputs of the transaction.
    */
-  getCoinsForTx(opts, cb) {
+  getCoinsForTx(opts: GetCoinsForTxOpts, cb) {
     this.getWallet({}, (err, wallet: Wallet) => {
       if (!ChainService.isUTXOChain(wallet.chain)) {
         // this prevents old BWC clients to break
@@ -2169,24 +2061,18 @@ export class WalletService implements IWalletService {
    * @returns {Object} balance - Total amount & locked amount.
    */
 
-  getBalance(opts, cb) {
+  getBalance(opts: GetBalanceOpts, cb) {
     opts = opts || {};
 
-    if (opts.coin) {
-      return cb(new ClientError('coin is not longer supported in getBalance'));
-    }
-    let wallet = opts.wallet;
-
-    const setWallet = cb1 => {
-      if (wallet) return cb1();
-      this.getWallet({}, (err, ret) => {
+    const withWallet = (next: (wallet: Wallet) => void) => {
+      if (opts.wallet) return next(opts.wallet);
+      this.getWallet({}, (err, wallet: Wallet) => {
         if (err) return cb(err);
-        wallet = ret;
-        return cb1(null, wallet);
+        return next(wallet);
       });
     };
 
-    setWallet(() => {
+    withWallet(wallet => {
       if (!wallet.isComplete()) {
         const emptyBalance = {
           totalAmount: 0,
@@ -2212,23 +2098,9 @@ export class WalletService implements IWalletService {
    * @param {string} opts.time - Date or time accepted by the bitcore-node API.
    * @returns {Object} balance - The chain-state provider balance at the requested time.
    */
-  getBalanceAtTime(opts, cb) {
-    opts = opts || {};
-    if (!opts.time) {
-      return cb(new ClientError('time is required in getBalanceAtTime'));
-    }
-    let wallet = opts.wallet;
-
-    const setWallet = cb1 => {
-      if (wallet) return cb1();
-      this.getWallet({}, (err, ret) => {
-        if (err) return cb(err);
-        wallet = ret;
-        return cb1(null, wallet);
-      });
-    };
-
-    setWallet(() => {
+  getBalanceAtTime(opts: GetBalanceAtTimeOpts, cb) {
+    this.getWallet({}, (err, wallet: Wallet) => {
+      if (err) return cb(err);
       if (!wallet.isComplete()) {
         return cb(null, { confirmed: 0, unconfirmed: 0, balance: 0 });
       }
@@ -2255,7 +2127,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.from - Optional. Specify the sender ETH address.
    * @returns {Object} sendMaxInfo
    */
-  getSendMaxInfo(opts, cb) {
+  getSendMaxInfo(opts: GetSendMaxInfoOpts, cb) {
     opts = opts || {};
 
     this.getWallet({}, (err, wallet: Wallet) => {
@@ -2274,7 +2146,7 @@ export class WalletService implements IWalletService {
           return cb(new ClientError('Invalid fee level. Valid values are ' + feeLevels.map(lvl => lvl.name).join(', ')));
       }
 
-      if (Utils.isNumber(opts.feePerKb)) {
+      if (opts.feePerKb != null && Utils.isNumber(opts.feePerKb)) {
         if (opts.feePerKb < Defaults.MIN_FEE_PER_KB || opts.feePerKb > Defaults.MAX_FEE_PER_KB[wallet.chain])
           return cb(new ClientError('Invalid fee per KB'));
       }
@@ -2333,7 +2205,7 @@ export class WalletService implements IWalletService {
     }
   }
 
-  async estimatePriorityFee(opts: { chain: string; network: string; percentile?: number }) {
+  async estimatePriorityFee(opts: EstimatePriorityFeeOpts) {
     try {
       const bc = this._getBlockchainExplorer(opts.chain, opts.network);
       if (!bc) throw new Error('Could not get blockchain explorer instance');
@@ -2351,19 +2223,7 @@ export class WalletService implements IWalletService {
    * Returns fee levels for the current state of the network.
    * @returns {Object} feeLevels - A list of fee levels & associated amount per kB in satoshi.
    */
-  getFeeLevels(opts: {
-    /**
-     * @deprecated Use chain instead. Legacy wallets use coin
-     * The coin to estimate fee levels from.
-     */
-    coin?: string;
-    /** The chain to estimate fee levels from. Optional because legacy wallets don't have chain */
-    chain?: string;
-    /** Network to estimate fee levels from. */
-    network?: string;
-    /** The transaction type for fee calculation (EVM only) */
-    txType?: string;
-  }, cb) {
+  getFeeLevels(opts: GetFeeLevelsOpts, cb) {
     opts = opts || {};
 
     opts.chain = opts.chain || Defaults.CHAIN;
@@ -2733,7 +2593,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  getNonce(opts) {
+  getNonce(opts: GetNonceOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || opts.coin || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2747,7 +2607,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  estimateGas(opts) {
+  estimateGas(opts: EstimateGasOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || opts.coin || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2761,7 +2621,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  getMultisigContractInstantiationInfo(opts) {
+  getMultisigContractInstantiationInfo(opts: MultisigInstantiationInfoOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2775,7 +2635,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  getMultisigContractInfo(opts) {
+  getMultisigContractInfo(opts: MultisigContractInfoOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2789,7 +2649,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  getTokenContractInfo(opts) {
+  getTokenContractInfo(opts: TokenContractInfoOpts) {
     const bc = this._getBlockchainExplorer(opts.chain || Defaults.EVM_CHAIN, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2813,10 +2673,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.spenderAddress - Spender contract address
    * @returns {Promise<number>} Token allowance amount
    */
-  getTokenAllowance(opts) {
-    if (!checkRequired(opts, ['chain', 'network', 'tokenAddress', 'ownerAddress', 'spenderAddress'])) {
-      return Promise.reject(new ClientError('getTokenAllowance request missing arguments'));
-    }
+  getTokenAllowance(opts: TokenAllowanceOpts) {
     const bc = this._getBlockchainExplorer(opts.chain, opts.network);
     return new Promise((resolve, reject) => {
       if (!bc) return reject(new Error('Could not get blockchain explorer instance'));
@@ -2931,7 +2788,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  createTx(opts, cb) {
+  createTx(opts: CreateTxRequest, cb) {
     this._createTx(opts, (err, txp) => {
       if (err) return cb(err);
       if (opts.numberFormat) {
@@ -2994,28 +2851,6 @@ export class WalletService implements IWalletService {
    */
   private _createTx(opts, cb) {
     opts = opts ? _.clone(opts) : {};
-
-    const { outputs, sendMax } = opts;
-    if (!Array.isArray(outputs) || outputs.length === 0) {
-      return cb(new ClientError('No outputs were specified'));
-    }
-
-    for (const [index, output] of outputs.entries()) {
-      if (!Utils.isPlainObject(output)) {
-        return cb(new ClientError(`Invalid output #${index + 1}`));
-      }
-      const { toAddress, script, amount } = output;
-      if (script != null && typeof script !== 'string') {
-        return cb(Errors.SCRIPT_TYPE);
-      }
-      // The chain validates script contents, and sendMax fills in the amount later.
-      if (!(typeof toAddress === 'string' || (toAddress == null && script))) {
-        return cb(new ClientError(`Invalid destination in output #${index + 1}`));
-      }
-      if (!((sendMax && amount == null) || typeof amount === 'number' || typeof amount === 'string')) {
-        return cb(new ClientError('Invalid amount'));
-      }
-    }
 
     const checkTxpAlreadyExists = (txProposalId, cb) => {
       if (!txProposalId) return cb();
@@ -3290,7 +3125,7 @@ export class WalletService implements IWalletService {
   }
 
 
-  publishTx(opts, cb) {
+  publishTx(opts: PublishTxOpts, cb) {
     this._publishTx(opts, (err, txp) => {
       if (err) return cb(err);
       if (opts.numberFormat) {
@@ -3307,9 +3142,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.proposalSignature - S(raw tx). Used by other copayers to verify the proposal.
    * @param {Boolean} [opts.noCashAddr] - do not use cashaddress for bch
    */
-  private _publishTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId', 'proposalSignature'], cb)) return;
-
+  private _publishTx(opts: PublishTxOpts, cb) {
     this._runLocked(cb, cb => {
       this.getWallet({}, (err, wallet: Wallet) => {
         if (err) return cb(err);
@@ -3395,7 +3228,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txProposalId - The tx proposal id.
    * @returns {Object} txProposal
    */
-  getTx(opts, cb: (err: any, txp?: TxProposal) => void) {
+  getTx(opts: TxProposalRef, cb: (err: any, txp?: TxProposal) => void) {
     // the tx and its note are both completed from the wallet, so read it once
     this.storage.fetchWallet(this.walletId, (err, wallet) => {
       if (err) return cb(err);
@@ -3422,9 +3255,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txid - The tx blockchain id.
    * @returns {Object} txProposal
    */
-  getTxByHash(opts, cb) {
-    if (!checkRequired(opts, 'txid', cb)) return;
-
+  getTxByHash(opts: GetTxByHashOpts, cb) {
     // Scoped to this.walletId: the global storage.fetchTxByHash
     // would return any wallet's TxProposal for a known txid, disclosing a
     // foreign wallet's proposal data to any authenticated copayer. The
@@ -3453,11 +3284,9 @@ export class WalletService implements IWalletService {
    * Edit note associated to a txid.
    * @param {Object} opts
    * @param {string} opts.txid - The txid of the tx on the blockchain.
-   * @param {string} opts.body - The contents of the note.
+   * @param {string|null} [opts.body] - The contents of the note. Null or absent clears it.
    */
-  editTxNote(opts, cb) {
-    if (!checkRequired(opts, 'txid', cb)) return;
-
+  editTxNote(opts: EditTxNoteOpts, cb) {
     this._runLocked(cb, cb => {
       this.storage.fetchTxNote(this.walletId, opts.txid, (err, note) => {
         if (err) return cb(err);
@@ -3485,17 +3314,16 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.txid - The txid associated with the note.
    */
-  getTxNote(opts, cb) {
-    if (!checkRequired(opts, 'txid', cb)) return;
+  getTxNote(opts: TxNoteRef, cb) {
     this.storage.fetchTxNote(this.walletId, opts.txid, cb);
   }
 
   /**
    * Get tx notes.
    * @param {Object} opts
-   * @param {string} opts.minTs[=0] - The start date used to filter notes.
+   * @param {number} [opts.minTs] - Return only notes edited at or after this time, in seconds.
    */
-  getTxNotes(opts, cb) {
+  getTxNotes(opts: GetTxNotesOpts, cb) {
     opts = opts || {};
     this.storage.fetchTxNotes(this.walletId, opts, cb);
   }
@@ -3536,9 +3364,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txProposalId - The tx id.
    * @return {undefined}
    */
-  removePendingTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId'], cb)) return;
-
+  removePendingTx(opts: TxProposalRef, cb) {
     this._runLocked(cb, cb => {
       this.getTx(
         {
@@ -3590,9 +3416,7 @@ export class WalletService implements IWalletService {
    * @param {string} [opts.network = 'livenet'] - The Bitcoin network for this transaction.
    * @param {string} opts.rawTx - Raw tx data.
    */
-  broadcastRawTx(opts, cb) {
-    if (!checkRequired(opts, ['network', 'rawTx'], cb)) return;
-
+  broadcastRawTx(opts: BroadcastRawTxOpts, cb) {
     opts.chain = opts.chain || opts.coin || Defaults.COIN;
     if (!Utils.checkValueInCollection(opts.chain, Constants.CHAINS)) return cb(new ClientError('Invalid chain'));
 
@@ -3615,13 +3439,12 @@ export class WalletService implements IWalletService {
    * Sign a transaction proposal.
    * @param {Object} opts
    * @param {string} opts.txProposalId - The identifier of the transaction.
-   * @param {string} opts.signatures - The signatures of the inputs of this tx for this copayer (in appearance order)
+   * @param {TxSignature[]} opts.signatures - Serialized signatures, or structured EVM signatures. The signatures of the inputs of this tx for this copayer (in appearance order)
    * @param {string} opts.maxTxpVersion - Client's maximum supported txp version
    * @param {boolean} opts.supportBchSchnorr - indication whether to use schnorr for signing tx
    * @param {string} opts.numberFormat - Optional. If specified, the tx proposal will ensure the numbers are in the format specified (e.g. 'string'). This is to ensure precision handling matches the client's
    */
-  signTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId', 'signatures'], cb)) return;
+  signTx(opts: SignTxOpts, cb) {
     opts.maxTxpVersion = opts.maxTxpVersion || 3;
 
     this.getWallet({}, (err, wallet: Wallet) => {
@@ -3758,7 +3581,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  prepareTx(opts, cb) {
+  prepareTx(opts: PrepareTxOpts, cb) {
     this._prepareTx(opts, (err, txp) => {
       if (err) return cb(err);
       if (opts.numberFormat) {
@@ -3775,9 +3598,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.txProposalId - The identifier of the transaction.
    */
-  private _prepareTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId'], cb)) return;
-
+  private _prepareTx(opts: PrepareTxOpts, cb) {
     this._runLocked(cb, cb => {
       this.getWallet({}, (err, wallet: Wallet) => {
         if (err) return cb(err);
@@ -3864,9 +3685,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.txProposalId - The identifier of the transaction.
    */
-  broadcastTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId'], cb)) return;
-
+  broadcastTx(opts: TxProposalRef, cb) {
     this.getWallet({}, (err, wallet: Wallet) => {
       if (err) return cb(err);
 
@@ -3941,9 +3760,7 @@ export class WalletService implements IWalletService {
    * @param {string} opts.txProposalId - The identifier of the transaction.
    * @param {string} [opts.reason] - A message to other copayers explaining the rejection.
    */
-  rejectTx(opts, cb) {
-    if (!checkRequired(opts, ['txProposalId'], cb)) return;
-
+  rejectTx(opts: RejectTxOpts, cb) {
     this.getTx(
       {
         txProposalId: opts.txProposalId
@@ -4005,11 +3822,12 @@ export class WalletService implements IWalletService {
    * @param {'number'|'string'|'hex'|'bigint'} opts.numberFormat The format to return numbers in. Not ALL numbers - just certain ones that are needed for tx building/verifying by the client.
    * @param cb
    */
-  async getPendingTxs(opts, cb) {
+  async getPendingTxs(opts: GetPendingTxsOpts, cb) {
     this._getPendingTxs(opts, (err, txps: ITxProposal[]) => {
       if (err) return cb(err);
-      if (opts.numberFormat) {
-        const formattedTxps = txps.map(t => TxProposal.formatNumbers(t, opts.numberFormat));
+      const { numberFormat } = opts;
+      if (numberFormat) {
+        const formattedTxps = txps.map(t => TxProposal.formatNumbers(t, numberFormat));
         return cb(null, formattedTxps);
       }
       return cb(null, txps);
@@ -4026,7 +3844,7 @@ export class WalletService implements IWalletService {
    * @param {String} opts.numberFormat Return numbers as format. 'number' (default), 'hex', or 'string'
    * @returns {TxProposal[]} Transaction proposal.
    */
-  private async _getPendingTxs(opts, cb: (err: any, txps?: ITxProposal[]) => void) {
+  private async _getPendingTxs(opts: GetPendingTxsOpts, cb: (err: any, txps?: ITxProposal[]) => void) {
     if (opts.multisigContractAddress) {
       try {
         const multisigTxpsInfo = await this.getMultisigTxpsInfo(opts);
@@ -4116,7 +3934,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts.minTs (optional) - default 0.
    * @returns {Notification[]} Notifications
    */
-  getNotifications(opts, cb) {
+  getNotifications(opts: GetNotificationsOpts, cb) {
     opts = opts || {};
 
     this.getWallet({}, (err, wallet: Wallet) => {
@@ -4636,13 +4454,7 @@ export class WalletService implements IWalletService {
    * @param opts
    * @param cb
    */
-  createAdvert(opts, cb) {
-    opts = opts ? _.clone(opts) : {};
-
-    // Usually do error checking on preconditions
-    if (!checkRequired(opts, ['title'], cb)) {
-      return;
-    }
+  createAdvert(opts: CreateAdvertOpts, cb) {
     // Check if ad exists already
 
     const checkIfAdvertExistsAlready = (adId, cb) => {
@@ -4696,7 +4508,7 @@ export class WalletService implements IWalletService {
    * @param opts.adId - adId of advert to get
    * @param cb
    */
-  getAdvert(opts, cb) {
+  getAdvert(opts: AdvertRef, cb) {
     this.storage.fetchAdvert(opts.adId, (err, advert) => {
       if (err) return cb(err);
       return cb(null, advert);
@@ -4720,7 +4532,7 @@ export class WalletService implements IWalletService {
    * @param opts.country
    * @param cb
    */
-  getAdvertsByCountry(opts, cb) {
+  getAdvertsByCountry(opts: AdvertsByCountryOpts, cb) {
     this.storage.fetchAdvertsByCountry(opts.country, (err, adverts) => {
       if (err) return cb(err);
       return cb(null, adverts);
@@ -4750,13 +4562,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  removeAdvert(opts, cb) {
-    opts = opts ? _.clone(opts) : {};
-
-    // Usually do error checking on preconditions
-    if (!checkRequired(opts, ['adId'], cb)) {
-      throw new Error('adId is missing');
-    }
+  removeAdvert(opts: AdvertRef, cb) {
     // Check if ad exists already
 
     const checkIfAdvertExistsAlready = (adId, cb) => {
@@ -4786,26 +4592,14 @@ export class WalletService implements IWalletService {
     );
   }
 
-  activateAdvert(opts, cb) {
-    opts = opts ? _.clone(opts) : {};
-    // Usually do error checking on preconditions
-    if (!checkRequired(opts, ['adId'], cb)) {
-      throw new Error('adId is missing');
-    }
-
+  activateAdvert(opts: AdvertRef, cb) {
     this.storage.activateAdvert(opts.adId, (err, result) => {
       if (err) return cb(err);
       return cb(null, result);
     });
   }
 
-  deactivateAdvert(opts, cb) {
-    opts = opts ? _.clone(opts) : {};
-    // Usually do error checking on preconditions
-    if (!checkRequired(opts, ['adId'], cb)) {
-      throw new Error('adId is missing');
-    }
-
+  deactivateAdvert(opts: AdvertRef, cb) {
     this.storage.deactivateAdvert(opts.adId, (err, result) => {
       if (err) return cb(err);
       return cb(null, result);
@@ -5073,13 +4867,14 @@ export class WalletService implements IWalletService {
    * @param {Number} opts.includeExtendedInfo[=false] - Include all inputs/outputs for every tx.
    * @returns {TxProposal[]} Transaction proposals, newer first unless opts.reverse is set
    */
-  getTxHistory(opts, cb) {
+  getTxHistory(opts: GetTxHistoryOpts, cb) {
     opts = opts || {};
 
     // 50 is accepted by insight.
     // TODO move it to a bigger number with v8 is fully deployed
-    opts.limit = !Utils.isNumber(opts.limit) ? 50 : Number(opts.limit);
-    if (opts.limit > Defaults.HISTORY_LIMIT) return cb(Errors.HISTORY_LIMIT_EXCEEDED);
+    const limit = !Utils.isNumber(opts.limit) ? 50 : Number(opts.limit);
+    opts.limit = limit;
+    if (limit > Defaults.HISTORY_LIMIT) return cb(Errors.HISTORY_LIMIT_EXCEEDED);
 
     this.getWallet({}, (err, wallet: Wallet) => {
       if (err) return cb(err);
@@ -5092,12 +4887,12 @@ export class WalletService implements IWalletService {
       if (!bc) return cb(new Error('Could not get blockchain explorer instance'));
 
       const from = opts.skip || 0;
-      const to = from + opts.limit;
+      const to = from + limit;
 
       async.waterfall(
         [
           next => {
-            this.getTxHistoryV8(bc, wallet, opts, from, opts.limit, next);
+            this.getTxHistoryV8(bc, wallet, opts, from, limit, next);
           },
           (txs: { items: Array<{ time: number }> }, next) => {
             if (!txs || !txs.items?.length) {
@@ -5269,7 +5064,14 @@ export class WalletService implements IWalletService {
           return inactiveCounter < gap;
         },
         next => {
-          const address = derivator.derive();
+          // Deriving past the last non-hardened index throws. Activity can move the scan there from any
+          // start index, so the error ends the scan like any other instead of escaping the callbacks.
+          let address: Address;
+          try {
+            address = derivator.derive();
+          } catch (err) {
+            return next(err);
+          }
 
           opts.bc.getAddressActivity(address.address, (err, activity) => {
             if (err) return next(err);
@@ -5321,9 +5123,15 @@ export class WalletService implements IWalletService {
           if (step > 1) {
             this.logd('Deriving addresses for scan steps gaps DERIVATOR:' + derivator.id);
 
-            let addr;
-            while ((addr = derivator.getSkippedAddress?.())) {
-              addresses.push(addr);
+            // Skipped paths lie below the last address derived, so they are in range, but a derivation
+            // error here would escape the callbacks just the same.
+            try {
+              let addr;
+              while ((addr = derivator.getSkippedAddress?.())) {
+                addresses.push(addr);
+              }
+            } catch (err) {
+              return next(err);
             }
             // this.logi(i + ' addresses were added.');
           }
@@ -5343,7 +5151,7 @@ export class WalletService implements IWalletService {
    * @param {Boolean} opts.includeCopayerBranches (defaults to false)
    * @param {Number} opts.startIdx (optional) address derivation path start index (support agents only)
    */
-  startScan(opts, cb) {
+  startScan(opts: StartScanOpts, cb) {
     const scanFinished = err => {
       const data = {
         result: err ? 'error' : 'success',
@@ -5453,8 +5261,7 @@ export class WalletService implements IWalletService {
    * @param {string} [opts.platform] - The platform associated with this token.
    * @param {string} [opts.walletId] - The walletId associated with this token.
    */
-  pushNotificationsSubscribe(opts, cb) {
-    if (!checkRequired(opts, ['token'], cb)) return;
+  pushNotificationsSubscribe(opts: PushNotificationsSubscribeOpts, cb) {
     const sub = PushNotificationSub.create({
       copayerId: this.copayerId,
       token: opts.token,
@@ -5474,9 +5281,7 @@ export class WalletService implements IWalletService {
    * @param {string} [opts.platform] - The platform associated with this token.
    * @param {string} [opts.walletId] - The walletId associated with this token.
    */
-  pushNotificationsBrazeSubscribe(opts, cb) {
-    if (!checkRequired(opts, ['externalUserId'], cb)) return;
-
+  pushNotificationsBrazeSubscribe(opts: PushNotificationsBrazeSubscribeOpts, cb) {
     const sub = PushNotificationSub.create({
       copayerId: this.copayerId,
       externalUserId: opts.externalUserId,
@@ -5493,9 +5298,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.token - The token representing the app/device.
    */
-  pushNotificationsUnsubscribe(opts, cb) {
-    if (!checkRequired(opts, ['token'], cb)) return;
-
+  pushNotificationsUnsubscribe(opts: PushNotificationsUnsubscribeOpts, cb) {
     this.storage.removePushNotificationSub(this.copayerId, opts.token, cb);
   }
 
@@ -5504,9 +5307,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.externalUserId - The token representing the app/device. // Braze
    */
-  pushNotificationsBrazeUnsubscribe(opts, cb) {
-    if (!checkRequired(opts, ['externalUserId'], cb)) return;
-
+  pushNotificationsBrazeUnsubscribe(opts: PushNotificationsBrazeUnsubscribeOpts, cb) {
     this.storage.removePushNotificationBrazeSub(this.copayerId, opts.externalUserId, cb);
   }
 
@@ -5514,22 +5315,10 @@ export class WalletService implements IWalletService {
    * Subscribe this copayer to the specified tx to get a notification when the tx confirms.
    * @param {Object} opts
    * @param {string|string[]} opts.txid - A 64-digit hex transaction ID with an optional 0x prefix, or a bounded array of IDs.
+   * @param {number|string} [opts.amount] - Shown in the confirmation notification.
    */
-  txConfirmationSubscribe(opts, cb) {
-    if (!checkRequired(opts, ['txid'], cb)) return;
-
-    const txids = Array.isArray(opts.txid) ? opts.txid : [opts.txid];
-    if (!txids.length || txids.length > Defaults.MAX_TX_CONFIRMATION_SUBS_PER_REQUEST) {
-      return cb(new ClientError(`Provide between 1 and ${Defaults.MAX_TX_CONFIRMATION_SUBS_PER_REQUEST} transaction IDs.`));
-    }
-
-    const uniqueTxids = new Set<string>();
-    for (const txid of txids) {
-      if (typeof txid !== 'string' || !/^(?:0x)?[0-9a-f]{64}$/i.test(txid)) {
-        return cb(new ClientError('Invalid transaction ID.'));
-      }
-      uniqueTxids.add(txid);
-    }
+  txConfirmationSubscribe(opts: TxConfirmationSubscribeOpts, cb) {
+    const uniqueTxids = new Set(Array.isArray(opts.txid) ? opts.txid : [opts.txid]);
 
     async.eachSeries([...uniqueTxids], (txid, next) => {
       const sub = TxConfirmationSub.create({
@@ -5549,9 +5338,7 @@ export class WalletService implements IWalletService {
    * @param {Object} opts
    * @param {string} opts.txid - The txid of the tx to be notified of.
    */
-  txConfirmationUnsubscribe(opts, cb) {
-    if (!checkRequired(opts, ['txid'], cb)) return;
-
+  txConfirmationUnsubscribe(opts: TxConfirmationRef, cb) {
     this.storage.removeTxConfirmationSub(this.copayerId, opts.txid, cb);
   }
 
@@ -5649,7 +5436,7 @@ export class WalletService implements IWalletService {
    * @param {String} opts.tokenAddress (optional) - Token address
    * @returns {Boolean}
    */
-  clearWalletCache(opts): Promise<boolean> {
+  clearWalletCache(opts: ClearWalletCacheOpts): Promise<boolean> {
     return new Promise(resolve => {
       const cacheKey = this.walletId + (opts.tokenAddress ? '-' + opts.tokenAddress : '');
       this.storage.clearWalletCache(cacheKey, () => {
@@ -5658,7 +5445,7 @@ export class WalletService implements IWalletService {
     });
   }
 
-  async getFlags(opts: { account: number }) {
+  async getFlags(opts: GetFlagsOpts) {
     try {
       const wallet = await util.promisify(this.getWallet).call(this, {});
       if (wallet.chain !== 'xrp') throw new Error('Flags are only supported for XRP wallets');
@@ -6054,30 +5841,3 @@ export const UPGRADES = {
 } as const;
 
 type Upgrade = typeof UPGRADES[keyof typeof UPGRADES];
-
-export interface JoinWalletOpts {
-  /** The wallet id. */
-  walletId: string;
-  /** The expected coin for this wallet (btc, bch, eth, doge, ltc). Default: btc */
-  coin?: string;
-  /** The expected chain for this wallet (btc, bch, eth, doge, ltc). Default: btc */
-  chain?: string;
-  /** The copayer name. */
-  name: string;
-  /** Extended Public Key for this copayer */
-  xPubKey: string;
-  /** Public key from a hardware device for this copayer */
-  hardwareSourcePublicKey?: string;
-  /** Public key from the client for this wallet */
-  clientDerivedPublicKey?: string;
-  /** Public Key used to check requests from this copayer. */
-  requestPubKey: string;
-  /** Signature proving knowledge of the wallet secret for this copayer. */
-  copayerSignature: string;
-  /** Custom data for this copayer. */
-  customData?: string;
-  /** Simulate the action but do not change server state. */
-  dryRun?: boolean;
-  /** The chain used for TSS key generation. */
-  tssKeygenChain?: string;
-};

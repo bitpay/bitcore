@@ -4,10 +4,12 @@ import * as chai from 'chai';
 import 'chai/register-should';
 import util from 'util';
 import assert from 'assert';
+import crypto from 'crypto';
 import sinon from 'sinon';
 import http from 'http';
 import request from 'request';
 import supertest from 'supertest';
+import express from 'express';
 import * as CWC from '@bitpay-labs/crypto-wallet-core';
 import { ChainService } from '../../src/lib/chain/index';
 import config from '../../src/config';
@@ -21,9 +23,13 @@ import { BCHAddressTranslator } from '../../src/lib/bchaddresstranslator';
 import * as TestData from '../testdata';
 import helpers from './helpers';
 import { ClientError } from '../../src/lib/errors/clienterror';
+import { TxProposal } from '../../src/lib/model/txproposal';
 import { ExpressApp } from '../../src/lib/expressapp';
+import { ApiErrorHelper } from '../../src/lib/routes/helpers/error';
+import { registerTransactionRoutes } from '../../src/lib/routes/transactions';
+import { MAX_SCAN_START_INDEX } from '../../src/lib/validators/maintenance';
 import { ERC20Abi } from '../../src/lib/chain/eth/abi-erc20';
-import { type JoinWalletOpts } from '../../src/lib/server';
+import { type JoinWalletOpts } from '../../src/types/wallets';
 
 const should = chai.should();
 config.moralis = config.moralis ?? {
@@ -320,6 +326,72 @@ describe('Wallet service', function() {
       ad.isAdActive.should.equal(true);
       ad.isTesting.should.equal(false);
     });
+
+    it('should store fields the creator omitted as null and ignore appVersion', async function() {
+      const { linkUrl: _omitted, ...opts } = adOpts;
+      await util.promisify(server.createAdvert).call(server, { ...opts, appVersion: '1.0.0' });
+
+      const doc = await server.storage.db.collection(Storage.collections.ADVERTISEMENTS).findOne({ advertisementId: '123' });
+      should.equal(doc.linkUrl, null);
+      should.equal(doc.appVersion, null);
+      doc.title.should.equal('title');
+    });
+
+    it('should refuse an advert whose adId already exists with AD_ALREADY_EXISTS', async function() {
+      await util.promisify(server.createAdvert).call(server, adOpts);
+
+      const fetchAdvert = server.storage.fetchAdvert.bind(server.storage);
+      const lookup = sinon.stub(server.storage, 'fetchAdvert');
+      const storeAdvert = sinon.spy(server.storage, 'storeAdvert');
+      let error;
+      try {
+        // The refusal reaches the createAdvert callback or is thrown from the lookup's callback. Both
+        // settle this promise; the first error wins.
+        error = await new Promise(resolve => {
+          lookup.callsFake((adId, cb) =>
+            fetchAdvert(adId, (...args) => {
+              try {
+                cb(...args);
+              } catch (err) {
+                resolve(err);
+              }
+            })
+          );
+          server.createAdvert({ ...adOpts, adId: '123', advertisementId: '456', title: 'duplicate' }, err => resolve(err));
+        });
+      } finally {
+        lookup.restore();
+        storeAdvert.restore();
+      }
+
+      should.exist(error);
+      error.code.should.equal('AD_ALREADY_EXISTS');
+      lookup.calledOnceWith('123').should.equal(true);
+      storeAdvert.called.should.equal(false);
+      should.not.exist(await util.promisify(server.getAdvert).call(server, { adId: '456' }));
+      const ad = await util.promisify(server.getAdvert).call(server, { adId: '123' });
+      ad.should.deep.include({ advertisementId: '123', title: 'title', name: 'name' });
+    });
+
+    for (const action of ['activateAdvert', 'deactivateAdvert']) {
+      it(`should retrieve the untitled advert that ${action} stores for an unknown id`, async function() {
+        // The test cleanup leaves the advertisements collection alone, so a fixed id could already exist.
+        const adId = `unknown-${crypto.randomUUID()}`;
+        const adverts = server.storage.db.collection(Storage.collections.ADVERTISEMENTS);
+        should.not.exist(await adverts.findOne({ advertisementId: adId }));
+
+        await util.promisify(server[action]).call(server, { adId });
+
+        const doc = await adverts.findOne({ advertisementId: adId });
+        should.exist(doc);
+        doc.should.not.have.property('title');
+        const ad = await util.promisify(server.getAdvert).call(server, { adId });
+        ad.advertisementId.should.equal(adId);
+        should.equal(ad.title, undefined);
+        ad.isAdActive.should.equal(action === 'activateAdvert');
+        ad.isTesting.should.equal(action !== 'activateAdvert');
+      });
+    }
   });
 
   describe('Session management (#login, #logout, #authenticate)', function() {
@@ -404,41 +476,7 @@ describe('Wallet service', function() {
       server = new WalletService();
     });
 
-    describe('scalar validation', function() {
-      for (const field of ['chain', 'coin', 'network']) {
-        for (const value of [1, true, ['testnet'], {}, 0, false]) {
-          it(`should reject ${field}=${JSON.stringify(value)} before accessing storage`, async function() {
-            const opts = {
-              id: 'invalid-scalar-wallet',
-              name: 'my wallet',
-              m: 1,
-              n: 1,
-              pubKey: TestData.keyPair.pub,
-              chain: 'btc',
-              [field]: value
-            };
-            const callback = sinon.spy();
-            const fetchWallet = sinon.spy(server.storage, 'fetchWallet');
-            const storeWallet = sinon.spy(server.storage, 'storeWallet');
-
-            await new Promise<void>((resolve, reject) => {
-              server.createWallet(opts, (...args) => {
-                callback(...args);
-                resolve();
-              }).catch(reject);
-            });
-
-            sinon.assert.calledOnce(callback);
-            should.exist(callback.firstCall.args[0]);
-            callback.firstCall.args[0].should.be.instanceof(ClientError);
-            should.not.exist(callback.firstCall.args[1]);
-            sinon.assert.notCalled(fetchWallet);
-            sinon.assert.notCalled(storeWallet);
-            (await server.storage.db.collection('wallets').countDocuments({})).should.equal(0);
-          });
-        }
-      }
-
+    describe('scalar defaults', function() {
       for (const value of [undefined, null, '']) {
         it(`should preserve defaults for ${JSON.stringify(value)} scalar options`, async function() {
           const opts = {
@@ -557,13 +595,16 @@ describe('Wallet service', function() {
         response.statusCode.should.equal(200);
       });
 
-      it('should reject non-integer copayer counts without storing a wallet', async function() {
-        for (const counts of [{ m: '1', n: 1 }, { m: 1, n: '1' }, { m: 1.5, n: 2 }, { m: [1], n: [1] }]) {
+      it('should reject invalid copayer counts without storing a wallet', async function() {
+        for (const [counts, message] of [
+          [{ m: '1', n: 1 }, 'Invalid m'],
+          [{ m: 1, n: '1' }, 'Invalid n'],
+          [{ m: [1], n: [1] }, 'Invalid m'],
+          [{ m: 1.5, n: 2 }, 'Invalid combination of required copayers / total copayers']
+        ] as const) {
           const response = await postWallet(counts);
           response.statusCode.should.equal(400);
-          response.body.should.deep.equal({
-            code: 'BADREQUEST', message: 'Invalid combination of required copayers / total copayers'
-          });
+          response.body.should.deep.equal({ code: 'BADREQUEST', message });
         }
         (await helpers.getStorage().db.collection('wallets').countDocuments({})).should.equal(0);
 
@@ -743,21 +784,6 @@ describe('Wallet service', function() {
       server.createWallet(opts, function(err, walletId) {
         should.not.exist(err);
         should.exist(walletId);
-        done();
-      });
-    });
-
-    it('should fail to create wallet with no name', function(done) {
-      const opts = {
-        name: '',
-        m: 2,
-        n: 3,
-        pubKey: TestData.keyPair.pub,
-      };
-      server.createWallet(opts, function(err, walletId) {
-        should.not.exist(walletId);
-        should.exist(err);
-        err.message.should.contain('name');
         done();
       });
     });
@@ -1153,21 +1179,6 @@ describe('Wallet service', function() {
         });
       });
 
-      it('should fail to join with no name', function(done) {
-        const copayerOpts = helpers.getSignedCopayerOpts({
-          walletId: walletId,
-          name: '',
-          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
-          requestPubKey: TestData.copayers[0].pubKey_1H_0,
-        });
-        server.joinWallet(copayerOpts, function(err, result) {
-          should.not.exist(result);
-          should.exist(err);
-          err!.message.should.contain('name');
-          done();
-        });
-      });
-
       it('should fail to join non-existent wallet', function(done) {
         const copayerOpts = {
           walletId: '123',
@@ -1337,20 +1348,6 @@ describe('Wallet service', function() {
           should.not.exist(result);
           should.exist(err);
           err!.message.should.contain('extended public key');
-          done();
-        });
-      });
-
-      it('should fail to join with null signature', function(done) {
-        const copayerOpts = {
-          walletId: walletId,
-          name: 'me',
-          xPubKey: TestData.copayers[0].xPubKey_44H_0H_0H,
-          requestPubKey: TestData.copayers[0].pubKey_1H_0,
-        };
-        server.joinWallet(copayerOpts as JoinWalletOpts, function(err) {
-          should.exist(err);
-          err!.message.should.contain('argument: copayerSignature missing');
           done();
         });
       });
@@ -1876,53 +1873,12 @@ describe('Wallet service', function() {
       });
     });
 
-    describe('wrongly typed or failing joins', function() {
+    describe('failing joins', function() {
       async function join(server: WalletService, opts) {
         return new Promise<{ err: any; result: any }>(resolve => {
           server.joinWallet(opts, (err, result) => resolve({ err, result }));
         });
       }
-
-      it('should reject wrongly typed copayer fields without adding a copayer', async function() {
-        const server = new WalletService();
-        const walletId = await util.promisify(server.createWallet).call(server, {
-          name: 'my wallet', m: 1, n: 2, pubKey: TestData.keyPair.pub
-        });
-
-        const xPubKey = TestData.copayers[0].xPubKey_44H_0H_0H;
-        const requestPubKey = TestData.copayers[0].pubKey_1H_0;
-        let nested: any = [requestPubKey];
-        for (let i = 0; i < 200; i++) nested = [nested];
-        // The signed hash joins name, xPubKey and requestPubKey, so these arrays and objects
-        // are still validly signed.
-        for (const [field, value, message] of [
-          ['name', { a: 1 }, 'Invalid copayer name'],
-          ['name', ['me'], 'Invalid copayer name'],
-          ['xPubKey', new Bitcore.HDPublicKey(xPubKey).toObject(), 'Invalid xPubKey'],
-          ['requestPubKey', [requestPubKey], 'Invalid requestPubKey'],
-          ['requestPubKey', nested, 'Invalid requestPubKey'],
-          ['copayerSignature', { r: 1 }, 'Invalid copayerSignature'],
-          ['hardwareSourcePublicKey', { $regex: '.*' }, 'Invalid hardwareSourcePublicKey'],
-          ['clientDerivedPublicKey', ['key'], 'Invalid clientDerivedPublicKey'],
-          ['customData', { $gt: '' }, 'Invalid customData']
-        ] as const) {
-          const copayerOpts: any = helpers.getSignedCopayerOpts({
-            walletId,
-            name: 'me',
-            xPubKey,
-            requestPubKey,
-            ...(field === 'copayerSignature' ? {} : { [field]: value })
-          });
-          if (field === 'copayerSignature') copayerOpts.copayerSignature = value;
-          const { err, result } = await join(server, copayerOpts);
-          should.not.exist(result);
-          err.should.be.instanceOf(ClientError);
-          err.message.should.equal(message);
-        }
-
-        const wallet = await util.promisify(server.storage.fetchWallet).call(server.storage, walletId);
-        wallet.copayers.length.should.equal(0);
-      });
 
       for (const method of ['fetchWallet', 'storeWalletAndUpdateCopayersLookup'] as const) {
         it(`should not pass a ${method} storage error to the client`, async function() {
@@ -3111,14 +3067,6 @@ describe('Wallet service', function() {
       preferences.arcTokenAddresses.should.deep.equal(TOKENS);
       preferences.language.should.equal('es');
 
-      try {
-        await util.promisify(server.savePreferences).call(server, {
-          arcTokenAddresses: [TOKENS[0], CWC.Constants.ARC.USDC_CONTRACT_ADDRESS], language: 'en',
-        });
-        should.fail('Expected native USDC token preference rejection');
-      } catch (err) {
-        err.message.toString().should.contain('arcTokenAddresses');
-      }
       preferences = await util.promisify(server.getPreferences).call(server, {});
       preferences.arcTokenAddresses.should.deep.equal(TOKENS);
       preferences.language.should.equal('es');
@@ -3245,16 +3193,6 @@ describe('Wallet service', function() {
       });
     });
 
-    it('should fail to save wrong preferences', function(done) {
-      server.savePreferences({
-        email: 'dummy@dummy.com',
-        tokenAddresses: ['hola'],
-      }, function(err) {
-        err.message.toString().should.contain('tokenAddresses');
-        done();
-      });
-    });
-
     it('should save preferences only for requesting copayer', function(done) {
       server.savePreferences({
         email: 'dummy@dummy.com'
@@ -3297,45 +3235,6 @@ describe('Wallet service', function() {
 
     it.skip('should save preferences only for requesting wallet', function(done) { });
 
-    it('should validate entries', async function() {
-      const invalid = [{
-        preferences: {
-          email: ' ',
-        },
-        expected: 'email'
-      }, {
-        preferences: {
-          email: 'dummy@' + new Array(50).fill('domain').join(''),
-        },
-        expected: 'email'
-      }, {
-        preferences: {
-          language: 'xxxxx',
-        },
-        expected: 'language'
-      }, {
-        preferences: {
-          language: 123,
-        },
-        expected: 'language'
-      }, {
-        preferences: {
-          unit: 'xxxxx',
-        },
-        expected: 'unit'
-      }, ...['not-an-array', ['invalid']]
-        .map(arcTokenAddresses => ({ preferences: { arcTokenAddresses }, expected: 'arcTokenAddresses' }))];
-
-      for (const item of invalid) {
-        try {
-          await util.promisify(server.savePreferences).call(server, item.preferences);
-          throw new Error('should have thrown');
-        } catch (err) {
-          const regex = new RegExp(item.expected, 'gm');
-          err.message.should.match(regex);
-        }
-      }
-    });
   });
 
   describe('#getUtxos', function() {
@@ -3578,7 +3477,7 @@ describe('Wallet service', function() {
       });
     });
 
-    describe('#addAccess field types', function() {
+    describe('#addAccess failures', function() {
       beforeEach(async function() {
         ({ server, wallet } = await helpers.createAndJoinWallet(1, 1));
       });
@@ -3588,49 +3487,6 @@ describe('Wallet service', function() {
           ws.addAccess({ ...opts, ...overrides }, (err, result) => resolve({ err, result }));
         });
       }
-
-      it('should reject wrongly typed fields without adding a request key', async function() {
-        let nested: any = ['x'];
-        for (let i = 0; i < 200; i++) nested = [nested];
-        for (const [field, value] of [
-          ['requestPubKey', [opts.requestPubKey]],
-          ['signature', { r: 1 }],
-          ['name', nested],
-          ['name', { $gt: '' }],
-          ['restrictions', nested],
-          ['restrictions', { $where: 1 }],
-          ['restrictions', { 'a.b': true }],
-          ['restrictions', { cannotProposeTXs: { $gt: '' } }]
-        ] as const) {
-          const { err, result } = await addAccess({ [field]: value });
-          should.not.exist(result);
-          err.should.be.instanceOf(ClientError);
-          err.message.should.equal(`Invalid ${field}`);
-        }
-        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
-        stored.copayers[0].requestPubKeys.length.should.equal(1);
-      });
-
-      it('should reject restriction keys that BSON treats specially and keep existing access working', async function() {
-        for (const restrictions of [
-          { _bsontype: 'x' },
-          { _bsontype: 'ObjectId' },
-          { toBSON: true },
-          JSON.parse('{"__proto__": true}')
-        ]) {
-          const { err, result } = await addAccess({ restrictions });
-          should.not.exist(result);
-          err.should.be.instanceOf(ClientError);
-          err.message.should.equal('Invalid restrictions');
-        }
-
-        const stored = await util.promisify(server.storage.fetchWallet).call(server.storage, wallet.id);
-        stored.copayers[0].requestPubKeys.length.should.equal(1);
-        const lookup = await server.storage.fetchCopayerLookup(opts.copayerId);
-        should.exist(lookup);
-        const authed: any = await util.promisify(getAuthServer)(opts.copayerId, TestData.copayers[0].privKey_1H_0);
-        authed.copayerId.should.equal(opts.copayerId);
-      });
 
       for (const method of ['fetchWallet', 'storeWalletAndUpdateCopayersLookup'] as const) {
         it(`should not pass a ${method} storage error to the client`, async function() {
@@ -3937,18 +3793,6 @@ describe('Wallet service', function() {
         server.getBalance({}, function(err, balance) {
           should.exist(err);
           err.toString().should.equal('dummy error');
-          done();
-        });
-      });
-    });
-
-    it('should get balance for a different coin', function(done) {
-      helpers.stubUtxos(server, wallet, 1).then(function() {
-        const spy = sinon.spy(server, '_getBlockchainExplorer');
-        server.getBalance({
-          coin: 'bch'
-        }, function(err, balance) {
-          err.message.should.contain('not longer supported');
           done();
         });
       });
@@ -4852,38 +4696,6 @@ describe('Wallet service', function() {
         });
 
         describe('Validations', function() {
-          if (coin === 'btc') {
-            it('should reject malformed outputs before locking and accept a corrected proposal', async function() {
-              const createTx = util.promisify(server.createTx).bind(server);
-              const fetchTx = util.promisify(server.storage.fetchTx).bind(server.storage);
-              const runLocked = sinon.spy(server, '_runLocked');
-              const txProposalId = 'output-validation';
-              const opts = { txProposalId, feePerKb: 123e2 };
-              const output = { toAddress: addressStr, amount: 8000 };
-
-              const invalidOutputs = [
-                [],
-                output,
-                [null],
-                ['invalid'],
-                [Object.create(output)],
-                [{ ...output, toAddress: 1 }],
-                [{ ...output, amount: {} }]
-              ];
-              for (const outputs of invalidOutputs) {
-                await assert.rejects(createTx({ ...opts, outputs }), { code: 'BADREQUEST' });
-              }
-              await assert.rejects(createTx({ ...opts, outputs: [{ ...output, script: false }] }), { code: 'SCRIPT_TYPE' });
-              sinon.assert.notCalled(runLocked);
-              assert.equal(await fetchTx(wallet.id, txProposalId), undefined);
-
-              await helpers.stubUtxos(server, wallet, [1, 2], { coin });
-              const proposal = await createTx({ ...opts, outputs: [output] });
-              assert.equal(proposal.id, txProposalId);
-              assert.equal((await fetchTx(wallet.id, txProposalId)).id, txProposalId);
-            });
-          }
-
           it('should fail to create a tx without outputs', function(done) {
             helpers.stubUtxos(server, wallet, [1, 2]).then(function() {
               const txOpts = Object.assign({
@@ -5029,31 +4841,6 @@ describe('Wallet service', function() {
                   should.not.exist(tx);
                   should.exist(err);
                   err.message.should.equal('The amount of an output with OP_RETURN script must be 0');
-                  done();
-                });
-              });
-            });
-
-            it(`should fail to create ${coin} tx with wrong data type of OP_RETURN script`, function(done) {
-              helpers.stubUtxos(server, wallet, [1, 2], { coin }).then(function() {
-                const txOpts = Object.assign({
-                  outputs: [
-                    {
-                      toAddress: addressStr,
-                      amount: coinAmount[coin],
-                    },
-                    {
-                      script: 123,
-                      amount: 0,
-                    }],
-                  feePerKb: 100e2,
-                }, flags);
-                const runLocked = sinon.spy(server, '_runLocked');
-                server.createTx(txOpts, function(err, tx) {
-                  sinon.assert.notCalled(runLocked);
-                  should.not.exist(tx);
-                  should.exist(err);
-                  err.message.should.equal('Script must be a valid data type');
                   done();
                 });
               });
@@ -5813,7 +5600,7 @@ describe('Wallet service', function() {
                   should.not.exist(err);
                   should.exist(txp);
                   getSendMaxInfo.calledOnce.should.equal(true);
-                  getSendMaxInfo.firstCall.args[0].feeLevel.should.equal(level);
+                  getSendMaxInfo.firstCall.args[0].feeLevel!.should.equal(level);
                   txp.feeLevel.should.equal(level);
                   txp.feePerKb.should.equal(expected);
                   done();
@@ -8221,6 +8008,51 @@ describe('Wallet service', function() {
           });
         });
       });
+
+      // GET /v1/sendmaxinfo/ passes Number(feeLevel), so a fee level name arrives as NaN.
+      describe('as GET /v1/sendmaxinfo/ passes it', function() {
+        beforeEach(function() {
+          helpers.stubFeeLevels({
+            1: 400e2,
+            2: 200e2,
+            6: 180e2,
+            24: 90e2,
+          });
+        });
+
+        it('should use the "normal" fee level for a fee level name', function(done) {
+          helpers.stubUtxos(server, wallet, [0.1, 0.2, 0.3, 0.4]).then(function() {
+            server.getSendMaxInfo({ feeLevel: Number('priority') }, function(err, info) {
+              should.not.exist(err);
+              info.feePerKb.should.equal(200e2);
+              info.fee.should.equal(info.size * 200e2 / 1000);
+              done();
+            });
+          });
+        });
+
+        it('should use an explicit fee per kB given with a fee level name', function(done) {
+          helpers.stubUtxos(server, wallet, [0.1, 0.2, 0.3, 0.4]).then(function() {
+            server.getSendMaxInfo({ feeLevel: Number('priority'), feePerKb: 10000 }, function(err, info) {
+              should.not.exist(err);
+              info.feePerKb.should.equal(10000);
+              info.fee.should.equal(info.size * 10000 / 1000);
+              done();
+            });
+          });
+        });
+
+        it('should fail on a numeric fee level', function(done) {
+          helpers.stubUtxos(server, wallet, [0.1, 0.2, 0.3, 0.4]).then(function() {
+            server.getSendMaxInfo({ feeLevel: Number('5') }, function(err, info) {
+              should.exist(err);
+              should.not.exist(info);
+              err.toString().should.contain('Invalid fee level');
+              done();
+            });
+          });
+        });
+      });
     });
 
     it('should return inputs in random order', function(done) {
@@ -9240,7 +9072,7 @@ describe('Wallet service', function() {
           should.not.exist(tx.raw);
           server.signTx({
             txProposalId: txpid,
-            signatures: '',
+            signatures: [],
           }, function(err, txp) {
             err.should.be.instanceof(ClientError);
             err.code.should.contain('BAD_SIG');
@@ -9262,7 +9094,7 @@ describe('Wallet service', function() {
           should.not.exist(tx.raw);
           server.signTx({
             txProposalId: txpid,
-            signatures: 'a bad signature',
+            signatures: ['a bad signature'],
           }, function(err, txp) {
             err.should.be.instanceof(ClientError);
             err.code.should.contain('BAD_SIG');
@@ -10183,6 +10015,166 @@ describe('Wallet service', function() {
     });
   });
 
+  describe('Transaction routes', function() {
+    const ETH_ADDR = '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A';
+    let server, wallet, fromAddr;
+
+    beforeEach(async function() {
+      ({ server, wallet } = await helpers.createAndJoinWallet(1, 1, { coin: 'eth' }));
+      const address = await util.promisify(server.createAddress).call(server, {});
+      fromAddr = address.address;
+      await helpers.stubUtxos(server, wallet, [1, 2], { coin: 'eth' });
+      blockchainExplorer.getTransactionCount = sinon.stub().callsArgWith(1, null, '5');
+    });
+
+    // Runs a transaction route handler for the authenticated copayer and resolves with its response.
+    function callRoute(method: string, path: string, req: object): Promise<{ status: number; body: any }> {
+      const router = express.Router();
+      const errors = new ApiErrorHelper().setOpts({ disableLogs: true });
+      registerTransactionRoutes(router, {
+        returnError: errors.returnError.bind(errors),
+        getServerWithAuth: sinon.stub().callsFake((...args) => args[args.length - 1](server))
+      });
+      const layer = (router.stack as any[]).find(l => l.route?.path === path && l.route.methods[method]);
+      return new Promise(resolve => {
+        let status = 200;
+        const res: any = {
+          status: code => { status = code; return res; },
+          json: body => { resolve({ status, body }); return res; },
+          end: () => res
+        };
+        layer.route.stack[0].handle({ query: {}, params: {}, body: {}, headers: {}, ...req }, res);
+      });
+    }
+
+    describe('Create transaction proposal', function() {
+      for (const path of ['/v2/txproposals/', '/v3/txproposals/']) {
+        // The fixtures are built per request so a mutation by the first cannot influence the second.
+        const fields = () => ({
+          outputs: [{ toAddress: ETH_ADDR, amount: 8000, message: null }],
+          feePerKb: 123e2,
+          message: null,
+          payProUrl: null,
+          isTokenSwap: null,
+          replaceTxByFee: null
+        });
+
+        it(`should build the same proposal on POST ${path} when optional fields are null`, async function() {
+          const nulls = {
+            txProposalId: null, tokenAddress: null, gasPrice: null, maxGasFee: null, priorityGasFee: null, nonce: null,
+            feeLevel: null, inputs: null, changeAddress: null, from: null, gasLimit: null
+          };
+
+          const withNulls = await callRoute('post', path, { body: { ...fields(), ...nulls } });
+          const omitted = await callRoute('post', path, { body: fields() });
+
+          withNulls.status.should.equal(200);
+          omitted.status.should.equal(200);
+          const [txp, baseline] = [withNulls.body, omitted.body];
+          txp.id.should.not.equal(baseline.id);
+          txp.status.should.equal('temporary');
+          txp.nonce.should.equal('5');
+          txp.from.should.equal(fromAddr);
+          for (const field of ['message', 'payProUrl', 'isTokenSwap', 'replaceTxByFee']) chai.expect(txp[field]).to.equal(null);
+          // A null the caller sent is returned as null, as before; the service computes the rest.
+          for (const field of ['feeLevel', 'tokenAddress']) chai.expect(txp[field]).to.equal(null);
+          for (const field of ['nonce', 'gasPrice', 'gasLimit', 'fee', 'feePerKb', 'from', 'amount']) {
+            chai.expect(txp[field]).to.deep.equal(baseline[field], field);
+          }
+          ChainService.getBitcoreTx(txp, { signed: false }).uncheckedSerialize()
+            .should.deep.equal(ChainService.getBitcoreTx(baseline, { signed: false }).uncheckedSerialize());
+        });
+
+        it(`should serialize explicit nulls, omissions and values as before on POST ${path}`, async function() {
+          const wire = async body => JSON.parse(JSON.stringify((await callRoute('post', path, { body })).body));
+          const nulls = { tokenAddress: null, customData: null, destinationTag: null, enableRBF: null, deferNonce: null, txType: null };
+          const withNulls = await wire({ ...fields(), ...nulls });
+          const omitted = await wire(fields());
+          const values = await wire({
+            ...fields(), tokenAddress: '', customData: { a: 1 }, destinationTag: 0, enableRBF: false, deferNonce: false
+          });
+
+          for (const field of Object.keys(nulls)) {
+            chai.expect(Object.hasOwn(withNulls, field), `${field} present`).to.equal(true);
+            chai.expect(withNulls[field], field).to.equal(null);
+            chai.expect(Object.hasOwn(omitted, field), `${field} omitted`).to.equal(false);
+          }
+          values.tokenAddress.should.equal('');
+          values.customData.should.deep.equal({ a: 1 });
+          values.destinationTag.should.equal(0);
+          values.enableRBF.should.equal(false);
+          values.deferNonce.should.equal(false);
+        });
+
+        it(`should not mutate the signed request on POST ${path}`, async function() {
+          const body = {
+            outputs: [{ toAddress: ETH_ADDR, amount: 100000, gasLimit: 21000 }],
+            gasLimitBuffer: 10,
+            feePerKb: 123e2,
+            customData: { nested: { a: [1] } },
+            unknownField: null
+          };
+          const snapshot = structuredClone(body);
+
+          const { status, body: txp } = await callRoute('post', path, { body });
+
+          status.should.equal(200);
+          body.should.deep.equal(snapshot);
+          body.outputs[0].gasLimit.should.equal(21000);
+          chai.expect(Object.hasOwn(body.outputs[0], 'valid')).to.equal(false);
+          txp.outputs[0].gasLimit.should.equal(23100);
+        });
+
+        it(`should not mutate the signed request when sendMax sets the amount on POST ${path}`, async function() {
+          const body = { outputs: [{ toAddress: ETH_ADDR }], sendMax: true, feePerKb: 123e2 };
+          const snapshot = structuredClone(body);
+
+          const { status, body: txp } = await callRoute('post', path, { body });
+
+          status.should.equal(200);
+          body.should.deep.equal(snapshot);
+          chai.expect(Object.hasOwn(body.outputs[0], 'amount')).to.equal(false);
+          txp.outputs[0].amount.should.be.above(0);
+        });
+      }
+    });
+
+    describe('Sign transaction proposal', function() {
+      for (const path of ['/v1/txproposals/:id/signatures/', '/v2/txproposals/:id/signatures/']) {
+        it(`should sign with structured EVM signatures on POST ${path}`, async function() {
+          const txp = await helpers.createAndPublishTx(server, {
+            outputs: [{ toAddress: ETH_ADDR, amount: 8000 }],
+            feePerKb: 123e2,
+            from: fromAddr
+          }, TestData.copayers[0].privKey_1H_0);
+          const serialized: string[] = helpers.clientSign(txp, TestData.copayers[0].xPrivKey_44H_0H_0H);
+          const signatures = serialized.map(sig => ({
+            r: '0x' + sig.slice(2, 66),
+            s: '0x' + sig.slice(66, 130),
+            v: parseInt(sig.slice(130, 132), 16)
+          }));
+
+          const { status, body } = await callRoute('post', path, { params: { id: txp.id }, body: { signatures } });
+
+          status.should.equal(200);
+          body.status.should.equal('accepted');
+          body.txid.should.equal(CWC.Transactions.getHash({
+            chain: 'ETH',
+            tx: CWC.Transactions.applySignature({ chain: 'ETH', tx: ChainService.getBitcoreTx(txp, { signed: false }).uncheckedSerialize()[0], signature: serialized[0] })
+          }));
+
+          const stored = await util.promisify(server.storage.fetchTx).call(server.storage, wallet.id, txp.id);
+          stored.actions[0].signatures.should.deep.equal(signatures);
+          const rebuilt = TxProposal.fromObj(JSON.parse(JSON.stringify(stored)));
+          rebuilt.actions[0].signatures.should.deep.equal(signatures);
+          rebuilt.getCurrentSignatures()[0].signatures.should.deep.equal(signatures);
+          rebuilt.txid.should.equal(body.txid);
+          ChainService.getBitcoreTx(rebuilt, { signed: true }).id.should.equal(body.txid);
+        });
+      }
+    });
+  });
+
   describe('#signTx nonce override', function() {
     const ETH_ADDR = '0x37d7B3bBD88EFdE6a93cF74D2F5b0385D3E3B08A';
     let server, wallet, fromAddr;
@@ -10889,17 +10881,6 @@ describe('Wallet service', function() {
           errForeign.code.should.equal('TX_NOT_FOUND');
           done();
         });
-      });
-    });
-
-    it('should return a bad-request error when txid is missing', function(done) {
-      serverA.getTxByHash({}, function(err, res) {
-        should.exist(err);
-        should.not.exist(res);
-        err.should.be.instanceof(ClientError);
-        err.code.should.equal('BADREQUEST');
-        err.message.should.equal('Required argument: txid missing.');
-        done();
       });
     });
   });
@@ -11866,6 +11847,57 @@ describe('Wallet service', function() {
         });
       });
     });
+
+    describe('start index range', function() {
+      // Uses the default scan gap: the start index cap leaves room for the power scan's 3 inactive addresses.
+      beforeEach(async function() {
+        ({ server, wallet } = await helpers.createAndJoinWallet(1, 1));
+      });
+
+      it('should scan a wallet with no activity from the highest start index the API accepts', async function() {
+        helpers.stubAddressActivity([]);
+        const derive = sinon.spy(Model.Address, 'derive');
+        await util.promisify(server.scan).call(server, { startIdx: MAX_SCAN_START_INDEX });
+        const scanned = await util.promisify(server.getWallet).call(server, {});
+        scanned.scanStatus.should.equal('success');
+        const indexes = derive.args.map(args => Number(args[3].split('/').pop()));
+        Math.min(...indexes).should.equal(MAX_SCAN_START_INDEX);
+        Math.max(...indexes).should.equal(2 ** 31 - 1);
+      });
+
+      const explorers: Array<[string, (cb: (err: any, active?: boolean) => void, active: boolean) => void]> = [
+        ['an explorer that answers synchronously', (cb, active) => cb(null, active)],
+        // As V8 does: an error thrown by the callback would reach catch and call it again.
+        ['an explorer that answers from a promise', (cb, active) => {
+          Promise.resolve().then(() => cb(null, active)).catch(err => cb(err));
+        }]
+      ];
+
+      for (const [explorer, respond] of explorers) {
+        it(`should fail the scan once when activity moves it past the last non-hardened index, with ${explorer}`, async function() {
+          // Only the first address is active, so the scan derives 3 more, 1000 apart, the last past the range.
+          let checks = 0;
+          sinon.stub(blockchainExplorer, 'getAddressActivity').callsFake((_address: string, cb: (err: any, active?: boolean) => void) => respond(cb, checks++ === 0));
+          const callback = sinon.spy();
+
+          const err = await new Promise<Error>(resolve => {
+            server.scan({ startIdx: MAX_SCAN_START_INDEX }, e => {
+              callback(e);
+              resolve(e);
+            });
+          });
+          err.message.should.contain(`m/0/${2 ** 31 - 1 + 1000}`);
+          await new Promise(resolve => setTimeout(resolve, 50));
+          callback.calledOnce.should.equal(true);
+
+          const scanned = await util.promisify(server.getWallet).call(server, {});
+          scanned.scanStatus.should.equal('error');
+          // The wallet lock was released: another scan runs and succeeds.
+          await util.promisify(server.scan).call(server, {});
+          (await util.promisify(server.getWallet).call(server, {})).scanStatus.should.equal('success');
+        });
+      }
+    });
   });
 
   describe('#startScan', function() {
@@ -12322,18 +12354,6 @@ describe('Wallet service', function() {
       store.secondCall.args[1](null);
       completed.calledOnce.should.equal(true);
       should.not.exist(completed.firstCall.args[0]);
-    });
-
-    it('rejects invalid batches before any subscription is written', async function() {
-      const copayerId = wallet.copayers[0].id;
-      const server = await helpers.getAuthServer(copayerId);
-      for (const input of [[], [txid, null], [txid, 'g'.repeat(64)], [txid, 'a'.repeat(63)], Array(101).fill(txid)]) {
-        const err = await new Promise<ClientError>(resolve => server.txConfirmationSubscribe({ txid: input }, resolve));
-        err.should.be.instanceOf(ClientError);
-        err.code.should.equal('BADREQUEST');
-      }
-
-      (await server.storage.db.collection('tx_confirmation_subs').countDocuments({ copayerId })).should.equal(0);
     });
 
     for (const failureIndex of [0, 1]) {

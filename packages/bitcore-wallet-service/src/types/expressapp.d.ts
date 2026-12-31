@@ -5,7 +5,7 @@ import type { TssKeyGenModel } from '../lib/model/tsskeygen';
 import type { TssSigGenModel } from '../lib/model/tsssign';
 
 // Declares properties that auth/route middleware genuinely attaches to the
-// request object at runtime (context.ts, walletdata.ts, authRequest.ts,
+// request object at runtime (context.ts, authRequest.ts,
 // authTssRequest.ts)
 declare global {
   namespace Express {
@@ -15,7 +15,6 @@ declare global {
     }
 
     interface Request {
-      redirectedUrl?: string;
       isSupportStaff?: boolean;
       walletId?: string;
       copayerId?: string;
@@ -37,4 +36,3 @@ export type ServerCallback = (server: WalletService, err?: Error) => void;
 export type GetServerWithAuthFn = (req: express.Request, res: express.Response, opts?: ServerOpts | ServerCallback, cb?: ServerCallback) => Promise<WalletService | void>;
 export type GetServerWithMultiAuthFn = (req: express.Request, res: express.Response, opts?: ServerOpts) => Array<Promise<WalletService | void>>;
 export type CreateWalletLimiterFn = (req: express.Request, res: express.Response, next: express.NextFunction) => void;
-export type CheckNumberFormatFn = (numberFormat: string | undefined, res: express.Response) => boolean;

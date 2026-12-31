@@ -1,3 +1,29 @@
+/** Token-address preferences, each mapped to the chain whose address format it holds. */
+export const TOKEN_ADDRESS_PREFERENCES = {
+  tokenAddresses: 'eth',
+  maticTokenAddresses: 'matic',
+  opTokenAddresses: 'op',
+  baseTokenAddresses: 'base',
+  arbTokenAddresses: 'arb',
+  arcTokenAddresses: 'arc',
+  solTokenAddresses: 'sol'
+} as const;
+
+/** Linked multisig-wallet preferences, each mapped to the chain of its contract address. */
+export const MULTISIG_PREFERENCES = {
+  multisigEthInfo: 'eth',
+  multisigMaticInfo: 'matic'
+} as const;
+
+/** Every preference a copayer can save. */
+export const PREFERENCE_NAMES = [
+  'email',
+  'language',
+  'unit',
+  ...Object.keys(TOKEN_ADDRESS_PREFERENCES),
+  ...Object.keys(MULTISIG_PREFERENCES)
+];
+
 export interface IPreferences {
   version: string;
   createdOn: number;

@@ -9,6 +9,7 @@ import { type IAddress } from './address';
 import { type ITxNote, TxNote } from './txnote';
 import { type ITxProposalLegacy, TxProposalLegacy } from './txproposal_legacy';
 import { TxProposalAction } from './txproposalaction';
+import type { TxSignature } from '../../types/transactions';
 
 const $ = singleton();
 const { Constants, Defaults, Utils } = Common;
@@ -93,7 +94,7 @@ export interface ITxProposal<NumberType = number> {
   multisigTxId?: string;
   destinationTag?: string;
   invoiceID?: string;
-  flags?: string; // Comma-delimited list of XRP account flags to set (e.g. "tfRequireDestTag,tfDisallowXRP")
+  flags?: string | number; // XRP flags to set: comma-delimited names (e.g. "tfRequireDestTag,tfDisallowXRP") or a numeric bitmask
   lockUntilBlockHeight?: NumberType;
   instantAcceptanceEscrow?: NumberType;
   isTokenSwap?: boolean;
@@ -189,7 +190,7 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
   multisigTxId?: string;
   destinationTag?: string;
   invoiceID?: string;
-  flags?: string; // Comma-delimited list of XRP account flags to set (e.g. "tfRequireDestTag,tfDisallowXRP")
+  flags?: string | number; // XRP flags to set: comma-delimited names (e.g. "tfRequireDestTag,tfDisallowXRP") or a numeric bitmask
   lockUntilBlockHeight?: NumberType;
   instantAcceptanceEscrow?: NumberType;
   isTokenSwap?: boolean;
@@ -472,7 +473,7 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
     const acceptedActions = this.actions.filter(a => a.type == 'accept');
 
     const uniqueXpubs = new Set();
-    const signatures: any[] = [];
+    const signatures: Array<{ signatures: TxSignature[]; xpub: string }> = [];
     for (const a of acceptedActions) {
       // TSS will have multiple accept actions with the same xpub/signature (different copayerIds)
       if (uniqueXpubs.has(a.xpub)) continue;
@@ -535,7 +536,7 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
     return (this.actions || []).find(a => a.copayerId == copayerId);
   }
 
-  addAction(copayerId, type, comment, signatures?, xpub?) {
+  addAction(copayerId, type, comment, signatures?: TxSignature[], xpub?) {
     const action = TxProposalAction.create({
       copayerId,
       type,
@@ -547,7 +548,7 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
     this._updateStatus();
   }
 
-  sign(copayerId, signatures, xpub, numberFormat?: NumberFormat) {
+  sign(copayerId, signatures: TxSignature[], xpub, numberFormat?: NumberFormat) {
     try {
       // numberFormat as 'number' is to sidestep TS errors, but is not necessarily true.
       const clientTxp = numberFormat ? TxProposal.formatNumbers(this, numberFormat as 'number') : this as TxProposal<number>;
@@ -641,6 +642,7 @@ export class TxProposal<NumberType = number> implements ITxProposal<NumberType> 
   static formatNumbers<T>(txp: ITxProposal<T>, numberFormat: 'hex'): ITxProposal<string>;
   static formatNumbers<T>(txp: ITxProposal<T>, numberFormat: 'bigint'): ITxProposal<bigint>;
   static formatNumbers<T>(txp: ITxProposal<T>, numberFormat: 'number'): ITxProposal<number | T>;
+  static formatNumbers<T>(txp: ITxProposal<T>, numberFormat: NumberFormat): ITxProposal<string | bigint | number | T>;
   static formatNumbers<T>(txp: TxProposal<T> | ITxProposal<T>, numberFormat: NumberFormat = 'number') {
     let convertFn;
     switch (numberFormat) {

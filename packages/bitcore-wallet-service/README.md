@@ -40,6 +40,41 @@ BWS needs mongoDB. You can configure the connection inside the "bitcoreWalletSer
 
 BWS uses by default a Request Rate Limitation to CreateWallet endpoint. If you need to modify it, check defaults.js' `Defaults.RateLimit`
 
+### Request validation
+
+The [wallet](src/lib/routes/wallets.ts), [wallet data](src/lib/routes/walletdata.ts),
+[transaction](src/lib/routes/transactions.ts), [advertisement](src/lib/routes/advertisements.ts),
+[blockchain](src/lib/routes/blockchain.ts), [notification](src/lib/routes/notifications.ts) and
+[maintenance](src/lib/routes/maintenance.ts) routes validate and normalize request data before passing options to `WalletService`.
+Each parser returns a `ParseResult<T>` containing only the fields the operation accepts.
+The route supplies the request values and trusted context, handles errors and passes the
+parsed options to the service.
+
+```ts
+const parsed = parseClearCacheQuery(req.query);
+if (!parsed.success) return returnError(parsed.error, res, req);
+const cleared = await server.clearWalletCache(parsed.data);
+```
+
+Typia's `createValidate` leaves extra fields on the input. Use `parser` with an explicit
+mapping for conversions, defaults and overrides. When the request and service shapes match,
+`pruneCopy(typia.misc.createPrune<T>())` removes undeclared fields from a copy, including
+nested objects. Only use open-ended types for intentionally dynamic data such as proposal
+`customData`. Tests should check the exact service arguments and verify that the signed
+request stays intact.
+
+The service enforces wallet and transaction rules such as signature verification,
+copayer limits, wallet state, and chain-specific address, amount and fee checks.
+
+Tests can call the service directly with fixtures that satisfy the shared options types
+([wallets](src/types/wallets.d.ts), [wallet data](src/types/walletdata.d.ts),
+[transactions](src/types/transactions.d.ts), [advertisements](src/types/advertisements.d.ts),
+[blockchain](src/types/blockchain.d.ts), [notifications](src/types/notifications.d.ts),
+[maintenance](src/types/maintenance.d.ts)). If another
+entry point accepts untrusted data, run the corresponding [validator](src/lib/validators)
+before calling the service. A TypeScript annotation or cast alone provides
+only a compile-time contract.
+
 ### Crash Recovery
 
 The BWS executable logs uncaught exceptions and unhandled promise rejections,

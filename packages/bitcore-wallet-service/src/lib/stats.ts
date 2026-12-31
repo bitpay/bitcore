@@ -4,6 +4,7 @@ import moment from 'moment';
 import * as mongodb from 'mongodb';
 import config from '../config';
 import logger from './logger';
+import type { StatsOpts } from '../types/maintenance';
 
 const INITIAL_DATE = '2015-01-01';
 
@@ -15,7 +16,7 @@ export class Stats {
   db: mongodb.Db;
   client: mongodb.MongoClient;
 
-  constructor(opts) {
+  constructor(opts?: StatsOpts) {
     opts = opts || {};
 
     this.network = opts.network || 'livenet';

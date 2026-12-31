@@ -99,7 +99,7 @@ export class Wallet implements IWallet<() => boolean> {
   static COPAYER_PAIR_LIMITS = {};
 
   static create(opts: {
-    id: string;
+    id?: string;
     name: string;
     m: number;
     n: number;

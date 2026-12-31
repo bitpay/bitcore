@@ -9,7 +9,7 @@ export {
 export { Advertisement } from './advertisement';
 export { Email } from './email';
 export { INotification, Notification } from './notification';
-export { IPreferences, Preferences } from './preferences';
+export { IPreferences, MULTISIG_PREFERENCES, PREFERENCE_NAMES, Preferences, TOKEN_ADDRESS_PREFERENCES } from './preferences';
 export { PushNotificationSub } from './pushnotificationsub';
 export { Session } from './session';
 export { TxConfirmationSub } from './txconfirmationsub';

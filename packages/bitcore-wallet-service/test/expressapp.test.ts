@@ -632,7 +632,6 @@ describe('ExpressApp', function() {
               should.not.exist(err);
               res.statusCode.should.equal(200);
               server.getNotifications.calledWith({
-                notificationId: undefined,
                 minTs: +Date.now() - 30000,
               }).should.be.true;
               done();
@@ -654,7 +653,6 @@ describe('ExpressApp', function() {
               res.statusCode.should.equal(200);
               body.should.equal('{}');
               server.getNotifications.calledWith({
-                notificationId: undefined,
                 minTs: Date.now() - Defaults.MAX_NOTIFICATIONS_TIMESPAN * 1000, // override minTs argument
               }).should.be.true;
               done();
@@ -1174,7 +1172,7 @@ describe('ExpressApp', function() {
 
         it('/v1/token/allowance should fail with missing arguments', function(done) {
           const server = {
-            getTokenAllowance: sinon.stub().rejects(new ClientError('getTokenAllowance request missing arguments')),
+            getTokenAllowance: sinon.stub().resolves(5000000),
           };
           sandbox.stub(WalletService, 'initialize').callsArg(1);
           sandbox.stub(WalletService, 'getInstance').returns(server as any);
@@ -1184,9 +1182,11 @@ describe('ExpressApp', function() {
               method: 'post',
               json: {}
             };
-            request(requestOptions, function(err, res) {
+            request(requestOptions, function(err, res, body) {
               should.not.exist(err);
               res.statusCode.should.equal(400);
+              body.should.deep.equal({ code: 'BADREQUEST', message: 'getTokenAllowance request missing arguments' });
+              server.getTokenAllowance.called.should.equal(false);
               done();
             });
           });

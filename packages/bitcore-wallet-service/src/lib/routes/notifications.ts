@@ -1,8 +1,14 @@
 import express from 'express';
-import { Common } from '../common';
+import {
+  parseNotificationsQuery,
+  parsePushNotificationsBrazeSubscribe,
+  parsePushNotificationsBrazeUnsubscribe,
+  parsePushNotificationsSubscribe,
+  parsePushNotificationsUnsubscribe,
+  parseTxConfirmationRef,
+  parseTxConfirmationSubscribe
+} from '../validators';
 import type * as Types from '../../types/expressapp';
-
-const { Defaults } = Common;
 
 interface RouteContext {
   getServerWithAuth: Types.GetServerWithAuthFn;
@@ -46,15 +52,9 @@ export function registerNotificationRoutes(router: express.Router, context: Rout
         allowSession: true
       },
       server => {
-        const timeSpan = req.query.timeSpan
-          ? Math.min(+req.query.timeSpan || 0, Defaults.MAX_NOTIFICATIONS_TIMESPAN)
-          : Defaults.NOTIFICATIONS_TIMESPAN;
-        const opts = {
-          minTs: +Date.now() - timeSpan * 1000,
-          notificationId: req.query.notificationId
-        };
-
-        server.getNotifications(opts, (err, notifications) => {
+        const parsed = parseNotificationsQuery(req.query);
+        if (!parsed.success) return returnError(parsed.error, res, req);
+        server.getNotifications(parsed.data, (err, notifications) => {
           if (err) return returnError(err, res, req);
           res.json(notifications);
         });
@@ -64,13 +64,17 @@ export function registerNotificationRoutes(router: express.Router, context: Rout
 
   router.post('/v1/pushnotifications/subscriptions/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsSubscribe(req.body, subscriptionResponse(req, res));
+      const parsed = parsePushNotificationsSubscribe(req.body);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.pushNotificationsSubscribe(parsed.data, subscriptionResponse(req, res));
     });
   });
 
   router.post('/v2/pushnotifications/subscriptions/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsBrazeSubscribe(req.body, subscriptionResponse(req, res));
+      const parsed = parsePushNotificationsBrazeSubscribe(req.body);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.pushNotificationsBrazeSubscribe(parsed.data, subscriptionResponse(req, res));
     });
   });
 
@@ -82,35 +86,34 @@ export function registerNotificationRoutes(router: express.Router, context: Rout
   });
 
   router.delete('/v2/pushnotifications/subscriptions/:token', (req, res) => {
-    const opts = {
-      token: req.params['token']
-    };
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsUnsubscribe(opts, subscriptionResponse(req, res));
+      const parsed = parsePushNotificationsUnsubscribe({ token: req.params['token'] });
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.pushNotificationsUnsubscribe(parsed.data, subscriptionResponse(req, res));
     });
   });
 
   router.delete('/v3/pushnotifications/subscriptions/:externalUserId', (req, res) => {
-    const opts = {
-      externalUserId: req.params['externalUserId']
-    };
     getServerWithAuth(req, res, server => {
-      server.pushNotificationsBrazeUnsubscribe(opts, subscriptionResponse(req, res));
+      const parsed = parsePushNotificationsBrazeUnsubscribe({ externalUserId: req.params['externalUserId'] });
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.pushNotificationsBrazeUnsubscribe(parsed.data, subscriptionResponse(req, res));
     });
   });
 
   router.post('/v1/txconfirmations/', (req, res) => {
     getServerWithAuth(req, res, server => {
-      server.txConfirmationSubscribe(req.body, subscriptionResponse(req, res));
+      const parsed = parseTxConfirmationSubscribe(req.body);
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.txConfirmationSubscribe(parsed.data, subscriptionResponse(req, res));
     });
   });
 
   router.delete('/v1/txconfirmations/:txid', (req, res) => {
-    const opts = {
-      txid: req.params['txid']
-    };
     getServerWithAuth(req, res, server => {
-      server.txConfirmationUnsubscribe(opts, subscriptionResponse(req, res));
+      const parsed = parseTxConfirmationRef({ txid: req.params['txid'] });
+      if (!parsed.success) return returnError(parsed.error, res, req);
+      server.txConfirmationUnsubscribe(parsed.data, subscriptionResponse(req, res));
     });
   });
 }

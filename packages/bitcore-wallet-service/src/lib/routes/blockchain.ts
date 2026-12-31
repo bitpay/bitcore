@@ -1,5 +1,15 @@
 import express from 'express';
-import { ClientError } from '../errors/clienterror';
+import {
+  parseEstimateGas,
+  parseFeeLevelsQuery,
+  parseFeeLevelsV1Query,
+  parseMultisigContractInfo,
+  parseMultisigInstantiationInfo,
+  parseNonceRequest,
+  parsePriorityFeeQuery,
+  parseTokenAllowance,
+  parseTokenContractInfo
+} from '../validators';
 import type * as Types from '../../types/expressapp';
 import type { WalletService } from '../server';
 
@@ -62,18 +72,20 @@ function respondWithAuthServer(req, res, context: RouteContext, handler: RouteHa
 }
 
 export function registerBlockchainRoutes(router: express.Router, context: RouteContext) {
-  const { estimateFeeLimiter, logDeprecated, setPublicCache } = context;
+  const { estimateFeeLimiter, logDeprecated, setPublicCache, returnError } = context;
+
+  // Public routes validate before creating a server or setting the public cache header. Authenticated
+  // routes validate after authentication, so a request without valid credentials gets NOT_AUTHORIZED
+  // whatever its input; a parse error thrown there is sent by respondWithAuthServer.
 
   router.get('/v1/feelevels/', estimateFeeLimiter, (req, res) => {
-    setPublicCache(res, .5 * ONE_MINUTE);
     logDeprecated(req);
+    const parsed = parseFeeLevelsV1Query(req.query);
+    if (!parsed.success) return returnError(parsed.error, res, req);
+    setPublicCache(res, .5 * ONE_MINUTE);
 
     respondWithPublicServer(req, res, context, server =>
-      callbackResult(resolve => {
-        const opts: { network?: string } = {};
-        if (req.query.network) opts.network = req.query.network as string;
-        server.getFeeLevels(opts, resolve);
-      }).then((feeLevels: any[]) => {
+      callbackResult(resolve => server.getFeeLevels(parsed.data, resolve)).then((feeLevels: any[]) => {
         for (const feeLevel of feeLevels) {
           feeLevel.feePerKB = feeLevel.feePerKb;
           delete feeLevel.feePerKb;
@@ -84,94 +96,83 @@ export function registerBlockchainRoutes(router: express.Router, context: RouteC
   });
 
   router.get('/v2/feelevels/', (req, res) => {
+    const parsed = parseFeeLevelsQuery(req.query);
+    if (!parsed.success) return returnError(parsed.error, res, req);
     setPublicCache(res, 1 * ONE_MINUTE);
 
     respondWithPublicServer(req, res, context, server =>
-      callbackResult(resolve => {
-        const opts: { coin?: string; network?: string; chain?: string; txType?: string } = {};
-        if (req.query.coin) opts.coin = req.query.coin as string;
-        if (req.query.chain || req.query.coin) opts.chain = (req.query.chain || req.query.coin) as string;
-        if (req.query.network) opts.network = req.query.network as string;
-        if (req.query.txType) opts.txType = req.query.txType as string;
-        server.getFeeLevels(opts, resolve);
-      })
+      callbackResult(resolve => server.getFeeLevels(parsed.data, resolve))
     );
   });
 
   router.get('/v1/priorityFee', (req, res) => {
+    const parsed = parsePriorityFeeQuery(req.query);
+    if (!parsed.success) return returnError(parsed.error, res, req);
     setPublicCache(res, 15); // 15 second cache for priority fee
 
-    respondWithPublicServer(req, res, context, server => {
-      if (!req.query.chain || !req.query.network) {
-        throw new ClientError('Missing required query parameter(s)');
-      }
-      if (req.query.percentile && (
-        typeof req.query.percentile !== 'string'
-        || isNaN(Number(req.query.percentile))
-        || Number(req.query.percentile) < 0
-        || Number(req.query.percentile) > 100)
-      ) {
-        throw new ClientError('percentile must be a number between 0 and 100');
-      }
-      const opts = {
-        chain: req.query.chain as string,
-        network: req.query.network as string,
-        percentile: req.query.percentile ? Number(req.query.percentile as string) : undefined
-      };
-      return server.estimatePriorityFee(opts);
-    });
+    respondWithPublicServer(req, res, context, server => server.estimatePriorityFee(parsed.data));
   });
 
   router.post('/v3/estimateGas/', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.estimateGas(req.body);
+      const parsed = parseEstimateGas(req.body);
+      if (!parsed.success) throw parsed.error;
+      return server.estimateGas(parsed.data);
     });
   });
 
   router.post('/v1/ethmultisig/', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.getMultisigContractInstantiationInfo(req.body);
+      const parsed = parseMultisigInstantiationInfo(req.body);
+      if (!parsed.success) throw parsed.error;
+      return server.getMultisigContractInstantiationInfo(parsed.data);
     });
   });
 
   router.post('/v1/ethmultisig/info', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.getMultisigContractInfo(req.body);
+      const parsed = parseMultisigContractInfo(req.body);
+      if (!parsed.success) throw parsed.error;
+      return server.getMultisigContractInfo(parsed.data);
     });
   });
 
   router.post('/v1/multisig/', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.getMultisigContractInstantiationInfo(req.body);
+      const parsed = parseMultisigInstantiationInfo(req.body);
+      if (!parsed.success) throw parsed.error;
+      return server.getMultisigContractInstantiationInfo(parsed.data);
     });
   });
 
   router.post('/v1/multisig/info', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.getMultisigContractInfo(req.body);
+      const parsed = parseMultisigContractInfo(req.body);
+      if (!parsed.success) throw parsed.error;
+      return server.getMultisigContractInfo(parsed.data);
     });
   });
 
   router.post('/v1/token/info', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.getTokenContractInfo(req.body);
+      const parsed = parseTokenContractInfo(req.body);
+      if (!parsed.success) throw parsed.error;
+      return server.getTokenContractInfo(parsed.data);
     });
   });
 
   router.post('/v1/token/allowance', (req, res) => {
-    respondWithPublicServer(req, res, context, server => {
-      return server.getTokenAllowance(req.body);
-    });
+    const parsed = parseTokenAllowance(req.body);
+    if (!parsed.success) return returnError(parsed.error, res, req);
+
+    respondWithPublicServer(req, res, context, server => server.getTokenAllowance(parsed.data));
   });
 
   router.get('/v1/nonce/:address', (req, res) => {
     respondWithAuthServer(req, res, context, server => {
-      return server.getNonce({
-        coin: req.query.coin || 'eth',
-        chain: req.query.chain,
-        network: req.query.network || 'livenet',
-        address: req.params['address']
-      });
+      const parsed = parseNonceRequest(req.query, req.params['address']);
+      if (!parsed.success) throw parsed.error;
+      return server.getNonce(parsed.data);
     });
   });
 }

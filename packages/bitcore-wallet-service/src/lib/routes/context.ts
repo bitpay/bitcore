@@ -10,7 +10,6 @@ interface RouteHelpers {
   getServerWithMultiAuth: Types.GetServerWithMultiAuthFn;
   logDeprecated: Types.LogDeprecatedFn;
   setPublicCache: (res: express.Response, seconds: number) => void;
-  checkNumberFormat: Types.CheckNumberFormatFn;
 }
 
 export function createRouteHelpers(returnError: Types.ReturnErrorFn): RouteHelpers {
@@ -49,10 +48,9 @@ export function createRouteHelpers(returnError: Types.ReturnErrorFn): RouteHelpe
       return returnError(Errors.NOT_AUTHORIZED, res, req);
     }
 
-    const reqUrl = req.redirectedUrl || req.url;
     const auth = {
       copayerId: credentials.copayerId,
-      message: req.method.toLowerCase() + '|' + reqUrl + '|' + JSON.stringify(req.body),
+      message: req.method.toLowerCase() + '|' + req.url + '|' + JSON.stringify(req.body),
       signature: credentials.signature,
       clientVersion: req.header('x-client-version'),
       userAgent: req.header('user-agent'),
@@ -140,21 +138,11 @@ export function createRouteHelpers(returnError: Types.ReturnErrorFn): RouteHelpe
     res.setHeader('Cache-Control', `public, max-age=${seconds}, stale-if-error=${10 * seconds}`);
   };
 
-  const checkNumberFormat = (numberFormat: string | undefined, res: express.Response) => {
-    const validFormats = ['hex', 'string', 'number']; // bigint cannot be serialized to JSON, so it's not supported in the API response
-    if (numberFormat && !validFormats.includes(numberFormat)) {
-      returnError(Errors.INVALID_NUMBER_FORMAT, res, null);
-      return false;
-    }
-    return true;
-  };
-
   return {
     getServer,
     getServerWithAuth,
     getServerWithMultiAuth,
     logDeprecated,
-    setPublicCache,
-    checkNumberFormat
+    setPublicCache
   };
 }
