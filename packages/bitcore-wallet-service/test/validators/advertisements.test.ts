@@ -65,11 +65,8 @@ describe('Advertisement route validators', function() {
       dataOf(parseCreateAdvert({ ...advert, adId: '123', signature: false }));
     });
 
-    it('should accept appVersion and other fields the service ignores', function() {
-      // createAdvert does not copy appVersion into the stored advert, so the request type leaves it out
-      // and the parser passes it through like any other unknown field.
-      const input = dataOf(parseCreateAdvert({ ...advert, appVersion: '1.0.0', extra: true }));
-      input.should.include({ appVersion: '1.0.0', extra: true });
+    it('should omit appVersion and other fields the service ignores', function() {
+      dataOf(parseCreateAdvert({ ...advert, appVersion: '1.0.0', extra: true })).should.deep.equal(advert);
     });
 
     it('should drop null fields without changing the input', function() {
@@ -254,7 +251,7 @@ describe('Advertisement routes validation', function() {
   });
 
   it('should pass validated input to createAdvert without changing the request', async function() {
-    const body = { ...advert, imgUrl: null };
+    const body = { ...advert, imgUrl: null, extra: true };
     const { server } = await call('post', '/v1/advertisements/', { body });
 
     const { imgUrl: _omitted, ...rest } = advert;
