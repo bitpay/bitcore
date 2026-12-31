@@ -1,5 +1,4 @@
 import express from 'express';
-import { Common } from '../common';
 import {
   parseNotificationsQuery,
   parsePushNotificationsBrazeSubscribe,
@@ -10,9 +9,6 @@ import {
   parseTxConfirmationSubscribe
 } from '../validators';
 import type * as Types from '../../types/expressapp';
-import type { GetNotificationsOpts } from '../../types/notifications';
-
-const { Defaults } = Common;
 
 interface RouteContext {
   getServerWithAuth: Types.GetServerWithAuthFn;
@@ -58,14 +54,7 @@ export function registerNotificationRoutes(router: express.Router, context: Rout
       server => {
         const parsed = parseNotificationsQuery(req.query);
         if (!parsed.success) return returnError(parsed.error, res, req);
-        const query = parsed.data;
-        const timeSpan = query.timeSpan
-          ? Math.min(+query.timeSpan, Defaults.MAX_NOTIFICATIONS_TIMESPAN)
-          : Defaults.NOTIFICATIONS_TIMESPAN;
-        const opts: GetNotificationsOpts = { minTs: Date.now() - timeSpan * 1000 };
-        if (query.notificationId) opts.notificationId = query.notificationId;
-
-        server.getNotifications(opts, (err, notifications) => {
+        server.getNotifications(parsed.data, (err, notifications) => {
           if (err) return returnError(err, res, req);
           res.json(notifications);
         });

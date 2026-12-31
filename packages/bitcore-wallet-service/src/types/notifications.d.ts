@@ -26,7 +26,7 @@ export interface GetNotificationsOpts {
 }
 
 /**
- * The query of `GET /v1/notifications/`. The route caps timeSpan at MAX_NOTIFICATIONS_TIMESPAN and
+ * The query of `GET /v1/notifications/`. The parser caps timeSpan at MAX_NOTIFICATIONS_TIMESPAN and
  * uses NOTIFICATIONS_TIMESPAN when it is absent or empty.
  */
 export interface NotificationsQuery {

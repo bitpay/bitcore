@@ -1,8 +1,9 @@
 import typia from 'typia';
 import { Common } from '../common';
 import { ClientError } from '../errors/clienterror';
-import { type ParseResult, dropNulls, parser, toClientError } from './helpers';
+import { type ParseResult, dropNulls, parser, pruneCopy, toClientError } from './helpers';
 import type {
+  GetNotificationsOpts,
   NotificationsQuery,
   PushNotificationsBrazeSubscribeOpts,
   PushNotificationsBrazeUnsubscribeOpts,
@@ -15,23 +16,39 @@ import type {
 const { Defaults } = Common;
 
 /** Validates the query of `GET /v1/notifications/`. */
-export const parseNotificationsQuery = parser(typia.createValidate<NotificationsQuery>());
+export const parseNotificationsQuery = parser(typia.createValidate<NotificationsQuery>(), query => {
+  const timeSpan = query.timeSpan
+    ? Math.min(+query.timeSpan, Defaults.MAX_NOTIFICATIONS_TIMESPAN)
+    : Defaults.NOTIFICATIONS_TIMESPAN;
+  const opts: GetNotificationsOpts = { minTs: Date.now() - timeSpan * 1000 };
+  if (query.notificationId) opts.notificationId = query.notificationId;
+  return opts;
+});
 
 /** Validates a device token subscription body. Top-level null fields are removed. */
-export const parsePushNotificationsSubscribe = parser(typia.createValidate<PushNotificationsSubscribeOpts>(), dropNulls);
+export const parsePushNotificationsSubscribe = parser(
+  typia.createValidate<PushNotificationsSubscribeOpts>(),
+  pruneCopy(typia.misc.createPrune<PushNotificationsSubscribeOpts>()),
+  dropNulls
+);
 
 /** Validates a Braze subscription body. Top-level null fields are removed. */
 export const parsePushNotificationsBrazeSubscribe = parser(
   typia.createValidate<PushNotificationsBrazeSubscribeOpts>(),
+  pruneCopy(typia.misc.createPrune<PushNotificationsBrazeSubscribeOpts>()),
   dropNulls
 );
 
 /** Validates the token of `DELETE /v2/pushnotifications/subscriptions/:token`. */
-export const parsePushNotificationsUnsubscribe = parser(typia.createValidate<PushNotificationsUnsubscribeOpts>());
+export const parsePushNotificationsUnsubscribe = parser(
+  typia.createValidate<PushNotificationsUnsubscribeOpts>(),
+  ({ token }) => ({ token })
+);
 
 /** Validates the user id of `DELETE /v3/pushnotifications/subscriptions/:externalUserId`. */
 export const parsePushNotificationsBrazeUnsubscribe = parser(
-  typia.createValidate<PushNotificationsBrazeUnsubscribeOpts>()
+  typia.createValidate<PushNotificationsBrazeUnsubscribeOpts>(),
+  ({ externalUserId }) => ({ externalUserId })
 );
 
 const validateTxConfirmationSubscribe = typia.createValidate<TxConfirmationSubscribeOpts>();
@@ -57,14 +74,20 @@ export function parseTxConfirmationSubscribe(input: unknown): ParseResult<TxConf
   }
 
   const result = validateTxConfirmationSubscribe(body);
-  if (result.success) return result;
-
-  const { path, value } = result.errors[0];
-  if (TXID_PATH.test(path) && value !== undefined) {
-    return { success: false, error: new ClientError('Invalid transaction ID.') };
+  if (!result.success) {
+    const { path, value } = result.errors[0];
+    if (TXID_PATH.test(path) && value !== undefined) {
+      return { success: false, error: new ClientError('Invalid transaction ID.') };
+    }
+    return { success: false, error: toClientError(result) };
   }
-  return { success: false, error: toClientError(result) };
+
+  const { txid, amount } = result.data;
+  return { success: true, data: amount === undefined ? { txid } : { txid, amount } };
 }
 
 /** Validates the txid of `DELETE /v1/txconfirmations/:txid`. */
-export const parseTxConfirmationRef = parser(typia.createValidate<TxConfirmationRef>());
+export const parseTxConfirmationRef = parser(
+  typia.createValidate<TxConfirmationRef>(),
+  ({ txid }) => ({ txid })
+);

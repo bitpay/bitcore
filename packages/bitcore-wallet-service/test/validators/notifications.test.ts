@@ -57,7 +57,7 @@ describe('Notification route validators', function() {
       dataOf(parseNotificationsQuery({}));
       dataOf(parseNotificationsQuery({ timeSpan: '60' }));
       dataOf(parseNotificationsQuery({ timeSpan: '0' }));
-      dataOf(parseNotificationsQuery({ timeSpan: '1.5' })).should.deep.equal({ timeSpan: '1.5' });
+      dataOf(parseNotificationsQuery({ timeSpan: '1.5' })).should.have.property('minTs');
       dataOf(parseNotificationsQuery({ timeSpan: '' }));
       dataOf(parseNotificationsQuery({ notificationId: '000017356800000000' }));
     });
@@ -81,8 +81,8 @@ describe('Notification route validators', function() {
         dataOf(parse({ [idField]: body[idField] })).should.deep.equal({ [idField]: body[idField] });
       });
 
-      it('should accept fields the service ignores', function() {
-        dataOf(parse({ ...body, type: 'ios' })).should.include({ type: 'ios' });
+      it('should omit fields the service ignores', function() {
+        dataOf(parse({ ...body, type: 'ios' })).should.deep.equal(body);
       });
 
       it('should drop null fields without changing the input', function() {
@@ -353,7 +353,7 @@ describe('Notification routes validation', function() {
       ['/v2/pushnotifications/subscriptions/', 'pushNotificationsBrazeSubscribe', { ...brazeSub, walletId: null }, 'walletId', { externalUserId: 'braze-user', packageName: 'com.wallet', platform: 'iOS' }],
       ['/v1/txconfirmations/', 'txConfirmationSubscribe', { txid: [txid, upperPrefixTxid], amount: null }, 'amount', { txid: [txid, upperPrefixTxid] }]
     ] as const) {
-      const { server, response } = await call('post', path, { body });
+      const { server, response } = await call('post', path, { body: { ...body, extra: true } });
       server[serviceMethod].firstCall.args[0].should.deep.equal(expected);
       response.json.calledOnceWithExactly({ ok: true }).should.equal(true);
       chai.expect(body[nulled]).to.equal(null);
