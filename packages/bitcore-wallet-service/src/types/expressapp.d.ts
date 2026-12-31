@@ -5,7 +5,7 @@ import type { TssKeyGenModel } from '../lib/model/tsskeygen';
 import type { TssSigGenModel } from '../lib/model/tsssign';
 
 // Declares properties that auth/route middleware genuinely attaches to the
-// request object at runtime (context.ts, walletdata.ts, authRequest.ts,
+// request object at runtime (context.ts, authRequest.ts,
 // authTssRequest.ts)
 declare global {
   namespace Express {
@@ -15,7 +15,6 @@ declare global {
     }
 
     interface Request {
-      redirectedUrl?: string;
       isSupportStaff?: boolean;
       walletId?: string;
       copayerId?: string;

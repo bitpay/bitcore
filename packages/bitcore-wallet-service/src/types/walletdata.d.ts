@@ -22,7 +22,7 @@ export interface CreateAddressOpts {
 }
 
 /**
- * The query of `GET /v2/addresses/`. `GET /v1/addresses/` forwards here with noChange defaulting
+ * The query of `GET /v2/addresses/`. `GET /v1/addresses/` uses the same query with noChange defaulting
  * to '1'. Addresses arrive comma-separated, as a repeated parameter, or both.
  */
 export interface AddressesQuery {

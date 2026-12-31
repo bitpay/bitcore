@@ -48,10 +48,9 @@ export function createRouteHelpers(returnError: Types.ReturnErrorFn): RouteHelpe
       return returnError(Errors.NOT_AUTHORIZED, res, req);
     }
 
-    const reqUrl = req.redirectedUrl || req.url;
     const auth = {
       copayerId: credentials.copayerId,
-      message: req.method.toLowerCase() + '|' + reqUrl + '|' + JSON.stringify(req.body),
+      message: req.method.toLowerCase() + '|' + req.url + '|' + JSON.stringify(req.body),
       signature: credentials.signature,
       clientVersion: req.header('x-client-version'),
       userAgent: req.header('user-agent'),

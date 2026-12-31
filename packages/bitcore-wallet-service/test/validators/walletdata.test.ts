@@ -47,7 +47,7 @@ describe('Wallet data route validators', function() {
     it('should accept an empty body and boolean options', function() {
       dataOf(parseCreateAddress({})).should.deep.equal({});
       const body = { ignoreMaxGap: true, isChange: false, noCashAddr: true, singleAddress: false, doNotMigrate: true };
-      dataOf(parseCreateAddress(body)).should.deep.equal(body);
+      dataOf(parseCreateAddress({ ...body, extra: true })).should.deep.equal(body);
     });
 
     it('should drop null fields without changing the input', function() {
@@ -99,8 +99,10 @@ describe('Wallet data route validators', function() {
   describe('parseAddressesQuery', function() {
     it('should accept paging, filters and repeated addresses', function() {
       const query = { limit: '4', skip: '0', reverse: '1', noChange: 'true', addresses: ['a', 'b,c'] };
-      dataOf(parseAddressesQuery(query)).should.deep.equal(query);
-      dataOf(parseAddressesQuery({ addresses: 'a,b' })).should.deep.equal({ addresses: 'a,b' });
+      dataOf(parseAddressesQuery(query)).should.deep.equal({
+        limit: 4, skip: 0, reverse: true, noChange: true, addresses: ['a', 'b,c']
+      });
+      dataOf(parseAddressesQuery({ addresses: 'a,b' })).should.deep.equal({ reverse: false, noChange: false, addresses: ['a', 'b'] });
     });
 
     for (const field of ['limit', 'skip']) {
@@ -122,7 +124,7 @@ describe('Wallet data route validators', function() {
   describe('parseBalanceQuery', function() {
     it('should accept the balance options and an empty coin', function() {
       const query = { twoStep: '1', tokenAddress: '0xToken', multisigContractAddress: '0xMultisig' };
-      dataOf(parseBalanceQuery(query)).should.deep.equal(query);
+      dataOf(parseBalanceQuery({ ...query, wallet: 'ignored' })).should.deep.equal({ ...query, twoStep: true });
       dataOf(parseBalanceQuery({ coin: '' }));
     });
 
@@ -141,18 +143,18 @@ describe('Wallet data route validators', function() {
 
   describe('parseBalanceAtTimeRequest', function() {
     it('should accept a time with or without a token address', function() {
-      dataOf(parseBalanceAtTimeRequest({ time: '2025-01-15' }));
-      dataOf(parseBalanceAtTimeRequest({ time: '2025-01-15', tokenAddress: '0xToken' }));
+      dataOf(parseBalanceAtTimeRequest({}, '2025-01-15'));
+      dataOf(parseBalanceAtTimeRequest({ tokenAddress: '0xToken' }, '2025-01-15'));
     });
 
     it('should require a non-empty time', function() {
-      messageOf(parseBalanceAtTimeRequest({})).should.equal('Required argument: time missing.');
-      messageOf(parseBalanceAtTimeRequest({ time: '' })).should.equal('Invalid time');
+      messageOf(parseBalanceAtTimeRequest({}, undefined)).should.equal('Required argument: time missing.');
+      messageOf(parseBalanceAtTimeRequest({}, '')).should.equal('Invalid time');
     });
 
     for (const value of NOT_QUERY_STRINGS) {
       it(`should reject tokenAddress=${JSON.stringify(value)}`, function() {
-        messageOf(parseBalanceAtTimeRequest({ time: 't', tokenAddress: value })).should.equal('Invalid tokenAddress');
+        messageOf(parseBalanceAtTimeRequest({ tokenAddress: value }, 't')).should.equal('Invalid tokenAddress');
       });
     }
   });
@@ -160,7 +162,9 @@ describe('Wallet data route validators', function() {
   describe('parseSendMaxInfoQuery', function() {
     it('should accept fee options and flags', function() {
       const query = { feePerKb: '10000', feeLevel: 'priority', txType: '2', excludeUnconfirmedUtxos: '1', returnInputs: '1' };
-      dataOf(parseSendMaxInfoQuery(query)).should.deep.equal(query);
+      dataOf(parseSendMaxInfoQuery(query)).should.deep.equal({
+        feePerKb: 10000, feeLevel: NaN, txType: 2, excludeUnconfirmedUtxos: true, returnInputs: true
+      });
       dataOf(parseSendMaxInfoQuery({ feePerKb: '1100.0000000000002' }));
     });
 
@@ -226,7 +230,7 @@ describe('Wallet data route validators', function() {
     const valid = { network: 'testnet', rawTx: 'raw' };
 
     it('should accept a raw tx with a chain, a coin, or neither', function() {
-      dataOf(parseBroadcastRawTx(valid));
+      dataOf(parseBroadcastRawTx({ ...valid, extra: true })).should.deep.equal(valid);
       dataOf(parseBroadcastRawTx({ ...valid, chain: 'btc' }));
       dataOf(parseBroadcastRawTx({ ...valid, coin: 'bch' }));
     });
@@ -234,7 +238,7 @@ describe('Wallet data route validators', function() {
     it('should accept a batch of raw txs as given', function() {
       for (const rawTx of [['raw'], ['raw1', 'raw2']]) {
         const body = { ...valid, rawTx };
-        dataOf(parseBroadcastRawTx(body)).rawTx.should.equal(rawTx);
+        dataOf(parseBroadcastRawTx(body)).rawTx.should.deep.equal(rawTx);
         body.rawTx.should.deep.equal(rawTx);
       }
     });
@@ -336,6 +340,7 @@ describe('Wallet data routes validation', function() {
     ['post', '/v4/addresses/', 'createAddress', { body: [] }, 'Invalid request'],
     ['post', '/v3/addresses/', 'createAddress', { body: [{ isChange: true }] }, 'Invalid request'],
     ['post', '/v4/addresses/', 'createAddress', { body: [{ isChange: true }] }, 'Invalid request'],
+    ['get', '/v1/addresses/', 'getAddresses', { query: { limit: 'abc' } }, 'Invalid limit'],
     ['get', '/v2/addresses/', 'getAddresses', { query: { limit: 'abc' } }, 'Invalid limit'],
     ['get', '/v2/addresses/', 'getAddresses', { query: { addresses: { a: 'b' } } }, 'Invalid addresses'],
     ['get', '/v1/balance/', 'getBalance', { query: { coin: 'btc' } }, COIN_UNSUPPORTED],
@@ -347,6 +352,7 @@ describe('Wallet data routes validation', function() {
     ['get', '/v1/utxos/', 'getUtxos', { query: { addresses: ['a', 'b'] } }, 'Invalid addresses'],
     ['get', '/v1/txcoins/', 'getCoinsForTx', { query: {} }, 'Required argument: txId missing.'],
     ['get', '/v1/txcoins/', 'getCoinsForTx', { query: { txId: { $ne: '' } } }, 'Invalid txId'],
+    ['post', '/v1/broadcast_raw/', 'broadcastRawTx', { body: undefined }, 'Required argument: rawTx missing.'],
     ['post', '/v1/broadcast_raw/', 'broadcastRawTx', { body: { rawTx: 'raw' } }, 'Required argument: network missing.'],
     ['post', '/v1/broadcast_raw/', 'broadcastRawTx', { body: { network: 'livenet', rawTx: { a: 'raw' } } }, 'Invalid rawTx'],
     ['post', '/v1/broadcast_raw/', 'broadcastRawTx', { body: { network: 'livenet', rawTx: [] } }, 'Invalid rawTx']
@@ -393,6 +399,14 @@ describe('Wallet data routes validation', function() {
     const opts = server.createAddress.firstCall.args[0];
     opts.should.deep.equal({ ignoreMaxGap: true });
     opts.should.not.equal(body);
+  });
+
+  it('should preserve the v1 noChange default and overrides without rewriting the request', async function() {
+    const query = Object.freeze({ extra: 'ignored', addresses: ['a', 'b'] });
+    const { server } = await call('get', '/v1/addresses/', { query });
+    server.getAddresses.firstCall.args[0].should.deep.equal({ noChange: true, reverse: false, addresses: ['a', 'b'] });
+    const override = await call('get', '/v1/addresses/', { query: { noChange: '0' } });
+    override.server.getAddresses.firstCall.args[0].should.deep.equal({ noChange: false, reverse: false });
   });
 
   it('should convert address query parameters to service options', async function() {
@@ -499,7 +513,7 @@ describe('Wallet data routes validation', function() {
 
     response.status.called.should.equal(false);
     server.broadcastRawTx.firstCall.args[0].should.deep.equal({ network: 'livenet', rawTx });
-    server.broadcastRawTx.firstCall.args[0].rawTx.should.equal(rawTx);
+    server.broadcastRawTx.firstCall.args[0].rawTx.should.deep.equal(rawTx);
   });
 
   it('should broadcast a copy of the body, keeping a null network', async function() {
@@ -517,6 +531,7 @@ describe('Wallet data routes validation', function() {
       ['post', '/v3/addresses/', 'createAddress', { body: [] }],
       ['post', '/v4/addresses/', 'createAddress', { body: { isChange: 'true' } }],
       ['post', '/v4/addresses/', 'createAddress', { body: [] }],
+      ['get', '/v1/addresses/', 'getAddresses', { query: { limit: 'abc' } }],
       ['get', '/v2/addresses/', 'getAddresses', { query: { limit: 'abc' } }],
       ['get', '/v1/balance/', 'getBalance', { query: { coin: 'btc' } }],
       ['get', '/v1/sendmaxinfo/', 'getSendMaxInfo', { query: { feePerKb: 'abc' } }],
@@ -527,6 +542,23 @@ describe('Wallet data routes validation', function() {
 
     afterEach(function() {
       sinon.restore();
+    });
+
+    it('should authenticate the original v1 address URL before applying defaults and filtering the query', async function() {
+      const server = stubServer();
+      const auth = sinon.stub(WalletService, 'getInstanceWithAuth').callsFake((_auth, cb) => cb(null!, server));
+      const router = express.Router();
+      const returnError = errorHelper();
+      registerWalletDataRoutes(router, { ...createRouteHelpers(returnError), returnError });
+      const url = '/v1/addresses/?limit=2&extra=ignored';
+      const headers = { 'x-identity': 'id', 'x-signature': 'sig' };
+      await handlerFor(router, 'get', '/v1/addresses/')({
+        method: 'GET', url, body: {}, query: { limit: '2', extra: 'ignored' },
+        header: (name: string) => headers[name]
+      }, stubResponse());
+
+      auth.firstCall.args[0].message.should.equal(`get|${url}|{}`);
+      server.getAddresses.firstCall.args[0].should.deep.equal({ limit: 2, reverse: false, noChange: true });
     });
 
     for (const [method, path, serviceMethod, req] of protectedRequests) {
