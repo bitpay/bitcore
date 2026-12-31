@@ -37,7 +37,7 @@ export function toClientError(failure: IValidation.IFailure): ClientError {
 }
 
 /** Optionally normalize input before validation and map Typia failures to BWS errors. */
-export function parser<T>(
+export function validator<T>(
   validate: (input: unknown) => IValidation<T>,
   normalize?: (input: unknown) => unknown
 ): (input: unknown) => ParseResult<T> {
@@ -45,6 +45,34 @@ export function parser<T>(
     const result = validate(normalize ? normalize(input) : input);
     if (!result.success) return { success: false, error: toClientError(result) };
     return result;
+  };
+}
+
+/** Build a fresh options object. Typia's createValidate returns the entire input, including extra fields. */
+export function parser<T, Options>(
+  validate: (input: unknown) => IValidation<T>,
+  options: (data: T) => Options,
+  normalize?: (input: unknown) => unknown
+): (input: unknown) => ParseResult<Options> {
+  const check = validator(validate, normalize);
+  return input => {
+    const result = check(input);
+    if (!result.success) return result;
+    return { success: true, data: options(result.data) };
+  };
+}
+
+/** Apply trusted path and version fields before validation, without writing to the request. */
+export function withOverrides(input: unknown, overrides: object) {
+  return input && typeof input === 'object' ? { ...input, ...overrides } : overrides;
+}
+
+/** Typia prunes in place. Work on a copy so nested edits cannot change the signed request. */
+export function pruneCopy<T extends object>(prune: (data: T) => void): (data: T) => T {
+  return data => {
+    const copy = structuredClone(data);
+    prune(copy);
+    return copy;
   };
 }
 
