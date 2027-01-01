@@ -5,8 +5,21 @@ import logger, { timestamp } from '../../logger';
 import { IUtxoNetworkConfig } from '../../types/Config';
 import { BitcoinBlockType, BitcoinHeaderObj } from '../../types/namespaces/Bitcoin';
 
+const LOOKAHEAD_PER_THREAD = 4;
+// A failed block is retried after a delay that doubles with each failure of that block, up to this limit
+const MAX_RETRY_DELAY_MS = 30000;
+// Request the next header batch once this many queued blocks are still waiting to be handed to a thread
+const HEADER_PREFETCH_BLOCKS = 500;
+
+// The headers from the peer are bitcore-lib BlockHeaders, whose prevHash is a Buffer in internal byte order
+function prevHashHex(header: { prevHash: string | Buffer }): string {
+  const { prevHash } = header;
+  return typeof prevHash === 'string' ? prevHash : Buffer.from(prevHash).reverse().toString('hex');
+}
+
 interface SyncCallbacks {
-  getHeaders: () => Promise<BitcoinHeaderObj[]>;
+  // Without locators, starts after the local tip. With locators, starts after the first one the peer knows.
+  getHeaders: (locators?: string[]) => Promise<BitcoinHeaderObj[]>;
   processBlock: (block: BitcoinBlockType) => Promise<void>;
   getLocalTip: () => Promise<{ height: number } | null>;
   deserializeBlock: (rawHex: string) => BitcoinBlockType;
@@ -28,8 +41,13 @@ export class UtxoMultiThreadSync extends EventEmitter {
   private headerQueueIdx: number = 0;
   private nextProcessHeight: number = 0;
   private isProcessing: boolean = false;
-  private batchResolve?: () => void;
-  private batchTargetHeight: number = 0;
+  // The running processing loop, so a new run can wait for the block a discarded run is still writing
+  private processing?: Promise<void>;
+  private idleThreads: Set<Thread> = new Set();
+  private waiters: Array<{ done: () => boolean; resolve: () => void }> = [];
+  private failure?: Error;
+  private retries: Map<number, number> = new Map();
+  protected retryBaseMs: number = 1000;
   private callbacks: SyncCallbacks;
 
   private startHeight: number = 0;
@@ -53,6 +71,17 @@ export class UtxoMultiThreadSync extends EventEmitter {
       return false;
     }
     this.syncing = true;
+    // Forget everything a failed or stopped run left behind
+    // A discarded run's processing loop may still be writing a block. Wait for it, so the new run does not read the
+    // tip, and fetch and write that same block, while the old write is still going.
+    await this.processing?.catch(() => undefined);
+    this.failure = undefined;
+    this.blockBuffer.clear();
+    this.headerQueue = [];
+    this.headerQueueIdx = 0;
+    this.nextProcessHeight = 0;
+    this.isProcessing = false;
+    this.retries.clear();
 
     const { chain, network } = this;
 
@@ -82,58 +111,112 @@ export class UtxoMultiThreadSync extends EventEmitter {
       logger.error(`Error in multi-thread sync for ${chain} ${network}: ${err.message}`);
       this.syncing = false;
       clearInterval(this.syncInterval as NodeJS.Timeout);
+      this.discardThreads();
       throw err;
     }
 
     return true;
   }
 
+  // How many blocks past the next one to process the threads may fetch.
+  private get lookahead(): number {
+    return Math.max(1, this.threads.length * LOOKAHEAD_PER_THREAD);
+  }
+
   private async syncLoop() {
     let headers = await this.callbacks.getHeaders();
-    while (headers.length > 0 && !this.stopping) {
+    if (headers.length > 0 && !this.stopping) {
       const tip = await this.callbacks.getLocalTip();
       const baseHeight = tip ? tip.height : this.config.syncStartHeight || 0;
-
-      // Build header queue with pre-assigned heights
-      this.headerQueue = headers.map((h, i) => ({ hash: h.hash, height: baseHeight + 1 + i }));
-      this.headerQueueIdx = 0;
       this.nextProcessHeight = baseHeight + 1;
-      this.batchTargetHeight = baseHeight + headers.length;
+    }
+    while (headers.length > 0 && !this.stopping && !this.failure) {
+      // Drop the entries already handed out and queue the new batch behind the rest, with consecutive heights
+      const firstHeight = this.headerQueue.length
+        ? this.headerQueue[this.headerQueue.length - 1].height + 1
+        : this.nextProcessHeight;
+      this.headerQueue = this.headerQueue.slice(this.headerQueueIdx);
+      this.headerQueueIdx = 0;
+      headers.forEach((h, i) => this.headerQueue.push({ hash: h.hash, height: firstHeight + i }));
 
       logger.info(
         `${timestamp()} | MT Syncing ${headers.length} blocks | Chain: ${this.chain} | ` +
         `Network: ${this.network} | Threads: ${this.threads.length}`
       );
+      this.assignIdleThreads();
 
-      // Kick off all workers
-      for (const thread of this.threads) {
-        this.assignNextBlock(thread);
+      // Ask for the next headers while the workers still have blocks to fetch, with the last queued hash as the
+      // locator, so the round trip is hidden behind the fetching and processing of the blocks already queued.
+      await this.waitUntil(() => this.headerQueue.length - this.headerQueueIdx <= HEADER_PREFETCH_BLOCKS);
+      if (this.stopping || this.failure) {
+        break;
       }
-
-      // Wait for all blocks in this header batch to be processed
-      await new Promise<void>(resolve => {
-        this.batchResolve = resolve;
-        // Check if already done (edge case)
-        if (this.currentHeight >= this.batchTargetHeight) {
-          resolve();
+      const last = this.headerQueue[this.headerQueue.length - 1];
+      headers = await this.callbacks.getHeaders([last.hash]);
+      if (headers.length > 0 && prevHashHex(headers[0]) !== last.hash) {
+        // The peer's chain no longer continues from the last queued header. Process what is queued, then start over
+        // from the local tip.
+        await this.waitUntil(() => this.nextProcessHeight > last.height);
+        headers = await this.callbacks.getHeaders();
+        if (headers.length > 0 && !this.stopping && !this.failure) {
+          const tip = await this.callbacks.getLocalTip();
+          this.headerQueue = [];
+          this.headerQueueIdx = 0;
+          this.nextProcessHeight = (tip ? tip.height : this.config.syncStartHeight || 0) + 1;
         }
-      });
-
-      headers = await this.callbacks.getHeaders();
+      }
     }
 
+    // Wait for the last queued blocks to be processed
+    if (this.headerQueue.length) {
+      const lastHeight = this.headerQueue[this.headerQueue.length - 1].height;
+      await this.waitUntil(() => this.nextProcessHeight > lastHeight);
+    }
+    if (this.failure) {
+      throw this.failure;
+    }
     this.finishSync();
   }
 
-  private assignNextBlock(thread: Thread) {
-    if (this.headerQueueIdx < this.headerQueue.length && !this.stopping) {
-      const { hash, height } = this.headerQueue[this.headerQueueIdx++];
+  private waitUntil(done: () => boolean): Promise<void> {
+    if (done() || this.stopping || this.failure) {
+      return Promise.resolve();
+    }
+    return new Promise<void>(resolve => this.waiters.push({ done, resolve }));
+  }
+
+  private notifyWaiters() {
+    this.waiters = this.waiters.filter(waiter => {
+      if (this.stopping || this.failure || waiter.done()) {
+        waiter.resolve();
+        return false;
+      }
+      return true;
+    });
+  }
+
+  // Give idle threads their next blocks, but never let them run more than `lookahead` blocks ahead of processing.
+  private assignIdleThreads() {
+    for (const thread of this.idleThreads) {
+      if (this.stopping || this.failure || this.headerQueueIdx >= this.headerQueue.length) {
+        break;
+      }
+      const { hash, height } = this.headerQueue[this.headerQueueIdx];
+      if (height >= this.nextProcessHeight + this.lookahead) {
+        break;
+      }
+      this.idleThreads.delete(thread);
+      this.headerQueueIdx++;
       thread.postMessage({ message: 'sync', hash, height });
     }
+    this.notifyWaiters();
   }
 
   threadMessageHandler(thread: Thread) {
     return (msg) => {
+      if (!this.threads.includes(thread)) {
+        return; // a thread that was shut down after a failure
+      }
       if (msg.message === 'ready') {
         this.emit('THREADREADY');
       } else {
@@ -142,27 +225,43 @@ export class UtxoMultiThreadSync extends EventEmitter {
     };
   }
 
-  private async onBlockFetched(thread: Thread, msg: any) {
+  private onBlockFetched(thread: Thread, msg: any) {
     if (msg.error || msg.notFound) {
-      logger.warn(`Sync thread ${msg.threadId} error at height ${msg.height}: ${msg.error || 'not found'}. Retrying.`);
-      // Retry the same block
-      thread.postMessage({ message: 'sync', hash: msg.hash, height: msg.height });
+      const attempt = (this.retries.get(msg.height) || 0) + 1;
+      this.retries.set(msg.height, attempt);
+      const delay = Math.min(this.retryBaseMs * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS);
+      logger.warn(
+        `Sync thread ${msg.threadId} error at height ${msg.height}: ${msg.error || 'not found'}. Retrying in ${delay}ms.`
+      );
+      // Retry the same block on the same thread after a pause
+      setTimeout(() => {
+        if (!this.stopping && this.threads.includes(thread)) {
+          thread.postMessage({ message: 'sync', hash: msg.hash, height: msg.height });
+        }
+      }, delay);
       return;
     }
+    this.retries.delete(msg.height);
 
-    // Buffer the fetched block
     this.blockBuffer.set(msg.height, msg.rawBlock);
-
-    // Process buffered blocks in order
-    await this.processOrderedBlocks();
-
-    // Assign next block to this worker
-    this.assignNextBlock(thread);
+    this.idleThreads.add(thread);
+    this.processOrderedBlocks().catch(err => {
+      // addBlock rejects with a plain string when it finds a reorg
+      const error = err instanceof Error ? err : new Error(String(err));
+      logger.error(`Error processing block at height ${this.nextProcessHeight}: ${error.message}`);
+      this.fail(error);
+    });
+    this.assignIdleThreads();
   }
 
-  private async processOrderedBlocks() {
-    if (this.isProcessing) return;
+  private processOrderedBlocks(): Promise<void> {
+    if (this.isProcessing) return Promise.resolve();
     this.isProcessing = true;
+    this.processing = this.processLoop();
+    return this.processing;
+  }
+
+  private async processLoop() {
     try {
       while (this.blockBuffer.has(this.nextProcessHeight) && !this.stopping) {
         const rawHex = this.blockBuffer.get(this.nextProcessHeight)!;
@@ -173,22 +272,16 @@ export class UtxoMultiThreadSync extends EventEmitter {
 
         this.currentHeight = this.nextProcessHeight;
         this.nextProcessHeight++;
-
-        // Check if batch is complete
-        if (this.currentHeight >= this.batchTargetHeight && this.batchResolve) {
-          this.batchResolve();
-        }
+        this.assignIdleThreads();
       }
-    } catch (err: any) {
-      logger.error(`Error processing block at height ${this.nextProcessHeight}: ${err.message}`);
-      throw err;
     } finally {
       this.isProcessing = false;
-      // Re-check buffer in case blocks arrived while processing
-      if (this.blockBuffer.has(this.nextProcessHeight) && !this.stopping) {
-        this.processOrderedBlocks();
-      }
     }
+  }
+
+  private fail(error: Error) {
+    this.failure = error;
+    this.notifyWaiters();
   }
 
   getWorkerThread(workerData): Thread {
@@ -213,13 +306,20 @@ export class UtxoMultiThreadSync extends EventEmitter {
     for (let i = 0; i < threadCnt; i++) {
       const thread = this.getWorkerThread(workerData);
       this.threads.push(thread);
+      this.idleThreads.add(thread);
 
       thread.on('message', this.threadMessageHandler(thread));
       thread.on('exit', (code) => {
-        this.threads.splice(
-          this.threads.findIndex(t => t.threadId === thread.threadId),
-          1
-        );
+        this.idleThreads.delete(thread);
+        const idx = this.threads.indexOf(thread);
+        if (idx !== -1) {
+          this.threads.splice(idx, 1);
+          if (this.syncing && !this.stopping) {
+            // The block the thread was fetching is lost with it, which would stall the window. Fail the run, so that
+            // the next one starts with a fresh set of threads.
+            this.fail(new Error(`UTXO sync thread exited unexpectedly with code ${code}`));
+          }
+        }
         if (code !== 0) {
           logger.error('UTXO sync thread exited with non-zero code: %o', code);
         }
@@ -249,6 +349,15 @@ export class UtxoMultiThreadSync extends EventEmitter {
     this.syncing = false;
   }
 
+  // Tell the threads to stop and forget them, so the next sync() starts a fresh set
+  private discardThreads() {
+    this.shutdownThreads();
+    this.threads = [];
+    this.idleThreads.clear();
+    this.blockBuffer.clear();
+    this.retries.clear();
+  }
+
   shutdownThreads() {
     for (const thread of this.threads) {
       thread.postMessage({ message: 'shutdown' });
@@ -257,7 +366,8 @@ export class UtxoMultiThreadSync extends EventEmitter {
   }
 
   stop() {
-    this.shutdownThreads();
     this.stopping = true;
+    this.shutdownThreads();
+    this.notifyWaiters(); // let a sync that is waiting on blocks end
   }
 }
