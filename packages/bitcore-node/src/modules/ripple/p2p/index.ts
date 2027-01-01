@@ -9,6 +9,7 @@ import { StateStorage } from '../../../models/state';
 import { IWalletAddress, WalletAddressStorage } from '../../../models/walletAddress';
 import { BaseP2PWorker } from '../../../services/p2p';
 import { wait } from '../../../utils';
+import { cacheInv, isCachedInv } from '../../../utils/invCache';
 import { RippleStateProvider } from '../api/csp';
 import { XrpBlockModel, XrpBlockStorage } from '../models/block';
 import { XrpTransactionStorage } from '../models/transaction';
@@ -47,20 +48,11 @@ export class XrpP2pWorker extends BaseP2PWorker<any> {
   }
 
   cacheInv(type: 'TX', hash: string): void {
-    if (!this.invCache[type]) {
-      this.invCache[type] = [];
-    }
-    if (this.invCache[type].length > this.invCacheLimits[type]) {
-      this.invCache[type].shift();
-    }
-    this.invCache[type].push(hash);
+    cacheInv(this.invCache, this.invCacheLimits, type, hash);
   }
 
   isCachedInv(type: 'TX', hash: string): boolean {
-    if (!this.invCache[type]) {
-      this.invCache[type] = [];
-    }
-    return this.invCache[type].includes(hash);
+    return isCachedInv(this.invCache, type, hash);
   }
 
   async setupListeners() {

@@ -11,6 +11,7 @@ import { SpentHeightIndicators } from '../../types/Coin';
 import { IUtxoNetworkConfig } from '../../types/Config';
 import { BitcoinBlockType, BitcoinHeaderObj, BitcoinTransaction } from '../../types/namespaces/Bitcoin';
 import { wait } from '../../utils';
+import { cacheInv, isCachedInv } from '../../utils/invCache';
 import { UtxoMultiThreadSync } from './sync';
 
 export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
@@ -83,20 +84,11 @@ export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
   }
 
   cacheInv(type: number, hash: string): void {
-    if (!this.invCache[type]) {
-      this.invCache[type] = [];
-    }
-    if (this.invCache[type].length > this.invCacheLimits[type]) {
-      this.invCache[type].shift();
-    }
-    this.invCache[type].push(hash);
+    cacheInv(this.invCache, this.invCacheLimits, type, hash);
   }
 
   isCachedInv(type: number, hash: string): boolean {
-    if (!this.invCache[type]) {
-      this.invCache[type] = [];
-    }
-    return this.invCache[type].includes(hash);
+    return isCachedInv(this.invCache, type, hash);
   }
 
   setupListeners() {
@@ -133,7 +125,9 @@ export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
           network: this.network,
           hash
         });
-        if (this.isSyncingNode && !this.isCachedInv(this.bitcoreP2p.Inventory.TYPE.TX, hash)) {
+        // Not before the initial sync completes: each relayed tx costs a full import while blocks are being written.
+        // Checked before the cache, so a tx isn't remembered as seen without having been imported.
+        if (this.isSyncingNode && this.initialSyncComplete && !this.isCachedInv(this.bitcoreP2p.Inventory.TYPE.TX, hash)) {
           this.cacheInv(this.bitcoreP2p.Inventory.TYPE.TX, hash);
           await this.processTransaction(message.transaction);
           this.events.emit('transaction', message.transaction);
@@ -186,6 +180,10 @@ export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
     this.pool.on('peerinv', (peer, message) => {
       if (this.isSyncingNode) {
         const filtered = message.inventory.filter(inv => {
+          // no txs until the initial sync completes, see peertx
+          if (inv.type === this.bitcoreP2p.Inventory.TYPE.TX && !this.initialSyncComplete) {
+            return false;
+          }
           const hash = this.bitcoreLib.encoding
             .BufferReader(inv.hash)
             .readReverse()
@@ -458,6 +456,7 @@ export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
       { $addToSet: { initialSyncComplete: `${chain}:${network}` } },
       { upsert: true }
     );
+    this.initialSyncComplete = true;
     this.events.emit('SYNCDONE');
     return true;
   }
@@ -472,6 +471,14 @@ export class BitcoinP2PWorker extends BaseP2PWorker<IBtcBlock> {
 
   async start() {
     logger.debug(`Started worker for chain ${this.chain}`);
+    // A node that already finished its initial sync starts importing relayed txs at once, not once its first sync
+    // pass ends: that flag is otherwise only set when a sync completes.
+    try {
+      const state = await StateStorage.collection.findOne({});
+      this.initialSyncComplete = !!state?.initialSyncComplete?.includes(`${this.chain}:${this.network}`);
+    } catch (err) {
+      logger.error('Error reading the initial sync state: %o', err);
+    }
     await this.connect();
     this.refreshSyncingNode();
   }
