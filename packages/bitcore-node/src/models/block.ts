@@ -5,6 +5,7 @@ import { IBlock } from '../types/Block';
 import { SpentHeightIndicators } from '../types/Coin';
 import { TransformOptions } from '../types/TransformOptions';
 import { BitcoinBlockType, BitcoinHeaderObj } from '../types/namespaces/Bitcoin';
+import { getBlockSize } from '../utils/txSize';
 import { MongoBound } from './base';
 import { BaseBlock } from './baseBlock';
 import { CoinStorage } from './coin';
@@ -132,7 +133,7 @@ export class BitcoinBlock extends BaseBlock<IBtcBlock> {
       bits: header.bits,
       nonce: header.nonce,
       transactionCount: block.transactions.length,
-      size: block.toBuffer().length,
+      size: getBlockSize(block),
       reward: block.transactions[0].outputAmount,
       processed: false
     };

@@ -12,6 +12,7 @@ export interface BlockHeaderObj {
 export interface BlockHeader {
   prevHash?: Buffer;
   toObject: () => BlockHeaderObj;
+  toBuffer: () => Buffer;
 }
 export interface BitcoinBlockType {
   hash: string;
